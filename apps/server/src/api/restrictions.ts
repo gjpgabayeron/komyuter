@@ -21,6 +21,11 @@ import {
   loadAttributionResolver,
   updateAttribution,
 } from "../domain/attribution";
+import {
+  bumpDirectionVersion,
+  requireBaseVersion,
+  requireBodyBaseVersion,
+} from "./version";
 
 function iso(value: unknown): string {
   return value instanceof Date ? value.toISOString() : String(value);
@@ -63,6 +68,8 @@ export async function registerRestrictions(
       const body = request.body;
       // The actor is the guard's Account — a client-supplied actor is not read.
       const actor = actorId(request);
+      // Every positional write is based on the aggregate Direction Version.
+      const baseVersion = requireBodyBaseVersion(body);
 
       const [direction] = await db
         .select({ direction_id: directionsTable.direction_id })
@@ -85,20 +92,30 @@ export async function registerRestrictions(
       );
 
       const restrictionId = uuidId("restriction");
-      const [inserted] = await db
-        .insert(restrictionsTable)
-        .values({
-          restriction_id: restrictionId,
-          direction_id: directionId,
-          detour_id: body.detour_id ?? null,
-          from_coord_index: body.from_coord_index,
-          to_coord_index: body.to_coord_index,
-          kind: body.kind,
-          note: body.note ?? null,
-          // A create is both the first and the last write (ADR-0025 §3).
-          ...createAttribution(actor),
-        })
-        .returning();
+      const { inserted, directionVersion } = await db.transaction(
+        async (tx) => {
+          const nextVersion = await bumpDirectionVersion(
+            tx,
+            directionId,
+            baseVersion,
+          );
+          const [row] = await tx
+            .insert(restrictionsTable)
+            .values({
+              restriction_id: restrictionId,
+              direction_id: directionId,
+              detour_id: body.detour_id ?? null,
+              from_coord_index: body.from_coord_index,
+              to_coord_index: body.to_coord_index,
+              kind: body.kind,
+              note: body.note ?? null,
+              // A create is both the first and the last write (ADR-0025 §3).
+              ...createAttribution(actor),
+            })
+            .returning();
+          return { inserted: row, directionVersion: nextVersion };
+        },
+      );
 
       const attribution = await loadAttributionResolver(supabase);
 
@@ -117,6 +134,7 @@ export async function registerRestrictions(
           updated_at: iso(inserted.updated_at),
           created_by: attribution(inserted.created_by),
           updated_by: attribution(inserted.updated_by),
+          direction_version: directionVersion,
         },
       });
     },
@@ -133,6 +151,7 @@ export async function registerRestrictions(
       const body = request.body;
       // The actor is the guard's Account — a client-supplied actor is not read.
       const actor = actorId(request);
+      const baseVersion = requireBodyBaseVersion(body);
 
       const [existing] = await db
         .select()
@@ -172,23 +191,37 @@ export async function registerRestrictions(
       if (body.note !== undefined) patch.note = body.note;
       if (body.is_active !== undefined) patch.is_active = body.is_active;
 
-      await db
-        .update(restrictionsTable)
-        .set({
-          ...patch,
-          // Only the last writer moves: the creator is written once (ADR-0025).
-          ...updateAttribution(actor),
-        })
-        .where(eq(restrictionsTable.restriction_id, restrictionId));
+      const directionVersion = await db.transaction(async (tx) => {
+        const nextVersion = await bumpDirectionVersion(
+          tx,
+          existing.direction_id,
+          baseVersion,
+        );
+        await tx
+          .update(restrictionsTable)
+          .set({
+            ...patch,
+            // Only the last writer moves: the creator is written once
+            // (ADR-0025).
+            ...updateAttribution(actor),
+          })
+          .where(eq(restrictionsTable.restriction_id, restrictionId));
+        return nextVersion;
+      });
 
       const attribution = await loadAttributionResolver(supabase);
-      const [restrictions] = await Promise.all([
-        loadRestrictions(db, existing.direction_id, attribution),
-      ]);
+      const restrictions = await loadRestrictions(
+        db,
+        existing.direction_id,
+        attribution,
+      );
       const updated = restrictions.find(
         (r) => r.restriction_id === restrictionId,
       );
-      return { success: true, data: updated };
+      return {
+        success: true,
+        data: { ...updated, direction_version: directionVersion },
+      };
     },
   );
 
@@ -200,6 +233,7 @@ export async function registerRestrictions(
       // Deactivating a restriction is a write to the row, so it moves the last
       // writer (mirrors the stop deactivate path).
       const actor = actorId(request);
+      const baseVersion = requireBaseVersion(request.query);
 
       const [existing] = await db
         .select()
@@ -210,17 +244,25 @@ export async function registerRestrictions(
         throw notFound(`Restriction ${restrictionId} not found`);
       }
 
-      const [updated] = await db
-        .update(restrictionsTable)
-        .set({ is_active: false, ...updateAttribution(actor) })
-        .where(eq(restrictionsTable.restriction_id, restrictionId))
-        .returning();
+      const directionVersion = await db.transaction(async (tx) => {
+        const nextVersion = await bumpDirectionVersion(
+          tx,
+          existing.direction_id,
+          baseVersion,
+        );
+        await tx
+          .update(restrictionsTable)
+          .set({ is_active: false, ...updateAttribution(actor) })
+          .where(eq(restrictionsTable.restriction_id, restrictionId));
+        return nextVersion;
+      });
 
       return {
         success: true,
         data: {
-          restriction_id: updated.restriction_id,
-          is_active: updated.is_active,
+          restriction_id: restrictionId,
+          is_active: false,
+          direction_version: directionVersion,
         },
       };
     },

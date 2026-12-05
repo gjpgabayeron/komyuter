@@ -294,4 +294,187 @@ describe("Route and Direction versions (ADR-0020)", () => {
     expect([400, 422]).toContain(routeDelete.statusCode);
     expect(version).toBe(1);
   });
+
+  function detourBody(label: string) {
+    return {
+      label,
+      entry: point(A),
+      exit: point(B),
+      detour_polyline: POLYLINE,
+      commuter_instruction: "Take the diversion",
+    };
+  }
+
+  it("bumps the Direction Version when a detour is created", async () => {
+    const { routeId } = await createRoute();
+    const direction = await createPlottedDirection(routeId);
+
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/admin/directions/${direction.direction_id}/detours`,
+      headers: auth(),
+      payload: { ...detourBody("Diversion"), base_version: direction.version },
+    });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().data.direction_version).toBe(direction.version + 1);
+
+    const current = await getDirection(direction.direction_id);
+    expect(current.json().data.version).toBe(direction.version + 1);
+  });
+
+  it("refuses a stale detour write with VERSION_CONFLICT and writes nothing", async () => {
+    const { routeId } = await createRoute();
+    const direction = await createPlottedDirection(routeId);
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/admin/directions/${direction.direction_id}/detours`,
+      headers: auth(),
+      payload: { ...detourBody("First"), base_version: direction.version },
+    });
+    expect(created.statusCode).toBe(201);
+
+    const stale = await app.inject({
+      method: "PUT",
+      url: `/api/admin/detours/${created.json().data.detour_id}`,
+      headers: auth(plotterToken),
+      payload: { label: "Stale", base_version: direction.version },
+    });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.code).toBe("VERSION_CONFLICT");
+    expect(stale.json().error.current_version).toBe(direction.version + 1);
+
+    const listed = await app.inject({
+      method: "GET",
+      url: `/api/admin/directions/${direction.direction_id}/detours`,
+      headers: auth(),
+    });
+    expect(listed.json().data[0].label).toBe("First");
+  });
+
+  it("refuses a detour create whose base predates a Direction save", async () => {
+    const { routeId } = await createRoute();
+    const direction = await createPlottedDirection(routeId);
+    const saved = await app.inject({
+      method: "PUT",
+      url: `/api/admin/directions/${direction.direction_id}`,
+      headers: auth(),
+      payload: {
+        ...plotPayload("Bumped"),
+        base_version: direction.version,
+      },
+    });
+    expect(saved.statusCode).toBe(200);
+
+    const stale = await app.inject({
+      method: "POST",
+      url: `/api/admin/directions/${direction.direction_id}/detours`,
+      headers: auth(),
+      payload: {
+        ...detourBody("Stale create"),
+        base_version: direction.version,
+      },
+    });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.code).toBe("VERSION_CONFLICT");
+    expect(stale.json().error.current_version).toBe(direction.version + 1);
+  });
+
+  it("keeps a detour stop's identity and creator across a replace", async () => {
+    const { routeId } = await createRoute();
+    const direction = await createPlottedDirection(routeId);
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/admin/directions/${direction.direction_id}/detours`,
+      headers: auth(),
+      payload: {
+        ...detourBody("With stops"),
+        base_version: direction.version,
+        detour_stops: [{ name: "Market", location: point([122.51, 10.61]) }],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const before = created.json().data.detour_stops[0];
+
+    const replaced = await app.inject({
+      method: "PUT",
+      url: `/api/admin/detours/${created.json().data.detour_id}`,
+      headers: auth(plotterToken),
+      payload: {
+        base_version: created.json().data.direction_version,
+        detour_stops: [
+          {
+            detour_stop_id: before.detour_stop_id,
+            name: "Market renamed",
+            location: point([122.51, 10.61]),
+          },
+          { name: "Bridge", location: point([122.515, 10.615]) },
+        ],
+      },
+    });
+    expect(replaced.statusCode).toBe(200);
+    const after = replaced.json().data.detour_stops;
+    expect(after[0].detour_stop_id).toBe(before.detour_stop_id);
+    expect(after[0].created_by).toEqual(before.created_by);
+    expect(after[0].updated_by).toEqual({
+      userId: expect.any(String),
+      name: "Test Admin",
+    });
+    expect(after[1].detour_stop_id).not.toBe(before.detour_stop_id);
+  });
+
+  it("bumps the Direction Version when a restriction is written", async () => {
+    const { routeId } = await createRoute();
+    const direction = await createPlottedDirection(routeId);
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/admin/directions/${direction.direction_id}/restrictions`,
+      headers: auth(),
+      payload: {
+        from_coord_index: 0,
+        to_coord_index: 1,
+        kind: "no_loading",
+        base_version: direction.version,
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().data.direction_version).toBe(direction.version + 1);
+
+    const stale = await app.inject({
+      method: "PUT",
+      url: `/api/admin/restrictions/${created.json().data.restriction_id}`,
+      headers: auth(plotterToken),
+      payload: { kind: "both", base_version: direction.version },
+    });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.code).toBe("VERSION_CONFLICT");
+    expect(stale.json().error.current_version).toBe(direction.version + 1);
+  });
+
+  it("requires base_version on detour and restriction writes", async () => {
+    const { routeId } = await createRoute();
+    const direction = await createPlottedDirection(routeId);
+
+    const detourCreate = await app.inject({
+      method: "POST",
+      url: `/api/admin/directions/${direction.direction_id}/detours`,
+      headers: auth(),
+      payload: detourBody("No version"),
+    });
+    expect([400, 422]).toContain(detourCreate.statusCode);
+
+    const restrictionCreate = await app.inject({
+      method: "POST",
+      url: `/api/admin/directions/${direction.direction_id}/restrictions`,
+      headers: auth(),
+      payload: { from_coord_index: 0, to_coord_index: 1, kind: "no_loading" },
+    });
+    expect([400, 422]).toContain(restrictionCreate.statusCode);
+
+    const restrictionDelete = await app.inject({
+      method: "DELETE",
+      url: "/api/admin/restrictions/00000000-0000-4000-8000-000000000000",
+      headers: auth(),
+    });
+    expect([400, 422]).toContain(restrictionDelete.statusCode);
+  });
 });
