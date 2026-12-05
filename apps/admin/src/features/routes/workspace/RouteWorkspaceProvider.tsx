@@ -596,6 +596,34 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     const store = usePlottingStore.getState();
     const { stops, connections, polyline, directionId: editingId } = store;
 
+    // Creating is not a save (W1, ADR-0020 §amendment). A null directionId is
+    // only legal when the Route has no active Direction: the overview-cache
+    // seed leaves it null until the detail query resolves, so a POST here used
+    // to rewrite the Route's existing Direction as the derived return. Refuse
+    // while that fact is unknown or contradicts the draft; the server refuses
+    // with DIRECTION_EXISTS either way, this is the honest copy.
+    if (editingId === null) {
+      if (routeQuery.isPending || routeQuery.isError) {
+        toast.error(
+          "The route hasn't finished loading. Reload the route before saving.",
+        );
+        return false;
+      }
+      const hasActiveDirection =
+        routeQuery.data?.directions.some((d) => d.is_active) ?? false;
+      if (hasActiveDirection) {
+        toast.error(
+          "This route already has a direction. Reload the route and edit that direction instead.",
+        );
+        if (routeId) {
+          void queryClient.invalidateQueries({
+            queryKey: routeKeys.detail(routeId),
+          });
+        }
+        return false;
+      }
+    }
+
     // The route path follows the CHAIN order (which for the default
     // consecutive chain equals placement order). Stops disconnected via the
     // connected-from/to dropdowns (None) are excluded from the save — they
@@ -757,6 +785,18 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
           toast.error(
             "This route moved and your Draft has no base to merge from. Reload to see the latest.",
           );
+        }
+        return false;
+      }
+      if (error instanceof ApiError && error.code === "DIRECTION_EXISTS") {
+        // The Route gained a Direction after this draft was seeded (or the
+        // detail query was stale). Refresh it; a retry now edits rather than
+        // creates.
+        toast.error(error.message);
+        if (routeId) {
+          void queryClient.invalidateQueries({
+            queryKey: routeKeys.detail(routeId),
+          });
         }
         return false;
       }

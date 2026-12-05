@@ -86,6 +86,21 @@ export function conflict(message: string): ApiError {
 }
 
 /**
+ * Creating a Direction is only legal when the Route has no active Direction
+ * (ADR-0020 §amendment). Distinct from `CONFLICT` so the SPA can tell the
+ * operator to reload the Route instead of showing the concurrent-edit plate:
+ * the previous behaviour adopted the existing Direction as the derived return
+ * and silently re-kinded it (audit W1).
+ */
+export function directionExists(message: string): ApiError {
+  return new ApiError({
+    statusCode: 409,
+    code: ERROR_CODE.DIRECTION_EXISTS,
+    message,
+  });
+}
+
+/**
  * A save whose base is stale (ADR-0020). Distinct from the structural
  * `CONFLICT` because this one is resolvable: the client refetches the current
  * state and reconciles it with the Draft. `current_version` lets the client

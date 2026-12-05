@@ -7,6 +7,7 @@ export const ERROR_CODES = [
   "VALIDATION_ERROR",
   "CONFLICT",
   "VERSION_CONFLICT",
+  "DIRECTION_EXISTS",
   "INTERNAL",
 ] as const;
 

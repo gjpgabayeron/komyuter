@@ -103,7 +103,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | N3  | High     | Open   | Leave confirm double-fires on navigation                      | Navigation    |
 | N4  | Medium   | Open   | URL and store diverge by design                               | Navigation    |
 | N5  | Low      | Open   | Focus is not addressable; Back skips it                       | Navigation    |
-| W1  | Critical | Open   | Direction create silently re-kinds an existing Direction      | Save          |
+| W1  | Critical | Done   | Direction create silently re-kinds an existing Direction      | Save          |
 | W2  | High     | Open   | Save is not a freeze; the map stays live                      | Save          |
 | W3  | High     | Open   | Post-save stop hydration is lossy                             | Save          |
 | W4  | High     | Open   | Async continuation writes across a Route switch               | Save          |
@@ -357,7 +357,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 ### 4.3 Save and conflict (W)
 
-#### W1 — Direction create silently re-kinds an existing Direction · Critical · Open
+#### W1 — Direction create silently re-kinds an existing Direction · Critical · Done
 
 - **Where:** `directions.ts:251-266` (create guard is only `active.length >= 2`), `:292-305` (sibling lookup), `:427-476` (derived return rewrite); `RouteList.tsx:142-198` (detail seed refused once dirty); `plotting:1467-1477` (`seedFromOverview` never sets `directionId`).
 - **Trigger:** open a route seeded from the overview cache; edit before the detail query lands (or while it errors); Save. `directionId` is still `null`.
@@ -365,6 +365,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** **silent corruption of the seed dataset.** The existing Direction is reversed and retyped; its stop list is replaced; both Directions now describe a different route than the operator intended. No conflict, no warning.
 - **Fix sketch:** derive create mode from a server-known count, not a nullable local id. Send the count/version the client believes; refuse create when any active Direction exists unless the request is explicitly "add return". Disable Save until the detail seed resolves.
 - **Done when:** a save with no loaded Direction on a route that already has one is refused with a specific error, and a test reproduces the cache-seed-then-edit sequence.
+- **Resolved (M2d, 2026-12-05):** creating is not a save. `POST /routes/:id/directions` refuses with `409 DIRECTION_EXISTS` when any active Direction exists (both the plotted and legacy paths, plus a check inside the transaction); `0019_direction_one_active_base.sql` adds the partial unique index that decides the two-concurrent-create race, and `0018_direction_base_preflight.sql` names duplicate Routes before the index is built (`deploy/repair-duplicate-active-bases.sql` repairs them). The derived-return rewrite now only runs in replace mode. The SPA refuses a null-`directionId` save while the detail query is pending or reports an active Direction, and a server refusal re-fetches the detail. `plotting-save.test.ts` reproduces the exact sequence: one legacy Direction, then a plotted create — 409, and the existing row keeps its label, kind and stop list.
 
 #### W2 — Save is not a freeze; the map stays live · High · Open
 
@@ -869,6 +870,7 @@ Ordered by damage prevented per unit of work, not by severity alone.
 
 ## 10. Changelog
 
-| Date       | Change                                                     |
-| ---------- | ---------------------------------------------------------- |
-| 2026-12-05 | Initial audit at `fc1a5a1`; 59 findings recorded, all Open |
+| Date       | Change                                                                                 |
+| ---------- | -------------------------------------------------------------------------------------- |
+| 2026-12-05 | Initial audit at `fc1a5a1`; 59 findings recorded, all Open                             |
+| 2026-12-05 | W1 Done: one active base Direction enforced by API, preflight and partial unique index |

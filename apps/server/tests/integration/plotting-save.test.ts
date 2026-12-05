@@ -196,7 +196,7 @@ describe("Route plotting atomic save (FR-012/FR-027/FR-028, ADR-0008)", () => {
     expect(res.json().data.return_direction).toBeTruthy();
   });
 
-  it("rejects a third active direction with 409 (ADR-0008)", async () => {
+  it("rejects a create while the route already has active directions (409, ADR-0008)", async () => {
     const routeId = await createRoute("third");
     const first = await app.inject({
       method: "POST",
@@ -247,7 +247,69 @@ describe("Route plotting atomic save (FR-012/FR-027/FR-028, ADR-0008)", () => {
       },
     });
     expect(second.statusCode).toBe(409);
-    expect(second.json().error.code).toBe("CONFLICT");
+    expect(second.json().error.code).toBe("DIRECTION_EXISTS");
+  });
+
+  it("refuses a create when one active Direction already exists (W1, ADR-0020)", async () => {
+    // The W1 corruption: a client whose directionId is still null (seeded from
+    // the overview cache, edited before the detail query landed) POSTs a
+    // create. Before the fix the server adopted the existing Direction as the
+    // sibling and rewrote it as the derived return.
+    const routeId = await createRoute("one");
+    const existing = await app.inject({
+      method: "POST",
+      url: `/api/admin/routes/${routeId}/directions`,
+      headers: auth(),
+      payload: { label: "Outbound", base_polyline: LONG_POLYLINE },
+    });
+    expect(existing.statusCode).toBe(201);
+    const existingId = existing.json().data.direction_id as string;
+
+    const second = await app.inject({
+      method: "POST",
+      url: `/api/admin/routes/${routeId}/directions`,
+      headers: auth(),
+      payload: {
+        label: "To Port",
+        base_polyline: LONG_POLYLINE,
+        stops: [
+          {
+            name: "City Hall",
+            type: "terminal",
+            location: point(A),
+            stop_order: 1,
+          },
+          {
+            name: "Port",
+            type: "major_stop",
+            location: point(B),
+            stop_order: 2,
+          },
+        ],
+      },
+    });
+    expect(second.statusCode).toBe(409);
+    expect(second.json().error.code).toBe("DIRECTION_EXISTS");
+
+    // Nothing was re-kinded, relabelled or re-stopped: create refused before
+    // the first write of the transaction.
+    const list = await listDirections(routeId);
+    const rows = list.json().data as Array<{
+      direction_id: string;
+      label: string;
+      stops: unknown[];
+    }>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].direction_id).toBe(existingId);
+    expect(rows[0].label).toBe("Outbound");
+
+    const detail = await app.inject({
+      method: "GET",
+      url: `/api/admin/directions/${existingId}`,
+      headers: auth(),
+    });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().data.stops).toEqual([]);
   });
 
   it("PUT with stops + polyline replaces the base and re-derives the return", async () => {
