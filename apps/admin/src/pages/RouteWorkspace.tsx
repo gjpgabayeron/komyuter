@@ -56,6 +56,23 @@ const SNAP_WARNING_COPY: Record<string, string> = {
     "Road following is unavailable right now — showing a straight line. Place another stop to retry.",
 };
 
+/** M25: a dirty restriction range is not a route Draft; Back/unmount would
+ *  drop it silently. Session storage keeps it for this tab and this route. */
+interface SavedRestrictionDraft {
+  routeId: string;
+  directionId: string;
+  fromIndex: number | null;
+  toIndex: number | null;
+  mode: "picking" | "idle";
+  kind: string;
+  detourId: string | null;
+  note: string;
+  isActive: boolean;
+}
+
+const restrictionDraftKey = (routeId: string, directionId: string) =>
+  `komyuter.restriction-draft.${routeId}.${directionId}`;
+
 /**
  * The Route Workspace — a three-column, four-state orchestrator (ADR-0014).
  * The orchestration (route queries, four-state derivation, draft/undo/redo/
@@ -117,11 +134,64 @@ function RouteWorkspaceInner() {
   const routeId = usePlottingStore((s) => s.routeId);
 
   useEffect(() => {
-    // A Route change abandons the restriction editor; the route itself is
-    // already behind the workspace leave guard (R3 keeps the in-editor
-    // transitions explicit, not this teardown).
-    useRestrictionStore.getState().exit();
+    const route = routeId;
+    const directionId = usePlottingStore.getState().directionId;
+    // M25: a restriction range survives a Back/unmount for this tab.
+    if (route && directionId) {
+      try {
+        const raw = window.sessionStorage.getItem(
+          restrictionDraftKey(route, directionId),
+        );
+        if (raw) {
+          const saved = JSON.parse(raw) as SavedRestrictionDraft;
+          window.sessionStorage.removeItem(
+            restrictionDraftKey(route, directionId),
+          );
+          useRestrictionStore.getState().enter();
+          useRestrictionStore.setState({
+            dirty: true,
+            fromIndex: saved.fromIndex,
+            toIndex: saved.toIndex,
+            mode: saved.fromIndex === null ? "picking" : saved.mode,
+            kind: saved.kind as never,
+            detourId: saved.detourId,
+            note: saved.note,
+            isActive: saved.isActive,
+          });
+        } else {
+          useRestrictionStore.getState().exit();
+        }
+      } catch {
+        useRestrictionStore.getState().exit();
+      }
+    } else {
+      useRestrictionStore.getState().exit();
+    }
     return () => {
+      const state = useRestrictionStore.getState();
+      const liveDirection = usePlottingStore.getState().directionId;
+      if (route && liveDirection && state.editing && state.dirty) {
+        try {
+          const saved: SavedRestrictionDraft = {
+            routeId: route,
+            directionId: liveDirection,
+            fromIndex: state.fromIndex,
+            toIndex: state.toIndex,
+            mode: state.mode,
+            kind: state.kind,
+            detourId: state.detourId,
+            note: state.note,
+            isActive: state.isActive,
+          };
+          window.sessionStorage.setItem(
+            restrictionDraftKey(route, liveDirection),
+            JSON.stringify(saved),
+          );
+        } catch {
+          // Session storage is best-effort; the leave guard still covers the
+          // in-app navigation paths that can show a dialog.
+        }
+      }
       useRestrictionStore.getState().exit();
     };
   }, [routeId]);

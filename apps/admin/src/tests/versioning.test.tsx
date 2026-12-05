@@ -139,6 +139,20 @@ describe("Direction Version threading (WP7)", () => {
       base: null,
     });
     expect(loadDraft(USER_ID, ROUTE_ID, DIRECTION_ID)).not.toBeNull();
+    // T8: the pre-create slot must also be superseded by Load Latest.
+    saveDraft(USER_ID, {
+      schemaVersion: 2,
+      routeId: ROUTE_ID,
+      directionId: null,
+      stops: usePlottingStore.getState().stops,
+      polyline: usePlottingStore.getState().polyline,
+      connections: usePlottingStore.getState().connections,
+      history: { past: [], future: [] },
+      routeMeta: null,
+      pathStopIds: null,
+      base: null,
+    });
+    expect(loadDraft(USER_ID, ROUTE_ID, null)).not.toBeNull();
 
     fireEvent.click(screen.getByTestId("load-latest"));
     fireEvent.click(await screen.findByText("Load latest"));
@@ -150,6 +164,7 @@ describe("Direction Version threading (WP7)", () => {
       "s2",
     ]);
     expect(loadDraft(USER_ID, ROUTE_ID, DIRECTION_ID)).toBeNull();
+    expect(loadDraft(USER_ID, ROUTE_ID, null)).toBeNull();
     expect(
       queryClient.getQueryData<RouteDetail>(routeKeys.detail(ROUTE_ID))
         ?.version,

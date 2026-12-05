@@ -28,8 +28,8 @@ function renderWithLink(): void {
     browser: true,
     children: (
       <>
-        <Link to="/routes" data-testid="to-overview">
-          All routes
+        <Link to="/accounts" data-testid="to-overview">
+          Accounts
         </Link>
         <Probe />
       </>
@@ -65,7 +65,7 @@ describe("Leave-anyway navigation (RA-09)", () => {
     fireEvent.click(leaveAnyway);
 
     await waitFor(() => {
-      expect(window.location.pathname).toBe("/routes");
+      expect(window.location.pathname).toBe("/accounts");
     });
     expect(usePlottingStore.getState().routeId).toBeNull();
     expect(screen.queryByText(/unsaved changes/i)).toBeNull();

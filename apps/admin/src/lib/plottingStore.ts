@@ -280,7 +280,12 @@ export interface ViewportBounds {
 
 /** Why the current search returned no rows, if it returned none. */
 export type PoiSearchStatus =
-  "no_token" | "upstream_error" | "request_failed" | "out_of_area" | null;
+  | "no_token"
+  | "upstream_error"
+  | "request_failed"
+  | "out_of_area"
+  | "no_results"
+  | null;
 
 /** The camera as the store sees it: centre, zoom and what is on screen. */
 export interface MapViewport {
@@ -915,6 +920,9 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         seedSource: null,
         history: emptyHistory(),
         savedBaseline: null,
+        pathStopIds: null,
+        conflictPreview: null,
+        poiFocus: null,
       });
       if (routeId !== null) {
         get().requestFit();
@@ -1611,6 +1619,9 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         savedBaseline: null,
         pathStopIds: null,
         seedSource: null,
+        conflictPreview: null,
+        poiFocus: null,
+        mapViewport: null,
       });
     },
   };

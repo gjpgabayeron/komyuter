@@ -189,7 +189,24 @@ export function saveDraft(
   payload: DraftDraft,
   storage: StorageLike = defaultStorage(),
 ): string | null {
-  if (payload.stops.length === 0 && !payload.polyline) return null;
+  const meta = payload.routeMeta;
+  const baseMeta = payload.base?.routeMeta ?? null;
+  const metaChanged =
+    meta !== null &&
+    baseMeta !== null &&
+    (meta.name !== baseMeta.name ||
+      meta.shortName !== baseMeta.shortName ||
+      meta.color !== baseMeta.color ||
+      meta.isActive !== baseMeta.isActive ||
+      (meta.fareConfigId ?? null) !== (baseMeta.fareConfigId ?? null));
+  if (payload.stops.length === 0 && !payload.polyline && !metaChanged) {
+    // M3: an empty draft is not "nothing to recover" — it is the absence of a
+    // draft. Remove the slot, or removed stops reappear from an older save.
+    const emptyKey = draftKey(userId, payload.routeId, payload.directionId);
+    storage.removeItem(emptyKey);
+    dropFromIndex(userId, payload.routeId, payload.directionId, storage);
+    return null;
+  }
   const key = draftKey(userId, payload.routeId, payload.directionId);
   const stamped: DraftPayload = {
     ...payload,

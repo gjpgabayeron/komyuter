@@ -121,4 +121,33 @@ describe("Create-direction draft (RA-33) and W1 refusal (RA-34)", () => {
       base_version: 3,
     });
   });
+
+  it("does not adopt the derived return when the base is deactivated (H9)", async () => {
+    const mocks = workspaceMocks();
+    const detail = routeDetailFixture(3);
+    const base = detail.directions[0];
+    mocks.routeQuery.data = {
+      ...detail,
+      directions: [
+        { ...base, is_active: false },
+        {
+          ...base,
+          direction_id: "33333333-3333-4333-8333-333333333333",
+          is_active: true,
+        },
+      ],
+    };
+    renderWorkspaceHarness({ path: PATH });
+
+    seedNewDirectionDraft();
+    fireEvent.click(screen.getByTestId("save"));
+
+    await waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenCalledWith(
+        expect.stringMatching(/base direction is deactivated/i),
+      ),
+    );
+    expect(usePlottingStore.getState().directionId).toBeNull();
+    expect(mocks.replaceDirection).not.toHaveBeenCalled();
+  });
 });

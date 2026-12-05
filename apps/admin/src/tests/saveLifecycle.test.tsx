@@ -221,4 +221,55 @@ describe("Save lifecycle (WP2)", () => {
     expect(screen.getByTestId("probe").dataset.saveHalf).toBe("");
     expect(screen.getByTestId("probe").dataset.conflict).toBe("false");
   });
+
+  it("re-bases a metadata-only VERSION_CONFLICT on the next save (H2)", async () => {
+    const mocks = workspaceMocks();
+    mocks.updateRoute.mockRejectedValueOnce(
+      new ApiError("VERSION_CONFLICT", "conflict", 409, 5),
+    );
+    mocks.updateRoute.mockResolvedValueOnce({
+      route_id: "11111111-1111-4111-8111-111111111111",
+      name: "Route One edited",
+      short_name: "R1",
+      color: "#118ab2",
+      is_active: true,
+      fare_config_id: null,
+      version: 6,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    renderWorkspaceHarness({ path: ROUTE_PATH });
+    act(() => {
+      usePlottingStore.getState().setRouteMeta({
+        name: "Route One edited",
+        shortName: "R1",
+        color: "#118ab2",
+        isActive: true,
+        fareConfigId: null,
+      });
+    });
+
+    fireEvent.click(screen.getByTestId("save"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("probe").dataset.conflict).toBe("true");
+
+    fireEvent.click(screen.getByTestId("save"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mocks.updateRoute.mock.calls.at(-1)?.[0]).toMatchObject({
+      base_version: 5,
+    });
+    expect(screen.getByTestId("probe").dataset.conflict).toBe("false");
+  });
 });
