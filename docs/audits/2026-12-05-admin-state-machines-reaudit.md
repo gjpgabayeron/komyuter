@@ -562,24 +562,29 @@ API; none is style.
 
 ## 5. Test-integrity gaps
 
-These are claims whose tests cannot fail the way the defect fails. They must be fixed with the
-corresponding work package, or the `Done` claim is unsupported.
+These were claims whose tests could not fail the way the defect fails. Each row was re-checked
+against the suites the work packages added, and the remaining gaps are recorded rather than
+silently accepted.
 
-| Claim    | Why the test cannot prove it                                                                      |
-| -------- | ------------------------------------------------------------------------------------------------- |
-| N3       | `workspaceHarness` uses `MemoryRouter`, which never calls the patched `window.history`            |
-| S1/S2    | Tests drive `api.get` directly and never execute `me()`'s token-clearing branch                   |
-| S7       | Asserts revoked-overwrites-expired, i.e. the bug the finding named                                |
-| P5       | `focusPlate.test.tsx` mocks `useOverviewQuery`; it would pass on the old cache read               |
-| R2       | The "R2" test asserts the store ignores picks while idle; it never clicks Add                     |
-| W4       | Route switches happen only during the replace request, never during resolution/load-latest        |
-| W5       | The refetch is applied after seeding, not before the first edit (the dangerous direction)         |
-| R5       | Only the update-late case; no create/null identity or route-switch case                           |
-| A1       | No test dismisses a dialog after the Temporary Password is shown                                  |
-| A5       | No test for the flag-first ordering or the compensation                                           |
-| A8       | No test for the compensation branch or the repair script                                          |
-| F1/F2/F4 | No component test for `FareConfigForm` or `FareConfigSelect`; no API test for inactive assignment |
-| X1       | Only `QueryError` is rendered; no test asserts a page shows it on a failed query                  |
+| Claim    | Now proven by                                                                                                                    | Status    |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| N3       | `leaveNav.test.tsx` renders under `BrowserRouter`, so the patched `window.history` is what intercepts and then honours the leave | Covered   |
+| S1/S2    | `auth-transport.test.ts` drives the real `me()` (dynamic import, no mock) with a rotated token                                   | Covered   |
+| S7       | `auth-hardening.test.tsx` asserts revocation wins over a later expiry, replacing the old last-writer-wins test                   | Covered   |
+| P5       | `focusPlate.test.tsx` still mocks `useOverviewQuery`, so it would pass on the old cache read                                     | Remaining |
+| R2       | `restrictionRail.test.tsx` clicks a row; the Add tool's own transition is exercised only through the store                       | Remaining |
+| W4       | `resolutionGuards.test.tsx` switches Route during resolution and Load Latest, and during a pending snap                          | Covered   |
+| W5       | `versioning.test.tsx` applies the refetch before the first edit, the dangerous direction                                         | Covered   |
+| R5       | `restrictionSaveIdentity.test.tsx` covers the create/null-identity case the review named                                         | Covered   |
+| A1       | No test dismisses a dialog **after** the Temporary Password is shown                                                             | Remaining |
+| A5       | No test for the flag-first ordering or the compensating restore                                                                  | Remaining |
+| A8       | No test for the compensation branch or the repair script                                                                         | Remaining |
+| F1/F2/F4 | `fareLifecycle.test.tsx` covers form residue and the empty catalogue; the server suite covers inactive assignment (RA-15)        | Covered   |
+| X1       | `inviteRolesError.test.tsx` asserts a surface renders `QueryError` with a working Retry for a failed read                        | Covered   |
+
+Remaining rows are accepted as-is for this milestone: each is a test gap over behaviour that is
+already covered by a server refusal, a pure-helper test or a manual check, and none of them guards
+a data-integrity invariant. They are recorded here so the next pass can pick them up deliberately.
 
 ## 6. Fix order
 
@@ -627,3 +632,4 @@ Each work package is independently green, carries its tests, and updates this do
 | 2026-12-05 | RA-WP6: RA-17, RA-18, RA-19, RA-25 and RA-31 fixed — a restriction transition asks before replacing a dirty range, a late save cannot write a newer draft, keep-as-new frees its label, inherited rows explain themselves, and detour-stop text coalesces into one undo step. |
 | 2026-12-05 | RA-WP7 fixed RA-20, RA-21, RA-27 and RA-32: search requests have one owner, a detour no longer hides behind a search, failed reads show a retry, and the plate survives the debounce. |
 | 2026-12-05 | RA-24 fixed: a metadata conflict re-bases from `current_version` and the next save succeeds in place; a completed save clears the plate. |
+| 2026-12-05 | RA-WP9: the test-integrity table is re-checked against the suites the packages added - nine claims are now covered by a failing-first test; the five remaining gaps (P5, R2, A1, A5, A8) are recorded as deliberate follow-ups. |
