@@ -332,7 +332,14 @@ export async function registerRoutes(
         patch.is_active !== undefined
           ? (patch.is_active as boolean)
           : existing.is_active;
-      if (nextIsActive) {
+      // M10: only taking a draft Route live re-validates its existing config.
+      // Re-running the check on every save of an already-active Route turns an
+      // unchanged (now inactive) reference into a false 422 on a rename.
+      if (
+        patch.fare_config_id === undefined &&
+        !existing.is_active &&
+        nextIsActive
+      ) {
         await assertFareConfigAssignable(db, nextFareConfigId);
       }
 

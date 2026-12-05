@@ -185,6 +185,27 @@ export async function registerFareConfigs(
       const resultIsDefault =
         body.is_default !== undefined ? body.is_default : existing.is_default;
 
+      // The DELETE route already refuses to take a referenced config out of
+      // service; the PUT must enforce the same invariant, or Edit becomes a
+      // side door that leaves an active Route on an inactive fare config.
+      if (existing.is_active && body.is_active === false) {
+        const [activeReference] = await db
+          .select({ route_id: routesTable.route_id })
+          .from(routesTable)
+          .where(
+            and(
+              eq(routesTable.fare_config_id, fareConfigId),
+              eq(routesTable.is_active, true),
+            ),
+          )
+          .limit(1);
+        if (activeReference) {
+          throw conflict(
+            "Cannot deactivate fare configuration referenced by active Routes",
+          );
+        }
+      }
+
       // FR-015: an inactive configuration must never be default.
       if (resultIsDefault && !resultIsActive) {
         throw conflict(

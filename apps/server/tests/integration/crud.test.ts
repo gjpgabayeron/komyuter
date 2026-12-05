@@ -1173,6 +1173,42 @@ describe("fare configuration lifecycle guards (feature 006)", () => {
     expect(read.is_active).toBe(true);
   });
 
+  it("rejects deactivating a fare config referenced by an active route via PUT with 409", async () => {
+    const { fare_config_id } = await createFareConfig("Guard Put Active Ref");
+    const routeId = uniqueRouteId("put-ref-active");
+    await createRoute(routeId, fare_config_id);
+
+    const res = await app.inject({
+      method: "PUT",
+      url: `/api/admin/fare-configs/${fare_config_id}`,
+      headers: auth(),
+      payload: { is_active: false },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("CONFLICT");
+
+    const read = await getFareConfig(fare_config_id);
+    expect(read.is_active).toBe(true);
+  });
+
+  it("allows deactivating a fare config referenced only by an inactive route via PUT", async () => {
+    const { fare_config_id } = await createFareConfig("Guard Put Inactive Ref");
+    const routeId = uniqueRouteId("put-ref-inactive");
+    await createRoute(routeId, fare_config_id, false);
+
+    const res = await app.inject({
+      method: "PUT",
+      url: `/api/admin/fare-configs/${fare_config_id}`,
+      headers: auth(),
+      payload: { is_active: false },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.is_active).toBe(false);
+
+    const read = await getFareConfig(fare_config_id);
+    expect(read.is_active).toBe(false);
+  });
+
   it("allows deactivating a fare config referenced only by an inactive route", async () => {
     const { fare_config_id } = await createFareConfig("Guard Inactive Ref");
     const routeId = uniqueRouteId("ref-inactive");
