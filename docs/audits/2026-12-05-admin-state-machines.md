@@ -143,7 +143,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | P1  | High     | Done   | Read-only Account can create a phantom stop                   | Search/map    |
 | P2  | Medium   | Done   | Search loading can stick; area search has no ownership        | Search/map    |
 | P3  | Medium   | Done   | Search/selection/session coupling                             | Search/map    |
-| P4  | Low      | Open   | Camera producers are unarbitrated                             | Search/map    |
+| P4  | Low      | Done   | Camera producers are unarbitrated                             | Search/map    |
 | P5  | Low      | Open   | Overview cache and gate edge cases                            | Search/map    |
 | X1  | Medium   | Open   | Query failures have no surface                                | Cross-cutting |
 | X2  | Low      | Open   | Duplicate error toasts                                        | Cross-cutting |
@@ -804,13 +804,20 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
   unknown empty-answer status renders a general line instead of an empty plate.
   Covered by `searchSession.test.tsx`.
 
-#### P4 — Camera producers are unarbitrated · Low · Open
+#### P4 - Camera producers are unarbitrated · Low · Done
 
 - **Where:** the map feature files (`RouteFitter`, `PoiFocuser`, `SelectionPanner`, `CameraPaddingController`, overview fit).
 - **Behaviour:** several effects can fit the camera in one commit; a fit can consume its counter without points; the 3D style load has no retry.
 - **Impact:** occasional wrong camera or a style that never finishes loading.
 - **Fix sketch:** one camera controller with a priority queue; retry style load.
 - **Done when:** one event produces one camera move.
+- **Resolved (M2d, 2026-12-05):** `lib/cameraQueue.ts` coalesces a commit — one
+  `apply` per microtask, priority selection > POI focus > route fit > padding —
+  and the stop panner, search focuser, route fitter and padding controller all
+  request through it. `RouteFitter` keeps a fit pending until stops exist
+  instead of consuming the counter on an empty frame, and
+  `PerspectiveController` waits for the next style/load event rather than
+  returning once when the style is not ready. Covered by `cameraQueue.test.ts`.
 
 #### P5 — Overview cache and gate edge cases · Low · Open
 
@@ -970,3 +977,4 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | N1, N2, N3, N4, N5, D5 Done: New Route and foreign-draft restore are guarded; one confirm navigates once; the URL mirrors the open Route with guarded Back; focus is restored; a Route switch closes the detour editor |
 | 2026-12-05 | S1-S8 Done: token-stamped endings, session epoch, recoverable unreachable state, cleared identities, server logout with cache/store reset, focus and 403 identity refresh, one end reason, request-failure notice      |
 | 2026-12-05 | P3 Done: a confident hit settles the session instead of leaving the chrome blank; restriction mode abandons the search; a closing plate refuses clicks                                                                 |
+| 2026-12-05 | P4 Done: one camera queue per commit with an explicit priority; a fit waits for stops; the 3D tilt waits for the style to load                                                                                         |

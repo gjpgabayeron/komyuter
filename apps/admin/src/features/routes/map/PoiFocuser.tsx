@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useMap } from "react-map-gl/maplibre";
 import type { CoordinatePair } from "@komyuter/shared";
 import { usePlottingStore } from "@/lib/plottingStore";
+import { scheduleCameraMove } from "@/lib/cameraQueue";
 import type { CameraPadding } from "@/features/routes/workspace/geometry";
 
 /** Bounding box of a point set, as `[sw, ne]` in `[lng, lat]` order. */
@@ -47,26 +48,31 @@ export function PoiFocuser({ padding }: { padding: CameraPadding }) {
 
   useEffect(() => {
     if (!map || !focus) return;
-    // The request arrived with the layout that answers it (the results plate
-    // has just opened), so this is the post-reveal visible region.
-    map.setPadding(paddingRef.current);
-    if (focus.kind === "point") {
-      map.flyTo({ center: focus.location, zoom: 15, duration: 600 });
-    } else if (focus.locations.length > 0) {
-      const [southWest, northEast] = boundsOf(focus.locations);
-      const degenerate =
-        southWest[0] === northEast[0] && southWest[1] === northEast[1];
-      if (degenerate) {
-        // A single candidate has no extent to fit; flying reads the same.
-        map.flyTo({ center: southWest, zoom: 15, duration: 600 });
-      } else {
-        map.fitBounds([southWest, northEast], {
-          maxZoom: 16,
-          duration: 600,
-        });
-      }
-    }
+    // Consumed here, not in the applied callback: if a selection pan outranks
+    // this focus, the request is answered by being dropped, not replayed later.
     usePlottingStore.getState().clearPoiFocus();
+    const target = paddingRef.current;
+    scheduleCameraMove("poiFocus", () => {
+      // The request arrived with the layout that answers it (the results plate
+      // has just opened), so this is the post-reveal visible region.
+      map.setPadding(target);
+      if (focus.kind === "point") {
+        map.flyTo({ center: focus.location, zoom: 15, duration: 600 });
+      } else if (focus.locations.length > 0) {
+        const [southWest, northEast] = boundsOf(focus.locations);
+        const degenerate =
+          southWest[0] === northEast[0] && southWest[1] === northEast[1];
+        if (degenerate) {
+          // A single candidate has no extent to fit; flying reads the same.
+          map.flyTo({ center: southWest, zoom: 15, duration: 600 });
+        } else {
+          map.fitBounds([southWest, northEast], {
+            maxZoom: 16,
+            duration: 600,
+          });
+        }
+      }
+    });
   }, [map, focus]);
 
   return null;
