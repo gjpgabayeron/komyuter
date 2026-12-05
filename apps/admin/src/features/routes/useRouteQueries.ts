@@ -1,9 +1,18 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/lib/api";
 import { fareConfigKeys, routeKeys } from "@/lib/queryKeys";
-import { readOverviewCache, writeOverviewCache } from "@/lib/overviewCache";
+import {
+  readOverviewCache,
+  writeOverviewCache,
+  clearOverviewCache,
+} from "@/lib/overviewCache";
 import {
   patchRouteCreated,
   patchRouteDeleted,
@@ -46,6 +55,20 @@ import {
   updateRestriction,
   updateRoute,
 } from "./routesApi";
+
+/**
+ * P5: the overview mirror is a persisted copy of route geometry, so any write
+ * that changes a route makes it wrong for the next reload (a deleted route came
+ * back, an edited polyline was stale). Drop the mirror and refetch the live
+ * query when one is mounted.
+ */
+function refreshOverviewCache(
+  queryClient: QueryClient,
+  key: readonly unknown[],
+) {
+  clearOverviewCache();
+  void queryClient.invalidateQueries({ queryKey: key });
+}
 
 /** Route summary list (listRoutes); refetched on window focus so remote
  *  (multi-admin) changes surface without push infrastructure. */
@@ -126,6 +149,7 @@ export function useCreateRouteMutation() {
     mutationFn: (payload: CreateRoutePayload) => createRoute(payload),
     onSuccess: (route: RouteSummary) => {
       patchRouteCreated(queryClient, route);
+      refreshOverviewCache(queryClient, routeKeys.overview);
       // F4: active_route_count in the fare list just changed.
       void queryClient.invalidateQueries({ queryKey: fareConfigKeys.all });
       toast.success(`Route "${route.name}" created.`);
@@ -149,6 +173,7 @@ export function useDeleteRouteMutation() {
     }) => deleteRoute(routeId, baseVersion),
     onSuccess: (_result, { routeId }) => {
       patchRouteDeleted(queryClient, routeId);
+      refreshOverviewCache(queryClient, routeKeys.overview);
       void queryClient.invalidateQueries({ queryKey: fareConfigKeys.all });
       toast.success("Route deleted.");
     },
@@ -166,6 +191,7 @@ export function useUpdateRouteMutation(routeId: string) {
       updateRoute(routeId, patch),
     onSuccess: (route: RouteSummary) => {
       patchRouteMeta(queryClient, route);
+      refreshOverviewCache(queryClient, routeKeys.overview);
       void queryClient.invalidateQueries({ queryKey: fareConfigKeys.all });
       toast.success("Route updated.");
     },
@@ -184,6 +210,8 @@ export function useSaveDirectionMutation(routeId: string) {
       saveDirection(routeId, payload),
     onSuccess: (result: DirectionSaveResult) => {
       patchRouteFromSave(queryClient, result);
+      // A direction write changes the polyline the overview draws.
+      refreshOverviewCache(queryClient, routeKeys.overview);
     },
     onError: (error: Error) => {
       // A save conflict surfaces as an inline banner, not a toast; a stale base
@@ -207,6 +235,8 @@ export function useReplaceDirectionMutation(directionId: string) {
       replaceDirection(directionId, payload),
     onSuccess: (result: DirectionSaveResult) => {
       patchRouteFromSave(queryClient, result);
+      // A direction write changes the polyline the overview draws.
+      refreshOverviewCache(queryClient, routeKeys.overview);
     },
     onError: (error: Error) => {
       if (

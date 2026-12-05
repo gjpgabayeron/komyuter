@@ -35,7 +35,14 @@ export function NarrowWindowGate({ layout, children }: NarrowWindowGateProps) {
   // inert attribute, and this keeps the covered chrome unfocusable.
   const innerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const [belowFloor, setBelowFloor] = useState(false);
+  // P5: read the floor at first render, not in an effect after paint. On a
+  // narrow window the covered chrome used to flash before the gate appeared.
+  const [belowFloor, setBelowFloor] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      !window.matchMedia("(min-width: 1024px)").matches,
+  );
 
   // Measure this wrapper (the workspace width, right of the shell rail) and
   // recompute the free map region from the formula (contract §3). Initial

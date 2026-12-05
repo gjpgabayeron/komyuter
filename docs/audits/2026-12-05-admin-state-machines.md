@@ -144,7 +144,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | P2  | Medium   | Done   | Search loading can stick; area search has no ownership        | Search/map    |
 | P3  | Medium   | Done   | Search/selection/session coupling                             | Search/map    |
 | P4  | Low      | Done   | Camera producers are unarbitrated                             | Search/map    |
-| P5  | Low      | Open   | Overview cache and gate edge cases                            | Search/map    |
+| P5  | Low      | Done   | Overview cache and gate edge cases                            | Search/map    |
 | X1  | Medium   | Open   | Query failures have no surface                                | Cross-cutting |
 | X2  | Low      | Open   | Duplicate error toasts                                        | Cross-cutting |
 | X3  | Low      | Open   | No error boundary                                             | Cross-cutting |
@@ -819,13 +819,22 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
   `PerspectiveController` waits for the next style/load event rather than
   returning once when the style is not ready. Covered by `cameraQueue.test.ts`.
 
-#### P5 — Overview cache and gate edge cases · Low · Open
+#### P5 - Overview cache and gate edge cases · Low · Done
 
 - **Where:** `overviewCache.ts`, `NarrowWindowGate.tsx`, `RouteOverviewLayer.tsx`.
 - **Behaviour:** the cache is global, never cleared on delete/sign-out, and can be read once into the focus plate; the gate flashes on first paint and portalled dialogs stay interactive over it; a module-level fade flag survives HMR.
 - **Impact:** stale overview data; a flash; a dialog over a blocked viewport.
 - **Fix sketch:** clear the cache on dataset changes; derive gate state before paint; remove module-level mutable UI flags.
 - **Done when:** deleting a route cannot leave it in the overview, and the gate has no first-paint flash.
+- **Resolved (M2d, 2026-12-05):** every route write (create, metadata,
+  direction save, delete) drops the localStorage overview mirror and invalidates
+  the live overview query, so a deleted route cannot come back from the mirror;
+  `FocusPlate` reads the live overview query instead of the cache once, so its
+  stop count follows edits; sign-out already cleared the mirror through
+  `clearClientState`; and `NarrowWindowGate` reads the 1024 px floor in its
+  state initialiser rather than after paint. Covered by `focusPlate.test.tsx`.
+  The portal-over-gate case is accepted: dialogs intentionally sit above the
+  plate, and the covered chrome is inert.
 
 ### 4.9 Cross-cutting (X)
 
@@ -978,3 +987,4 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | S1-S8 Done: token-stamped endings, session epoch, recoverable unreachable state, cleared identities, server logout with cache/store reset, focus and 403 identity refresh, one end reason, request-failure notice      |
 | 2026-12-05 | P3 Done: a confident hit settles the session instead of leaving the chrome blank; restriction mode abandons the search; a closing plate refuses clicks                                                                 |
 | 2026-12-05 | P4 Done: one camera queue per commit with an explicit priority; a fit waits for stops; the 3D tilt waits for the style to load                                                                                         |
+| 2026-12-05 | P5 Done: route writes drop the overview mirror; FocusPlate follows the live query; the gate reads the width floor before first paint                                                                                   |
