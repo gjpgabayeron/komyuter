@@ -572,4 +572,14 @@ describe("detour store — M2d re-audit (RA-19, RA-31)", () => {
 
     expect(get().past).toHaveLength(1);
   });
+
+  it("gives two new detours distinct session identities (R4)", () => {
+    const store = openNewStore();
+    const first = store.getState().draftSessionId;
+    store.getState().openNew({ ...TARGET, existingDetourCount: 1 });
+    const second = store.getState().draftSessionId;
+
+    expect(first).toBeGreaterThan(0);
+    expect(second).toBeGreaterThan(first);
+  });
 });

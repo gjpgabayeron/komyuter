@@ -190,6 +190,9 @@ async function snapToLoop(
 }
 
 let snapSeq = 0;
+/** R4: distinguishes two editors opened on the same Direction (both have
+ *  `editDetourId === null` when new). */
+let draftSessionCounter = 0;
 
 export interface DetourState {
   open: boolean;
@@ -229,6 +232,10 @@ export interface DetourState {
   editBaseline: DetourEntity | null;
   /** Detour count at open — save-time conflict guard (US4, SC-014). */
   baselineDetourCount: number;
+  /** R4: identity of this editor session. Two new detours on one Direction
+   *  share `editDetourId === null`, so a late save needs this to know whether
+   *  the editor it opened is still the one on screen. */
+  draftSessionId: number;
   /** True when a persisted draft for this direction awaits a restore choice. */
   draftOffer: boolean;
   /** True once the admin has actually changed the composition (drives draft
@@ -311,6 +318,7 @@ const IDLE_STATE = {
   editDetourId: null,
   editBaseline: null,
   baselineDetourCount: 0,
+  draftSessionId: 0,
   draftOffer: false,
   touched: false,
   past: [],
@@ -458,6 +466,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         textHistory = null;
         set({
           ...IDLE_STATE,
+          draftSessionId: ++draftSessionCounter,
           hiddenDetourIds: get().hiddenDetourIds,
           open: true,
           target,
@@ -486,6 +495,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         const reentryMode = !entry ? "entry" : !exit ? "exit" : "waypoint";
         set({
           ...IDLE_STATE,
+          draftSessionId: ++draftSessionCounter,
           hiddenDetourIds: get().hiddenDetourIds,
           open: true,
           mode: reentryMode,
@@ -882,6 +892,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         snapSeq += 1;
         set({
           ...IDLE_STATE,
+          draftSessionId: ++draftSessionCounter,
           open: true,
           mode: draft.mode,
           target: draft.target,

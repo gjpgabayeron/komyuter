@@ -35,6 +35,7 @@ export function useDetourSave() {
   const touched = useDetourStore((s) => s.touched);
   const editDetourId = useDetourStore((s) => s.editDetourId);
   const editBaseline = useDetourStore((s) => s.editBaseline);
+  const draftSessionId = useDetourStore((s) => s.draftSessionId);
   const isActive = useDetourStore((s) => s.isActive);
   const validateSave = useDetourStore((s) => s.validateSave);
   const setLastError = useDetourStore((s) => s.setLastError);
@@ -52,10 +53,20 @@ export function useDetourSave() {
   const closeAfterSave = (expected: {
     directionId: string;
     detourId: string | null;
+    sessionId: number;
   }) => {
     const live = useDetourStore.getState();
-    // M18: the save may resolve after the operator opened another detour.
-    // Clear the saved draft, but never close the newer editor.
+    // R4: two new detours on the same Direction share `editDetourId === null`.
+    // The session id is what tells the save's own editor from a newer one.
+    if (
+      live.target?.directionId !== expected.directionId ||
+      live.editDetourId !== expected.detourId ||
+      live.draftSessionId !== expected.sessionId
+    ) {
+      return;
+    }
+    // M18/R4: only the still-open editor's draft may be cleared; a newer
+    // editor uses the same direction-scoped key for a new detour.
     if (userId) {
       if (expected.detourId) {
         clearDetourDraftFor(userId, expected.directionId, expected.detourId);
@@ -63,12 +74,7 @@ export function useDetourSave() {
         clearDetourDraft(userId, expected.directionId);
       }
     }
-    if (
-      live.target?.directionId === expected.directionId &&
-      live.editDetourId === expected.detourId
-    ) {
-      live.close();
-    }
+    live.close();
   };
 
   const buildEditPatch = (
@@ -163,6 +169,7 @@ export function useDetourSave() {
         closeAfterSave({
           directionId: target.directionId,
           detourId: editDetourId,
+          sessionId: draftSessionId,
         });
         return {
           ok: true,
@@ -202,7 +209,11 @@ export function useDetourSave() {
       await queryClient.invalidateQueries({
         queryKey: routeKeys.detours(target.directionId),
       });
-      closeAfterSave({ directionId: target.directionId, detourId: null });
+      closeAfterSave({
+        directionId: target.directionId,
+        detourId: null,
+        sessionId: draftSessionId,
+      });
       return {
         ok: true,
         directionVersion: saved.direction_version ?? baseVersion,
