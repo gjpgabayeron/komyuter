@@ -219,6 +219,9 @@ export function PoiSearchBar({
       cancelled = true;
       controller.abort();
       clearTimeout(timer);
+      // P2: an aborted request still ends its loading state; the unmount or
+      // superseding keystroke must not leave the plate spinning forever.
+      setPoiLoading(false);
     };
     // Keyed to the query only: the store actions are stable, and `runQuery`
     // reads the camera at call time, so including their identities would
