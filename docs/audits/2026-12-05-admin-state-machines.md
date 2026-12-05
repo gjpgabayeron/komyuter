@@ -15,6 +15,11 @@
 > `docs/audits/2026-12-05-admin-state-machines-plan.md` under milestone **M2d**. This file owns what
 > is wrong and each finding's acceptance criterion; that file owns how it is fixed.
 
+> **Re-audit (2026-12-05).** The M2d closures were re-derived from the code at `af6c890`. **36 are
+> verified, 23 are partial, and 38 new defects were recorded** in
+> `docs/audits/2026-12-05-admin-state-machines-reaudit.md`. That document is the current status for
+> those IDs; the `Done` markers below record what M2d attempted, not proof that the failure is gone.
+
 ---
 
 ## 1. How to use this tracker
