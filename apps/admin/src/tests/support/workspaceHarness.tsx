@@ -27,12 +27,14 @@ const mocks = vi.hoisted(() => {
     success: vi.fn(),
     error: vi.fn(),
     message: vi.fn(),
+    warning: vi.fn(),
     dismiss: vi.fn(),
   });
 
   return {
     toast,
     authUser: {
+      id: "user-1",
       userId: "user-1",
       email: "admin@komyuter.ph",
       name: "Ana",
@@ -57,8 +59,14 @@ const mocks = vi.hoisted(() => {
     createRoute: vi.fn(),
     deleteRoute: vi.fn(),
     getRoute: vi.fn(),
-    saveDetour: vi.fn(async () => true),
-    saveRestriction: vi.fn(async () => true),
+    saveDetour: vi.fn(async (baseVersion: number) => ({
+      ok: true as const,
+      directionVersion: baseVersion,
+    })),
+    saveRestriction: vi.fn(async (baseVersion: number) => ({
+      ok: true as const,
+      directionVersion: baseVersion,
+    })),
     noop,
   };
 });
@@ -157,12 +165,19 @@ export function resetWorkspaceHarness(): void {
   mocks.deleteRoute.mockReset();
   mocks.getRoute.mockReset();
   mocks.saveDetour.mockReset();
-  mocks.saveDetour.mockResolvedValue(true);
+  mocks.saveDetour.mockImplementation(async (baseVersion: number) => ({
+    ok: true as const,
+    directionVersion: baseVersion,
+  }));
   mocks.saveRestriction.mockReset();
-  mocks.saveRestriction.mockResolvedValue(true);
+  mocks.saveRestriction.mockImplementation(async (baseVersion: number) => ({
+    ok: true as const,
+    directionVersion: baseVersion,
+  }));
   mocks.toast.mockReset();
   mocks.toast.success.mockReset();
   mocks.toast.error.mockReset();
+  mocks.toast.warning.mockReset();
 }
 
 export interface HarnessOptions {
@@ -172,8 +187,17 @@ export interface HarnessOptions {
 }
 
 function Probe(): ReactNode {
-  const { uiState, hasRoute, showSave, saving, saveAll, justSaved, saveHalf } =
-    useRouteWorkspace();
+  const {
+    uiState,
+    hasRoute,
+    showSave,
+    saving,
+    saveAll,
+    justSaved,
+    saveHalf,
+    restrictionWarnings,
+    onLoadLatest,
+  } = useRouteWorkspace();
   return (
     <div
       data-testid="probe"
@@ -183,9 +207,13 @@ function Probe(): ReactNode {
       data-saving={String(saving)}
       data-just-saved={String(justSaved)}
       data-save-half={saveHalf ?? ""}
+      data-restriction-warnings={restrictionWarnings.length}
     >
       <button data-testid="save" onClick={() => void saveAll()}>
         Save
+      </button>
+      <button data-testid="load-latest" onClick={onLoadLatest}>
+        Open load latest
       </button>
     </div>
   );

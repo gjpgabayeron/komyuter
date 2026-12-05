@@ -21,10 +21,13 @@ interface StatusBarProps {
   conflictOwner?: string | null;
   /** Which half of the save succeeded before the conflict, when known. */
   saveHalf?: "metadata" | null;
+  /** Ranges the last saved path invalidated (W12). */
+  restrictionWarnings?: string[];
   onRestoreDraft: (entry: DraftSummary) => void;
   onDiscardDraft: (entry: DraftSummary) => void;
   onLoadLatest: () => void;
   onDismissConflict: () => void;
+  onDismissRestrictionWarnings?: () => void;
 }
 
 /**
@@ -49,10 +52,12 @@ export function StatusBar({
   conflict,
   conflictOwner,
   saveHalf,
+  restrictionWarnings = [],
   onRestoreDraft,
   onDiscardDraft,
   onLoadLatest,
   onDismissConflict,
+  onDismissRestrictionWarnings,
 }: StatusBarProps) {
   // Lifecycle plate is context-sensitive: show it only on an actual state
   // change — saving, unsaved edits, or a transiently-confirmed save. When
@@ -64,7 +69,13 @@ export function StatusBar({
       ? "Unsaved changes"
       : "Saved just now";
 
-  if (!showLifecycle && !conflict && drafts.length === 0 && !restored)
+  if (
+    !showLifecycle &&
+    !conflict &&
+    restrictionWarnings.length === 0 &&
+    drafts.length === 0 &&
+    !restored
+  )
     return null;
 
   return (
@@ -124,6 +135,34 @@ export function StatusBar({
             variant="ghost"
             aria-label="Dismiss conflict notice"
             onClick={onDismissConflict}
+          >
+            <X className="size-3.5" />
+          </Button>
+        </NoticePlate>
+      ) : restrictionWarnings.length > 0 ? (
+        <NoticePlate
+          noticeRole="alert"
+          className="border-amber-600/40 bg-white"
+        >
+          <TriangleAlert
+            className="size-4 shrink-0 text-amber-600"
+            aria-hidden
+          />
+          <span className="min-w-0 flex-1">
+            <span className="font-medium text-amber-900">
+              {restrictionWarnings.length} restriction
+              {restrictionWarnings.length === 1 ? "" : "s"} out of date
+            </span>{" "}
+            <span className="text-muted-foreground">
+              The saved path changed — re-range them before relying on them.{" "}
+              {restrictionWarnings.join(" ")}
+            </span>
+          </span>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Dismiss restriction warnings"
+            onClick={onDismissRestrictionWarnings}
           >
             <X className="size-3.5" />
           </Button>

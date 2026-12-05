@@ -105,7 +105,12 @@ export function RestrictionsGroup({
   const confirmDeactivate = async () => {
     if (!confirm || deactivate.isPending) return;
     try {
-      await deactivate.mutateAsync(confirm.restriction_id);
+      await deactivate.mutateAsync({
+        restrictionId: confirm.restriction_id,
+        // This component is not mounted (the live editor is the map overlay);
+        // R6 removes it. It has no frozen Direction Version to send.
+        baseVersion: 0,
+      });
       useRestrictionStore.getState().reset();
     } catch {
       // Toast handled by the mutation.

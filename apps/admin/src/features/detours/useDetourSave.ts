@@ -3,7 +3,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { UpdateDetourPayload } from "@/features/routes/routesApi";
 import {
   useCreateDetourMutation,
-  useDetoursQuery,
   useUpdateDetourMutation,
 } from "@/features/routes/useRouteQueries";
 import { useAuth } from "@/features/auth/auth";
@@ -11,8 +10,9 @@ import { clearDetourDraft, clearDetourDraftFor } from "@/lib/draft";
 import { routeKeys } from "@/lib/queryKeys";
 import { useDetourStore } from "./detourStore";
 
-const CONFLICT_COPY =
-  "Another detour was added or removed while you were editing — review the list and save again.";
+/** What the detour half of a save did: the Direction Version it leaves behind. */
+export type DetourSaveOutcome =
+  { ok: true; directionVersion: number } | { ok: false };
 
 /**
  * The universal save's detour half. The right rail no longer owns a Save
@@ -27,13 +27,11 @@ export function useDetourSave() {
   const touched = useDetourStore((s) => s.touched);
   const editDetourId = useDetourStore((s) => s.editDetourId);
   const editBaseline = useDetourStore((s) => s.editBaseline);
-  const baselineDetourCount = useDetourStore((s) => s.baselineDetourCount);
   const isActive = useDetourStore((s) => s.isActive);
   const validateSave = useDetourStore((s) => s.validateSave);
   const setLastError = useDetourStore((s) => s.setLastError);
 
   const directionId = target?.directionId ?? null;
-  const detoursQuery = useDetoursQuery(directionId);
   const createMutation = useCreateDetourMutation(directionId ?? "");
   const updateMutation = useUpdateDetourMutation(directionId ?? "");
   const queryClient = useQueryClient();
@@ -89,6 +87,7 @@ export function useDetourSave() {
       JSON.stringify(
         baseline.detour_stops.map(
           ({
+            detour_stop_id,
             name,
             location,
             type,
@@ -96,6 +95,7 @@ export function useDetourSave() {
             landmark_hint,
             notes,
           }) => ({
+            detour_stop_id,
             name,
             location,
             type,
@@ -110,48 +110,58 @@ export function useDetourSave() {
     return Object.keys(patch).length > 0 ? patch : null;
   };
 
-  const saveDetour = async (): Promise<boolean> => {
-    if (!open || !target || !touched) return true;
+  const saveDetour = async (
+    baseVersion: number,
+  ): Promise<DetourSaveOutcome> => {
+    if (!open || !target || !touched) {
+      return { ok: true, directionVersion: baseVersion };
+    }
 
     if (editDetourId && editBaseline) {
       const patch = buildEditPatch(editBaseline);
       // A touched draft that validates back to the baseline is already saved;
       // do not block the route half of the universal save.
-      if (!patch) return true;
+      if (!patch) return { ok: true, directionVersion: baseVersion };
       try {
-        await updateMutation.mutateAsync({ detourId: editDetourId, patch });
+        const saved = await updateMutation.mutateAsync({
+          detourId: editDetourId,
+          patch: { ...patch, base_version: baseVersion },
+        });
         await queryClient.invalidateQueries({
           queryKey: routeKeys.detours(target.directionId),
         });
         closeAfterSave();
-        return true;
+        return {
+          ok: true,
+          directionVersion: saved.direction_version ?? baseVersion,
+        };
       } catch (error) {
         setLastError(error instanceof Error ? error.message : "Save failed.");
-        return false;
+        return { ok: false };
       }
     }
 
-    const savedCount = detoursQuery.data?.length ?? 0;
-    if (savedCount !== baselineDetourCount) {
-      void detoursQuery.refetch();
-      setLastError(CONFLICT_COPY);
-      return false;
-    }
     const result = validateSave();
     if (!result.ok) {
       setLastError(result.reason);
-      return false;
+      return { ok: false };
     }
     try {
-      await createMutation.mutateAsync(result.payload);
+      const saved = await createMutation.mutateAsync({
+        ...result.payload,
+        base_version: baseVersion,
+      });
       await queryClient.invalidateQueries({
         queryKey: routeKeys.detours(target.directionId),
       });
       closeAfterSave();
-      return true;
+      return {
+        ok: true,
+        directionVersion: saved.direction_version ?? baseVersion,
+      };
     } catch (error) {
       setLastError(error instanceof Error ? error.message : "Save failed.");
-      return false;
+      return { ok: false };
     }
   };
 

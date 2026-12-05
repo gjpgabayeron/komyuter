@@ -12,6 +12,9 @@ import { useRestrictionStore } from "./restrictionStore";
  * restriction endpoints. A successful save keeps the editor open on the saved
  * row and clears the dirty flag.
  */
+export type RestrictionSaveOutcome =
+  { ok: true; directionVersion: number } | { ok: false };
+
 export function useRestrictionSave() {
   const directionId = usePlottingStore((s) => s.directionId);
   const editing = useRestrictionStore((s) => s.editing);
@@ -34,28 +37,34 @@ export function useRestrictionSave() {
     setSaving(saving);
   }, [saving, setSaving]);
 
-  const saveRestriction = async (): Promise<boolean> => {
-    if (!editing || !dirty) return true;
+  const saveRestriction = async (
+    baseVersion: number,
+  ): Promise<RestrictionSaveOutcome> => {
+    if (!editing || !dirty) return { ok: true, directionVersion: baseVersion };
     if (directionId === null) {
       setLastError("Open a direction before saving restrictions.");
-      return false;
+      return { ok: false };
     }
     if (fromIndex === null || toIndex === null) {
       setLastError("Pick both restriction points on the route.");
-      return false;
+      return { ok: false };
     }
     if (fromIndex === toIndex) {
       setLastError("Pick two different vertices for the restriction.");
-      return false;
+      return { ok: false };
     }
 
     const payload = {
+      base_version: baseVersion,
       from_coord_index: fromIndex,
       to_coord_index: toIndex,
       kind,
       detour_id: detourId,
       note: note.trim() === "" ? null : note.trim(),
     };
+    // R5: a save that lands after the operator selected another row must not
+    // overwrite the newer draft.
+    const savingId = selectedId;
     setLastError(null);
     try {
       const saved = selectedId
@@ -64,13 +73,18 @@ export function useRestrictionSave() {
             patch: { ...payload, is_active: isActive },
           })
         : await createMutation.mutateAsync(payload);
-      useRestrictionStore.getState().markSaved(saved);
-      return true;
+      if (useRestrictionStore.getState().selectedId === savingId) {
+        useRestrictionStore.getState().markSaved(saved);
+      }
+      return {
+        ok: true,
+        directionVersion: saved.direction_version ?? baseVersion,
+      };
     } catch (error) {
       setLastError(
         error instanceof Error ? error.message : "Restriction save failed.",
       );
-      return false;
+      return { ok: false };
     }
   };
 

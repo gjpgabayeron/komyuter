@@ -265,13 +265,19 @@ export function useUpdateDetourMutation(directionId: string) {
 export function useDeleteDetourMutation(directionId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (detourId: string) => deleteDetour(detourId),
-    onSuccess: (_result, detourId) => {
+    mutationFn: ({
+      detourId,
+      baseVersion,
+    }: {
+      detourId: string;
+      baseVersion: number;
+    }) => deleteDetour(detourId, baseVersion),
+    onSuccess: (_result, variables) => {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.detours(directionId),
       });
       queryClient.removeQueries({
-        queryKey: routeKeys.detour(directionId, detourId),
+        queryKey: routeKeys.detour(directionId, variables.detourId),
       });
       toast.success("Detour deleted.");
     },
@@ -333,7 +339,13 @@ export function useUpdateRestrictionMutation(directionId: string) {
 export function useDeactivateRestrictionMutation(directionId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (restrictionId: string) => deactivateRestriction(restrictionId),
+    mutationFn: ({
+      restrictionId,
+      baseVersion,
+    }: {
+      restrictionId: string;
+      baseVersion: number;
+    }) => deactivateRestriction(restrictionId, baseVersion),
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.restrictions(directionId),

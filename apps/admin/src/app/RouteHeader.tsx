@@ -314,8 +314,12 @@ function BranchSwitcher({
         );
         break;
       case "delete":
+        if (!direction) break;
         void deleteMutation
-          .mutateAsync(action.detour.detour_id)
+          .mutateAsync({
+            detourId: action.detour.detour_id,
+            baseVersion: direction.version,
+          })
           .then(() => {
             if (editBaseline?.detour_id === action.detour.detour_id) {
               useDetourStore.getState().close();
@@ -456,12 +460,16 @@ function BranchSwitcher({
                           Edit
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onClick={() =>
+                          onClick={() => {
+                            if (!direction) return;
                             void updateMutation.mutateAsync({
                               detourId: detour.detour_id,
-                              patch: { is_active: !detour.is_active },
-                            })
-                          }
+                              patch: {
+                                is_active: !detour.is_active,
+                                base_version: direction.version,
+                              },
+                            });
+                          }}
                         >
                           {detour.is_active ? "Deactivate" : "Activate"}
                         </DropdownMenuItem>

@@ -726,6 +726,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
             commuter_instruction: commuterInstruction.trim(),
             driver_instruction: driverInstruction.trim() || null,
             detour_stops: detourStops.map((stop) => ({
+              detour_stop_id: stop.id,
               name: stop.name,
               location: {
                 type: "Point" as const,

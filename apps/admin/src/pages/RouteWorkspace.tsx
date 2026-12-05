@@ -82,6 +82,7 @@ function RouteWorkspaceInner() {
     conflict,
     conflictOwner,
     saveHalf,
+    restrictionWarnings,
     justSaved,
     draftRestored,
     openNewRoute,
@@ -92,6 +93,7 @@ function RouteWorkspaceInner() {
     discardDraft,
     onLoadLatest,
     onDismissConflict,
+    onDismissRestrictionWarnings,
   } = useRouteWorkspace();
 
   // Child dialogs (route delete, stop delete) are detected via the DOM — any
@@ -328,10 +330,14 @@ function RouteWorkspaceInner() {
                       conflict={conflict}
                       conflictOwner={conflictOwner}
                       saveHalf={saveHalf}
+                      restrictionWarnings={restrictionWarnings}
                       onRestoreDraft={(entry) => restoreDraft(entry)}
                       onDiscardDraft={(entry) => discardDraft(entry)}
                       onLoadLatest={onLoadLatest}
                       onDismissConflict={onDismissConflict}
+                      onDismissRestrictionWarnings={
+                        onDismissRestrictionWarnings
+                      }
                     />
                   </div>
                   {/* The toolbar stays centred in the map the admin can see.

@@ -39,7 +39,7 @@ The audit uses these terms throughout:
 | **Dirty source**      | One of `draftDirty` (plotting), `metaDirty` (route details), `detour.open && touched`, `restriction.editing && dirty`                                              |
 | **`showSave`**        | The union of the four dirty sources; drives the Save button, the navigation guard, and the unload prompt                                                           |
 | **Draft**             | Per-Account, per-route/direction localStorage payload with a 24 h TTL and schema v2 (`lib/draft.ts`)                                                               |
-| **Direction Version** | Integer column on `directions`; writes carry `base_version` and are compare-and-swapped server-side                                                                |
+| **Direction Version** | Integer column on `directions`; base, detour and restriction writes carry `base_version` and are compare-and-swapped server-side                                   |
 | **Capability**        | One of five permissions projected for the SPA (`lib/capabilities.ts`)                                                                                              |
 | **Refusal contract**  | `401` ends the session; `403 ACCOUNT_DEACTIVATED` ends it with a distinct message; `403 PASSWORD_CHANGE_REQUIRED` keeps it; a bare `403 FORBIDDEN` is a toast only |
 
@@ -107,16 +107,16 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | W2  | High     | Done   | Save is not a freeze; the map stays live                      | Save          |
 | W3  | High     | Done   | Post-save stop hydration is lossy                             | Save          |
 | W4  | High     | Done   | Async continuation writes across a Route switch               | Save          |
-| W5  | High     | Open   | Base version is re-derived from the cache                     | Save          |
-| W6  | High     | Open   | Load Latest leaves the base stale                             | Save          |
+| W5  | High     | Done   | Base version is re-derived from the cache                     | Save          |
+| W6  | High     | Done   | Load Latest leaves the base stale                             | Save          |
 | W7  | Medium   | Done   | Failure attribution always says "direction"                   | Save          |
-| W8  | Medium   | Open   | Clean auto-merge aborts the batch                             | Save          |
-| W9  | Medium   | Open   | Undo after merge can overwrite the other side                 | Save          |
+| W8  | Medium   | Done   | Clean auto-merge aborts the batch                             | Save          |
+| W9  | Medium   | Done   | Undo after merge can overwrite the other side                 | Save          |
 | W10 | Medium   | Done   | No re-entrancy guard or transport timeout                     | Save          |
 | W11 | Low      | Done   | Clean Ctrl+S reports "Saved just now"                         | Save          |
-| W12 | Low      | Open   | Restriction warnings are toast-only; no invalidation          | Save          |
-| D1  | High     | Open   | Detour edit is unconditional last-write-wins                  | Detour        |
-| D2  | Medium   | Open   | Create conflict check is a cached count                       | Detour        |
+| W12 | Low      | Done   | Restriction warnings are toast-only; no invalidation          | Save          |
+| D1  | High     | Done   | Detour edit is unconditional last-write-wins                  | Detour        |
+| D2  | Medium   | Done   | Create conflict check is a cached count                       | Detour        |
 | D3  | High     | Open   | Detour draft omits its stops                                  | Detour        |
 | D4  | Medium   | Open   | `touched` survives undo; text history is per keystroke        | Detour        |
 | D5  | High     | Open   | Detour survives a Route switch                                | Detour        |
@@ -125,8 +125,8 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | R1  | High     | Open   | Same-vertex double pick strands the editor                    | Restriction   |
 | R2  | High     | Open   | The next Add click wipes a completed range                    | Restriction   |
 | R3  | Medium   | Open   | Dirty ranges are dropped without confirmation                 | Restriction   |
-| R4  | Medium   | Open   | Index ranges can be saved against a changed path              | Restriction   |
-| R5  | Medium   | Open   | `markSaved` can overwrite a newer draft                       | Restriction   |
+| R4  | Medium   | Done   | Index ranges can be saved against a changed path              | Restriction   |
+| R5  | Medium   | Done   | `markSaved` can overwrite a newer draft                       | Restriction   |
 | R6  | Low      | Open   | Inherited rows are inert; dead save path exists               | Restriction   |
 | F1  | Medium   | Open   | Fare dialog lifecycle gaps                                    | Fares         |
 | F2  | Medium   | Open   | Inactive fare configs are offered                             | Fares         |
@@ -397,7 +397,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** switching routes mid-save leaves Route B's store and server state untouched.
 - **Resolved (M2d, 2026-12-05):** `savePlot` captures `routeId` + `directionId` at entry (`saveRouteId`, `stillOwned()`); after the request resolves, a stale continuation only clears the departed Route's own Draft and returns, and every conflict branch (VERSION_CONFLICT, CONFLICT) is skipped so the resolver and banner cannot appear over B. `saveAll` captures `routeId`, `routeMeta` and the detail record at entry, and both the metadata write and the success tail (`setDraftDirty(false)`, `requestFit`, `justSaved`) run only while that Route is still open. `saveOwnership.test.tsx` (jsdom, deferred write) reproduces both holes: before the guard, B's `directionId` became A's and A's "no base to merge" notice appeared on B; after it, B keeps its stops, polyline, metadata and draft state, and `updateRoute` is never called.
 
-#### W5 — Base version is re-derived from the cache · High · Open
+#### W5 — Base version is re-derived from the cache · High · Done
 
 - **Where:** `Provider:307-334` (subscription), `:688` (`base_version`), `:943-951` (metadata).
 - **Trigger:** the detail query refreshes (conflict resolution, Load Latest, refetch) between draft load and save.
@@ -405,8 +405,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the save can send a version the draft was not based on, silently overwriting unseen work, or send `0` and receive a 422 instead of a mergeable conflict. The parsed `currentVersion` is never used.
 - **Fix sketch:** set `baseRef` once at seed/restore; never update it from the cache; treat missing/0 as "no base" and block the write with an explicit message.
 - **Done when:** a refetch mid-edit cannot change the version the next save sends.
+- **Resolved (M2d, 2026-12-05):** `baseRef` is frozen on the first seed of a Route/Direction (`baseSeedKeyRef`) and is never re-derived from the query cache; the replace sends that version, and a missing/0 base blocks the save with "Reload the route before saving." `versioning.test.tsx` refreshes the cached detail mid-edit and asserts the save still sends the seeded version.
 
-#### W6 — Load Latest leaves the base stale · High · Open
+#### W6 — Load Latest leaves the base stale · High · Done
 
 - **Where:** `Provider:784-819`; `clearDraft` is not called there.
 - **Trigger:** conflict banner → Load latest.
@@ -414,6 +415,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the next save sends the old base and re-conflicts, or (if the query did refresh) overwrites work the user never saw. The draft the dialog promised to discard can be recreated by the pending writer.
 - **Fix sketch:** set `baseRef` to the loaded Direction, update the cached detail, clear the Draft, and cancel the writer.
 - **Done when:** Load Latest → edit → save completes once with no second conflict and no resurrected draft.
+- **Resolved (M2d, 2026-12-05):** Load Latest now sets `baseRef`/`baseMetaRef` to the loaded Direction, writes the fetched detail into the route cache, clears the stored Draft, cancels the debounced writer, and clears the conflict preview and warnings. `versioning.test.tsx` loads a v5 detail, asserts the Draft is gone, and a later edit saves `base_version: 5`.
 
 #### W7 — Failure attribution always says "direction" · Medium · Done
 
@@ -425,7 +427,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** each failing half produces its own accurate message.
 - **Resolved (M2d, 2026-12-05):** `saveHalf` is now `"metadata" | null` and names the half that actually failed. A metadata conflict after a completed Direction save says "Your direction was saved…"; every other conflict shows the generic "Another Administrator edited this route…" copy. Both branches are covered by `saveLifecycle.test.tsx`.
 
-#### W8 — Clean auto-merge aborts the batch · Medium · Open
+#### W8 — Clean auto-merge aborts the batch · Medium · Done
 
 - **Where:** `Provider:565-568` (`applyMerged`, returns `true`), `:502-584` (`beginResolution` returns `false` after applying), `:941`.
 - **Trigger:** a save conflicts, the server has no overlapping field changes, and the merge is clean.
@@ -433,8 +435,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the user must press Save a second time; if they navigate away, the merged state looks unsaved.
 - **Fix sketch:** distinguish "resolved and ready to retry" from "resolved but needs confirmation"; continue the batch on a clean merge.
 - **Done when:** a clean merge results in exactly one write.
+- **Resolved (M2d, 2026-12-05):** `beginResolution` answers `retry`/`resolved`/`blocked`; a conflict-free merge is applied and `savePlot` retries once with the merged base, so one Save produces one accepted write. Covered in `versioning.test.tsx` (two replace calls, the second with the fresh version).
 
-#### W9 — Undo after merge can overwrite the other side · Medium · Open
+#### W9 — Undo after merge can overwrite the other side · Medium · Done
 
 - **Where:** `Provider:476` (history kept on merge).
 - **Trigger:** resolve a conflict, then undo.
@@ -442,6 +445,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** a save after undo silently reverts a colleague's accepted change.
 - **Fix sketch:** clear or rebase the undo stack at the merge boundary; at minimum mark the merge as a non-undoable event.
 - **Done when:** undo cannot cross a merge without an explicit warning and a fresh base.
+- **Resolved (M2d, 2026-12-05):** `applyMerged` restores the draft with an empty history stack, so undo cannot walk back across a merge boundary. Asserted alongside the clean-merge test.
 
 #### W10 — No re-entrancy guard or transport timeout · Medium · Done
 
@@ -463,7 +467,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** a clean save shows no confirmation.
 - **Resolved (M2d, 2026-12-05):** `saveAll` returns before setting `justSaved` when `showSave` is false, so Ctrl+S on a clean workspace shows nothing. Covered by `saveLifecycle.test.tsx`.
 
-#### W12 — Restriction warnings are toast-only; no invalidation · Low · Open
+#### W12 — Restriction warnings are toast-only; no invalidation · Low · Done
 
 - **Where:** `Provider:692-700`; `useRouteQueries.ts` (direction save patches the route cache only).
 - **Trigger:** save a direction whose polyline moved under active restriction ranges.
@@ -471,10 +475,11 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the operator can miss the warning and keep an invalid range.
 - **Fix sketch:** persist a warning state on the workspace and invalidate restrictions after a direction save.
 - **Done when:** stale ranges are visibly marked until re-ranged.
+- **Resolved (M2d, 2026-12-05):** the save response's `restriction_warnings` are persisted in workspace state and rendered as a StatusBar plate until dismissed, and a successful direction save invalidates `routeKeys.restrictions(directionId)` so stale ranges reload. `versioning.test.tsx` covers the warning count and the invalidation.
 
 ### 4.4 Detour (D)
 
-#### D1 — Detour edit is unconditional last-write-wins · High · Open
+#### D1 — Detour edit is unconditional last-write-wins · High · Done
 
 - **Where:** `useDetourSave.ts:113-156`; `detours.ts:279-294`.
 - **Trigger:** two admins edit the same alternative route.
@@ -482,8 +487,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the later save silently discards the earlier one; attribution history is rewritten.
 - **Fix sketch:** add a version column and a `base_version` precondition; replace stops by id, preserving attribution.
 - **Done when:** a stale detour save is refused with a conflict the UI can merge or report.
+- **Resolved (M2d, 2026-12-05):** the aggregate Direction Version replaces a per-row column. Detour create/update/delete require `base_version`, CAS `directions.version` in the same transaction and return `direction_version`; a stale write is 409 VERSION_CONFLICT. `detour_stops` replacement preserves rows by `detour_stop_id` (id and `created_by`), with new stops inserted fresh. `versions.test.ts` covers the bump, the refusal and attribution preservation.
 
-#### D2 — Create conflict check is a cached count · Medium · Open
+#### D2 — Create conflict check is a cached count · Medium · Done
 
 - **Where:** `useDetourSave.ts:134-139`.
 - **Trigger:** another admin adds/removes a detour while this editor is open, or the list query is stale.
@@ -491,6 +497,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** false negatives (silent overwrite of ordering assumptions) and false positives (blocked save with a generic message).
 - **Fix sketch:** a server-side version/generation for the direction's detour set.
 - **Done when:** concurrent create/edit is detected regardless of cache freshness.
+- **Resolved (M2d, 2026-12-05):** the cached-count check is gone; creating a detour compare-and-swaps the Direction Version the editor loaded, so a concurrent create or edit is refused by the server regardless of query freshness.
 
 #### D3 — Detour draft omits its stops · High · Open
 
@@ -565,7 +572,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** a shared leave/discard confirmation for the restriction machine.
 - **Done when:** any transition out of a dirty range asks once.
 
-#### R4 — Index ranges can be saved against a changed path · Medium · Open
+#### R4 — Index ranges can be saved against a changed path · Medium · Done
 
 - **Where:** `useRestrictionSave.ts:52-66`; `restrictions.ts:146-163`; direction save does not invalidate restrictions.
 - **Trigger:** re-plot a Direction while ranges exist, or save a range picked before a path change.
@@ -573,8 +580,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** a range can refer to a different piece of road than the one drawn.
 - **Fix sketch:** validate indices server-side; invalidate restrictions after a direction save and mark stale rows.
 - **Done when:** a moved polyline yields either a refused range or a visible stale marker.
+- **Resolved (M2d, 2026-12-05):** every restriction write carries and bumps the Direction Version, so a range picked before a re-plot is refused with VERSION_CONFLICT instead of being stored against the new path; a successful direction save also invalidates the restriction list and surfaces the stale-range plate (W12).
 
-#### R5 — `markSaved` can overwrite a newer draft · Medium · Open
+#### R5 — `markSaved` can overwrite a newer draft · Medium · Done
 
 - **Where:** `useRestrictionSave.ts:60-68`; saving disables mode buttons with no timeout.
 - **Trigger:** click another restriction while a save is in flight.
@@ -582,6 +590,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the wrong row appears saved; the new draft's values change under the operator.
 - **Fix sketch:** apply the save result only if the selection still matches the saved id.
 - **Done when:** a save resolving after a selection change does not touch the new draft.
+- **Resolved (M2d, 2026-12-05):** the save captures the restriction id it is persisting and applies `markSaved` only while that id is still selected, so a late response cannot overwrite a newly selected draft. `restriction-save-selection.test.tsx` reproduces the late landing.
 
 #### R6 — Inherited rows are inert; dead save path · Low · Open
 
@@ -818,32 +827,32 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 ## 6. Invariants vs enforcement
 
-| Invariant                                             | Stated where         | Enforced?                                                                     |
-| ----------------------------------------------------- | -------------------- | ----------------------------------------------------------------------------- |
-| Exactly one Super Admin, permanent                    | ADR-0019, DB trigger | Demotion and inactive promotion yes (A3); inserted rows covered by 0020       |
-| A Temporary Password must be replaced on first change | ADR-0019 §4/§14      | **No** — same password accepted (A2); handover can be discarded (A1)          |
-| Stale writes are refused, never last-write-wins       | ADR-0020             | Directions/routes only; **no** for create, detours, restrictions (W1, D1, R4) |
-| The polyline is never merged                          | ADR-0020 §6          | Yes in the resolver; re-derived edits can still move it silently (W3)         |
-| Unsaved work is never lost on navigation              | `docs/ADMIN.md` §5.4 | **No** — N1, N2, N3                                                           |
-| Read-only Accounts cannot write                       | ADR-0019 M2b         | **No** — P1 phantom stop                                                      |
-| A Direction save is atomic                            | `docs/ADMIN.md` §5.4 | Batch aborts on first failure; a save in flight freezes the draft (W2)        |
-| URL reflects the open route                           | UI convention        | **No** — one-way sync only (N4)                                               |
-| `showSave` means there is something to save           | capability model     | **No** — monotone flags (D4, R3, W11)                                         |
+| Invariant                                             | Stated where         | Enforced?                                                                                                             |
+| ----------------------------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Exactly one Super Admin, permanent                    | ADR-0019, DB trigger | Demotion and inactive promotion yes (A3); inserted rows covered by 0020                                               |
+| A Temporary Password must be replaced on first change | ADR-0019 §4/§14      | **No** — same password accepted (A2); handover can be discarded (A1)                                                  |
+| Stale writes are refused, never last-write-wins       | ADR-0020             | Yes for route/direction, direction create and detour/restriction writes (W1, D1, R4); one aggregate Direction Version |
+| The polyline is never merged                          | ADR-0020 §6          | Yes in the resolver; re-derived edits can still move it silently (W3)                                                 |
+| Unsaved work is never lost on navigation              | `docs/ADMIN.md` §5.4 | **No** — N1, N2, N3                                                                                                   |
+| Read-only Accounts cannot write                       | ADR-0019 M2b         | **No** — P1 phantom stop                                                                                              |
+| A Direction save is atomic                            | `docs/ADMIN.md` §5.4 | Yes — the batch aborts or resolves, and a save in flight freezes the draft (W2, W8)                                   |
+| URL reflects the open route                           | UI convention        | **No** — one-way sync only (N4)                                                                                       |
+| `showSave` means there is something to save           | capability model     | **No** — monotone flags (D4, R3, W11)                                                                                 |
 
 ---
 
 ## 7. Test coverage
 
-The 601 admin tests sit almost entirely at the pure-helper layer (geometry, merge math, capabilities, draft serialization, store reducers). The machines above are defined by orchestration, and that layer is untested.
+The 601 admin tests at audit time sat almost entirely at the pure-helper layer (geometry, merge math, capabilities, draft serialization, store reducers). The machines above are defined by orchestration, and that layer was untested. M2d added a jsdom provider harness (`apps/admin/src/tests/support/workspaceHarness.tsx`) and provider-level suites (`saveLifecycle`, `saveOwnership`, `versioning`, `workspaceHarness`), plus `restriction-save-selection` for the restriction hook.
 
-| Gap                                                                                                                                     | Finding    |
-| --------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| No test mounts `RouteWorkspaceProvider`; `saveAll`, `beginResolution`, `baseRef`, `VERSION_CONFLICT`, and the draft writer are untested | W1-W6      |
-| No test covers route switch, New Route, leave confirmation, foreign draft, or the double-pushState path                                 | N1-N3      |
-| No test covers cross-store re-scope or save ordering                                                                                    | D5, R3     |
-| No test for dialog dismissal during pending, same-password API, inactive promotion, reset failure, orphan identity, or concurrent reach | A1-A5      |
-| No test for the stale-401 token race, unreachable exit, or cross-account cache bleed                                                    | S1, S3, S5 |
-| No end-to-end or provider-level harness at all                                                                                          | All        |
+| Gap                                                                                                                                                      | Finding    |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| Closed in M2d: the harness mounts `RouteWorkspaceProvider`; saveAll, `beginResolution`, `baseRef`, `VERSION_CONFLICT` and the draft writer are exercised | W1-W6      |
+| No test covers route switch, New Route, leave confirmation, foreign draft, or the double-pushState path                                                  | N1-N3      |
+| No test covers cross-store re-scope or save ordering                                                                                                     | D5, R3     |
+| No test for dialog dismissal during pending, same-password API, inactive promotion, reset failure, orphan identity, or concurrent reach                  | A1-A5      |
+| No test for the stale-401 token race, unreachable exit, or cross-account cache bleed                                                                     | S1, S3, S5 |
+| Closed in M2d for the save machine; the other machines remain pure-helper only                                                                           | All        |
 
 A single provider-level harness with fake timers and a fake server would cover the four highest-severity findings (W1-W5) at a fraction of the effort of unit-testing each callback.
 
@@ -878,12 +887,13 @@ Ordered by damage prevented per unit of work, not by severity alone.
 
 ## 10. Changelog
 
-| Date       | Change                                                                                                                |
-| ---------- | --------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-05 | Initial audit at `fc1a5a1`; 59 findings recorded, all Open                                                            |
-| 2026-12-05 | W1 Done: one active base Direction enforced by API, preflight and partial unique index                                |
-| 2026-12-05 | A2 Done: server refuses an unchanged password; the flag stays set                                                     |
-| 2026-12-05 | A3 Done: inactive Accounts cannot be promoted; the trigger covers INSERT and UPDATE                                   |
-| 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                                               |
-| 2026-12-05 | W2, W7, W10, W11 Done: save is a freeze, serialized and timed out; copy names the failed half; a clean save is silent |
-| 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact            |
+| Date       | Change                                                                                                                                                                                                      |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-05 | Initial audit at `fc1a5a1`; 59 findings recorded, all Open                                                                                                                                                  |
+| 2026-12-05 | W1 Done: one active base Direction enforced by API, preflight and partial unique index                                                                                                                      |
+| 2026-12-05 | A2 Done: server refuses an unchanged password; the flag stays set                                                                                                                                           |
+| 2026-12-05 | A3 Done: inactive Accounts cannot be promoted; the trigger covers INSERT and UPDATE                                                                                                                         |
+| 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                                                                                                                                     |
+| 2026-12-05 | W2, W7, W10, W11 Done: save is a freeze, serialized and timed out; copy names the failed half; a clean save is silent                                                                                       |
+| 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact                                                                                                  |
+| 2026-12-05 | W5, W6, W8, W9, W12, D1, D2, R4, R5 Done: one Direction Version governs base, detours and restrictions; base frozen at seed/restore; clean merge continues; undo cannot cross it; stale ranges stay visible |
