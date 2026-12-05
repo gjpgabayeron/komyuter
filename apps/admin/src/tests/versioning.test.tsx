@@ -306,4 +306,30 @@ describe("detour save outcome shape", () => {
       base_version: 4,
     });
   });
+
+  it("keeps a detour's stale-range warning after the route half saves (RA-10)", async () => {
+    workspaceMocks().replaceDirection.mockResolvedValue(
+      savedDirectionFixture(),
+    );
+    workspaceMocks().saveDetour.mockResolvedValue({
+      ok: true,
+      directionVersion: 4,
+      restrictionWarnings: [
+        "Restriction r1 no longer covers the same stretch. Re-range it.",
+      ],
+    });
+
+    renderWorkspaceHarness({ path: ROUTE_PATH });
+    act(() => seedDirtyDirection());
+    act(() => {
+      useDetourStore.setState({ open: true, touched: true });
+    });
+    fireEvent.click(screen.getByTestId("save"));
+    await flush();
+
+    expect(workspaceMocks().replaceDirection).toHaveBeenCalled();
+    expect(
+      screen.getByTestId("probe").getAttribute("data-restriction-warnings"),
+    ).toBe("1");
+  });
 });

@@ -14,7 +14,13 @@ import { useDetourStore } from "./detourStore";
 
 /** What the detour half of a save did: the Direction Version it leaves behind. */
 export type DetourSaveOutcome =
-  { ok: true; directionVersion: number } | { ok: false };
+  | {
+      ok: true;
+      directionVersion: number;
+      /** RA-10: ranges on this detour that the loop move invalidated. */
+      restrictionWarnings?: string[];
+    }
+  | { ok: false };
 
 /**
  * The universal save's detour half. The right rail no longer owns a Save
@@ -145,6 +151,7 @@ export function useDetourSave() {
         return {
           ok: true,
           directionVersion: saved.direction_version ?? baseVersion,
+          restrictionWarnings: saved.restriction_warnings ?? [],
         };
       } catch (error) {
         // D6: the detour was deleted by another Administrator. Surface an
@@ -176,6 +183,7 @@ export function useDetourSave() {
       return {
         ok: true,
         directionVersion: saved.direction_version ?? baseVersion,
+        restrictionWarnings: saved.restriction_warnings ?? [],
       };
     } catch (error) {
       setLastError(error instanceof Error ? error.message : "Save failed.");

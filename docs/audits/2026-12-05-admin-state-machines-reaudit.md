@@ -257,7 +257,7 @@ API; none is style.
 - **Fix:** run the same leave action as `confirmLeaveEdit` before replaying the history call.
 - **Done when:** one confirmation reaches `/routes` without a second prompt.
 
-#### RA-10 · Detour-scoped restriction ranges are never revalidated when the detour changes — High · Open
+#### RA-10 · Detour-scoped restriction ranges are never revalidated when the detour changes — High · Fixed
 
 - **Where:** `directions.ts:795-800` (base ranges only); `detours.ts:359-381`
 - **Trigger:** save a range on a detour, then edit that detour's polyline and save.
@@ -265,6 +265,13 @@ API; none is style.
 - **Impact:** a restriction covers a different stretch of road than the one chosen.
 - **Fix:** compute stale warnings for the detour's own ranges on detour PUT; return and surface them.
 - **Done when:** editing a detour with ranges either warns or refuses.
+- **Resolved (M2d re-audit, 2026-12-05):** the detour PUT now loads its active ranges, compares the old
+  loop (`asGeoJSON`) with the incoming one through `findStaleRestrictionWarnings`, and returns
+  `restriction_warnings` beside `direction_version`; `useDetourSave` carries them in its outcome and
+  `saveAll` unions them into the StatusBar plate after the route half, so a later successful save
+  cannot hide them. Covered by the server test “warns when a detour loop move invalidates a
+  detour-scoped range (RA-10)” and the provider test “keeps a detour's stale-range warning after the
+  route half saves (RA-10)”.
 
 ### Medium
 
@@ -543,7 +550,8 @@ Each work package is independently green, carries its tests, and updates this do
 
 ## 8. Changelog
 
-| Date       | Change                                                                                                                                      |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-05 | Created after the M2d verification pass at `af6c890`: 36 verified, 23 partial, 38 new findings (10 High, 15 Medium, 13 Low).                |
-| 2026-12-05 | RA-WP1 (part): RA-01 and RA-02 fixed — the seed baseline is a `{version, stops, polyline}` tuple, and a save refreshes the directions list. |
+| Date       | Change                                                                                                                                                                  |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-05 | Created after the M2d verification pass at `af6c890`: 36 verified, 23 partial, 38 new findings (10 High, 15 Medium, 13 Low).                                            |
+| 2026-12-05 | RA-WP1 (part): RA-01 and RA-02 fixed — the seed baseline is a `{version, stops, polyline}` tuple, and a save refreshes the directions list.                             |
+| 2026-12-05 | RA-WP1 complete: RA-10 fixed — a detour loop move reports the detour-scoped ranges it invalidated, and the workspace keeps those warnings through the rest of the save. |

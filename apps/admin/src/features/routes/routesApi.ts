@@ -288,6 +288,8 @@ export interface DetourEntity {
   updated_by: Attribution;
   /** The Direction Version the write produced (M2d aggregate versioning). */
   direction_version?: number;
+  /** RA-10: detour-scoped ranges the loop move invalidated. */
+  restriction_warnings?: string[];
 }
 
 export interface SaveDetourPayload {

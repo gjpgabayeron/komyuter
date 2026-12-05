@@ -1160,6 +1160,9 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     // batch threads the bump from one step to the next so the half after it is
     // based on what the half before it actually wrote.
     let directionVersion = baseRef.current?.version ?? null;
+    // RA-10: a detour loop move can invalidate that detour's own ranges; the
+    // warning must survive the route half of the same save.
+    let detourWarnings: string[] = [];
     setSaveHalf(null);
     usePlottingStore.getState().setSaving(true);
     try {
@@ -1174,6 +1177,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         const result = await saveDetour(directionVersion);
         if (!result.ok) return;
         directionVersion = result.directionVersion;
+        detourWarnings = result.restrictionWarnings ?? [];
         if (stillOwned() && baseRef.current) {
           baseRef.current = { ...baseRef.current, version: directionVersion };
         }
@@ -1193,6 +1197,13 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       if (draftDirty) {
         if (!(await savePlot())) return;
         directionSaved = true;
+      }
+      // RA-10: union the detour's stale-range warnings with anything the route
+      // half reported, so a later successful save cannot hide them.
+      if (detourWarnings.length > 0) {
+        setRestrictionWarnings((current) =>
+          Array.from(new Set([...current, ...detourWarnings])),
+        );
       }
       // W4: after the awaits, only the Route this batch started on may be
       // hydrated or asked to save metadata.

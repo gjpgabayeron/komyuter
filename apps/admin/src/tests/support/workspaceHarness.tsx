@@ -65,14 +65,30 @@ const mocks = vi.hoisted(() => {
     createRoute: vi.fn(),
     deleteRoute: vi.fn(),
     getRoute: vi.fn(),
-    saveDetour: vi.fn(async (baseVersion: number) => ({
-      ok: true as const,
-      directionVersion: baseVersion,
-    })),
-    saveRestriction: vi.fn(async (baseVersion: number) => ({
-      ok: true as const,
-      directionVersion: baseVersion,
-    })),
+    saveDetour: vi.fn(
+      async (
+        baseVersion: number,
+      ): Promise<{
+        ok: true;
+        directionVersion: number;
+        restrictionWarnings?: string[];
+      }> => ({
+        ok: true as const,
+        directionVersion: baseVersion,
+      }),
+    ),
+    saveRestriction: vi.fn(
+      async (
+        baseVersion: number,
+      ): Promise<{
+        ok: true;
+        directionVersion: number;
+        restrictionWarnings?: string[];
+      }> => ({
+        ok: true as const,
+        directionVersion: baseVersion,
+      }),
+    ),
     noop,
   };
 });
