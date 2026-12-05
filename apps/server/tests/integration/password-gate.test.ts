@@ -202,6 +202,45 @@ describe("Forced Password Change gate (M2b)", () => {
     ).rejects.toBeTruthy();
   });
 
+  it("refuses a new password equal to the current one and keeps the flag (A2)", async () => {
+    const invited = await invite();
+    const token = await signIn(invited.email, invited.temporaryPassword);
+
+    // Replacing the credential with itself discharges the Forced Password
+    // Change without the Temporary Password ever being replaced: the account
+    // stays on the handover secret (audit A2).
+    const same = await changePassword(
+      token,
+      invited.temporaryPassword,
+      invited.temporaryPassword,
+    );
+    expect(same.statusCode).toBe(422);
+    expect(same.json().error.code).toBe("VALIDATION_ERROR");
+    expect(same.json().error.message).toMatch(/different/i);
+
+    // Nothing changed: the flag still holds, the gate still refuses, and the
+    // same Temporary Password is still the credential.
+    const me = await app.inject({
+      method: "GET",
+      url: "/api/admin/me",
+      headers: auth(token),
+    });
+    expect(me.statusCode).toBe(200);
+    expect(me.json().data.mustChangePassword).toBe(true);
+
+    const stillGated = await app.inject({
+      method: "GET",
+      url: "/api/admin/routes",
+      headers: auth(token),
+    });
+    expect(stillGated.statusCode).toBe(403);
+    expect(stillGated.json().error.code).toBe("PASSWORD_CHANGE_REQUIRED");
+
+    await expect(
+      signInAs(invited.email, invited.temporaryPassword),
+    ).resolves.toBeTruthy();
+  });
+
   it("refuses a new password below the shared minimum length", async () => {
     const invited = await invite();
 

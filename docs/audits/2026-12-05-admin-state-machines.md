@@ -133,7 +133,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | F3  | Medium   | Open   | "No fare config" becomes the server default                   | Fares         |
 | F4  | Low      | Open   | Stale `active_route_count`; ungated create; aria-only disable | Fares         |
 | A1  | High     | Open   | Temporary password can be discarded mid-mutation              | Accounts      |
-| A2  | High     | Open   | Same-password change is accepted server-side                  | Accounts      |
+| A2  | High     | Done   | Same-password change is accepted server-side                  | Accounts      |
 | A3  | High     | Open   | Inactive Account can be promoted to owner                     | Accounts      |
 | A4  | High     | Open   | Status/Role/Reset are read-check-write                        | Accounts      |
 | A5  | Medium   | Open   | Reset writes the credential before the flag                   | Accounts      |
@@ -634,7 +634,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** block dismissal while pending; keep the temp visible until an explicit "I have saved it" acknowledgement; tag the response with the account id and discard late responses for a different account.
 - **Done when:** no dismissal path can destroy an unacknowledged temp, and a late response cannot render for another target.
 
-#### A2 — Same-password change is accepted server-side · High · Open
+#### A2 — Same-password change is accepted server-side · High · Done
 
 - **Where:** `password.ts:47-68`; the equality check exists only in `forcedPasswordChange.ts:63-68`.
 - **Trigger:** call `POST /api/auth/password` directly (or via any future client) with `newPassword === currentPassword`.
@@ -642,6 +642,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the forced-change invariant is discharged without replacing the known temporary password; the account remains on a credential another person issued and knows.
 - **Fix sketch:** reject equality server-side; optionally reject the current password's reuse in the provider.
 - **Done when:** the server refuses an unchanged password with a validation error and the flag stays set.
+- **Resolved (M2d, 2026-12-05):** `POST /api/auth/password` re-authenticates, then refuses `newPassword === currentPassword` with `422 VALIDATION_ERROR` before touching Supabase or the flag. The SPA's check is now a courtesy, not the invariant. `password-gate.test.ts` proves the flag, the gate and the credential all stay as they were.
 
 #### A3 — Inactive Account can be promoted to owner · High · Open
 
@@ -874,3 +875,4 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | ---------- | -------------------------------------------------------------------------------------- |
 | 2026-12-05 | Initial audit at `fc1a5a1`; 59 findings recorded, all Open                             |
 | 2026-12-05 | W1 Done: one active base Direction enforced by API, preflight and partial unique index |
+| 2026-12-05 | A2 Done: server refuses an unchanged password; the flag stays set                      |
