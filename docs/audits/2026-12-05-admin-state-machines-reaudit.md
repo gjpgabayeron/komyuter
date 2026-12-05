@@ -184,7 +184,7 @@ API; none is style.
   after patching the detail/overview caches. `directionCache.test.tsx` asserts the invalidation for
   both mutations (red on the previous hooks).
 
-#### RA-03 · `beginResolution` writes the live store after an unguarded fetch — High · Open
+#### RA-03 · `beginResolution` writes the live store after an unguarded fetch — High · Fixed
 
 - **Where:** `Provider:599-631, 661-672, 876-878`
 - **Trigger:** VERSION_CONFLICT on A; leave for B while `beginResolution`'s `getRoute` is in flight.
@@ -193,8 +193,9 @@ API; none is style.
 - **Impact:** wrong-entity merge; Apply or the clean-merge retry can save B with A's stops and base.
 - **Fix:** capture `{routeId, directionId}` and re-check after the fetch; abort without touching state.
 - **Done when:** a switch during resolution cannot change the open route's stops or base.
+- **Resolved (M2d re-audit, 2026-12-05):** `beginResolution` captures the owning Route and Direction and returns `stale` after the merge fetch, and inside the in-flight `NOT_FOUND` branch, when either moved; `savePlot` treats `stale` as a silent stop. Covered by the RA-03 case in `apps/admin/src/tests/resolutionGuards.test.tsx`.
 
-#### RA-04 · `loadLatest` writes the store after an unguarded fetch and swallows failures — High · Open
+#### RA-04 · `loadLatest` writes the store after an unguarded fetch and swallows failures — High · Fixed
 
 - **Where:** `Provider:921-960`
 - **Trigger:** conflict plate → Load latest → switch route before the fetch resolves; or the fetch fails.
@@ -203,8 +204,9 @@ API; none is style.
 - **Impact:** B renders A's geometry with A's direction id and cannot save until reload.
 - **Fix:** same ownership capture; catch and surface the failure without closing the plate silently.
 - **Done when:** Load latest cannot write into another route and reports a failed reload.
+- **Resolved (M2d re-audit, 2026-12-05):** `loadLatest` captures `ownerRouteId`, wraps the fetch in `try/catch` with a Retry toast, and writes only when the same Route is still open. Covered by the late-answer and failed-fetch cases in `apps/admin/src/tests/resolutionGuards.test.tsx`.
 
-#### RA-05 · `savePlot` captures ownership after `resolvePendingSnap`; `saveAll` does not re-check — High · Open
+#### RA-05 · `savePlot` captures ownership after `resolvePendingSnap`; `saveAll` does not re-check — High · Fixed
 
 - **Where:** `Provider:682-694, 1188-1191`
 - **Trigger:** a save whose first await is a snap fetch, then a route switch.
@@ -213,6 +215,7 @@ API; none is style.
 - **Impact:** wrong-route save/hydration; the B Save button also no-ops until A's batch ends.
 - **Fix:** capture the full save identity before the first await; abort `saveAll` when ownership moved.
 - **Done when:** a switch during any pre-save await cannot write another route.
+- **Resolved (M2d re-audit, 2026-12-05):** `savePlot` captures the Route/Direction pair before `resolvePendingSnap()` and re-checks it after the await, so a snap that resolves under a switched Route cannot write. Covered by the pending-snap case in `apps/admin/src/tests/resolutionGuards.test.tsx`.
 
 #### RA-06 · A detour preview survives a route switch and opens a foreign detour — High · Open
 
@@ -555,3 +558,5 @@ Each work package is independently green, carries its tests, and updates this do
 | 2026-12-05 | Created after the M2d verification pass at `af6c890`: 36 verified, 23 partial, 38 new findings (10 High, 15 Medium, 13 Low).                                            |
 | 2026-12-05 | RA-WP1 (part): RA-01 and RA-02 fixed — the seed baseline is a `{version, stops, polyline}` tuple, and a save refreshes the directions list.                             |
 | 2026-12-05 | RA-WP1 complete: RA-10 fixed — a detour loop move reports the detour-scoped ranges it invalidated, and the workspace keeps those warnings through the rest of the save. |
+
+| 2026-12-05 | RA-WP2 | RA-03, RA-04, RA-05 fixed: every post-await write in the save/load paths is now owned by the Route and Direction that started it. |

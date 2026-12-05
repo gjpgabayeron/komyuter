@@ -65,6 +65,7 @@ const mocks = vi.hoisted(() => {
     createRoute: vi.fn(),
     deleteRoute: vi.fn(),
     getRoute: vi.fn(),
+    snapPreview: vi.fn(),
     saveDetour: vi.fn(
       async (
         baseVersion: number,
@@ -161,6 +162,7 @@ vi.mock("@/features/routes/routesApi", async (importOriginal) => {
   return {
     ...actual,
     getRoute: mocks.getRoute,
+    snapPreview: mocks.snapPreview,
   };
 });
 
@@ -188,6 +190,7 @@ export function resetWorkspaceHarness(): void {
   mocks.createRoute.mockReset();
   mocks.deleteRoute.mockReset();
   mocks.getRoute.mockReset();
+  mocks.snapPreview.mockReset();
   mocks.saveDetour.mockReset();
   mocks.saveDetour.mockImplementation(async (baseVersion: number) => ({
     ok: true as const,

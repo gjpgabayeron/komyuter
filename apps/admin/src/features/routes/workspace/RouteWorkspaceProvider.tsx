@@ -587,11 +587,21 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
    * the two-way choice exists.
    */
   const beginResolution = async (): Promise<
-    "retry" | "resolved" | "blocked"
+    "retry" | "resolved" | "blocked" | "stale"
   > => {
     if (!routeId) return "blocked";
     const base = baseRef.current;
     if (!base) return "blocked";
+    // RA-03: the fetch below is an await. Capture what this resolution owns,
+    // and refuse to apply a merge to whatever Route is open when it lands.
+    const ownerRouteId = routeId;
+    const ownerDirectionId = usePlottingStore.getState().directionId;
+    const stillOwned = (): boolean => {
+      const live = usePlottingStore.getState();
+      return (
+        live.routeId === ownerRouteId && live.directionId === ownerDirectionId
+      );
+    };
 
     let fresh: RouteDetail;
     try {
@@ -602,6 +612,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       });
     } catch (error) {
       if (error instanceof ApiError && error.code === "NOT_FOUND") {
+        if (!stillOwned()) return "stale";
         // Deletion is a conflict shape, not a terminal error (ADR-0020 risk).
         const routeExists = (routesQuery.data ?? []).some(
           (candidate) => candidate.route_id === routeId,
@@ -614,6 +625,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       }
       throw error;
     }
+    if (!stillOwned()) return "stale";
     const direction = fresh.directions[0];
     if (!direction) return "blocked";
     if (!direction.is_active) {
@@ -678,19 +690,28 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
 
   /** Persists the plotting draft (stops + path). Returns true on success. */
   const savePlot = async (retried = false): Promise<boolean> => {
+    // RA-05: capture ownership BEFORE the snap await. The admin can switch a
+    // Route while that promise resolves; the save must then stop, not adopt
+    // the incoming Route's state.
+    const beforeAwait = usePlottingStore.getState();
+    const saveRouteId = beforeAwait.routeId;
+    const editingIdBefore = beforeAwait.directionId;
+    const stillOwned = (): boolean => {
+      const live = usePlottingStore.getState();
+      return (
+        live.routeId === saveRouteId && live.directionId === editingIdBefore
+      );
+    };
     await usePlottingStore.getState().resolvePendingSnap();
+    if (!stillOwned()) return false;
     // Save exactly what the admin sees (FR-008): road-snapped responses are
     // auto-committed the moment they land, so the draft polyline already is
-    // the road-following path — never straight lines (FR-009).
+    // the road-following path - never straight lines (FR-009).
     const store = usePlottingStore.getState();
     const { stops, connections, polyline, directionId: editingId } = store;
     // W4: the workspace can switch Route while this write is in flight. Every
-    // post-await write is the saved Route's, never whatever is open by then.
-    const saveRouteId = store.routeId;
-    const stillOwned = (): boolean => {
-      const live = usePlottingStore.getState();
-      return live.routeId === saveRouteId && live.directionId === editingId;
-    };
+    // post-await write is the saved Route's, never whatever is open by then —
+    // `stillOwned` above was captured before the snap.
 
     // Creating is not a save (W1, ADR-0020 §amendment). A null directionId is
     // only legal when the Route has no active Direction: the overview-cache
@@ -921,12 +942,27 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
    *  effect uses, so the surface returns to a consistent, saved state. */
   const loadLatest = async () => {
     if (routeId === null) return;
+    // RA-04: the fetch is an await, and this used to write the global store
+    // unconditionally afterwards. Capture the Route it belongs to; if the
+    // admin leaves, discard the answer instead of re-seeding the new Route.
+    const ownerRouteId = routeId;
     setLoadLatestOpen(false);
-    const detail = await queryClient.fetchQuery({
-      queryKey: routeKeys.detail(routeId),
-      queryFn: () => getRoute(routeId as string),
-    });
+    let detail: RouteDetail;
+    try {
+      detail = await queryClient.fetchQuery({
+        queryKey: routeKeys.detail(ownerRouteId),
+        queryFn: () => getRoute(ownerRouteId),
+      });
+    } catch {
+      toast.error("Could not load the latest version. Try again in a moment.");
+      return;
+    }
+    if (usePlottingStore.getState().routeId !== ownerRouteId) return;
     const base = detail.directions[0];
+    if (!base) {
+      toast.error("This route has no direction to load.");
+      return;
+    }
     const routeMeta = {
       name: detail.name,
       shortName: detail.short_name,
