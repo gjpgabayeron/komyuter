@@ -19,6 +19,7 @@ import {
   ApiError,
   AUTH_TOKEN_KEY,
   clearStoredToken,
+  forgetExpiredToken,
   getStoredToken,
 } from "@/lib/api";
 import {
@@ -250,6 +251,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (getStoredToken() === token) clearStoredToken();
       });
     clearStoredToken();
+    forgetExpiredToken();
     clearClientState();
     setUser(null);
     endReasonRef.current = "none";

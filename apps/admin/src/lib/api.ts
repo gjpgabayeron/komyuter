@@ -56,7 +56,15 @@ export function getStoredToken(): string | null {
 }
 
 export function setStoredToken(token: string): void {
+  // R3: a new session invalidates the 401 marker from the previous one.
+  lastExpiredToken = null;
   localStorage.setItem(AUTH_TOKEN_KEY, token);
+}
+
+/** R3: sign-out ends the session deliberately; a later 403 for its old token
+ *  must not be reported as a revocation. */
+export function forgetExpiredToken(): void {
+  lastExpiredToken = null;
 }
 
 export function clearStoredToken(): void {
