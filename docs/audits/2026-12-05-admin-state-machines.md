@@ -122,12 +122,12 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | D5  | High     | Done   | Detour survives a Route switch                                | Detour        |
 | D6  | Medium   | Done   | A deleted detour strands the editor                           | Detour        |
 | D7  | Low      | Done   | Client validation trusts the server for placement and labels  | Detour        |
-| R1  | High     | Open   | Same-vertex double pick strands the editor                    | Restriction   |
-| R2  | High     | Open   | The next Add click wipes a completed range                    | Restriction   |
-| R3  | Medium   | Open   | Dirty ranges are dropped without confirmation                 | Restriction   |
+| R1  | High     | Done   | Same-vertex double pick strands the editor                    | Restriction   |
+| R2  | High     | Done   | The next Add click wipes a completed range                    | Restriction   |
+| R3  | Medium   | Done   | Dirty ranges are dropped without confirmation                 | Restriction   |
 | R4  | Medium   | Done   | Index ranges can be saved against a changed path              | Restriction   |
 | R5  | Medium   | Done   | `markSaved` can overwrite a newer draft                       | Restriction   |
-| R6  | Low      | Open   | Inherited rows are inert; dead save path exists               | Restriction   |
+| R6  | Low      | Done   | Inherited rows are inert; dead save path exists               | Restriction   |
 | F1  | Medium   | Open   | Fare dialog lifecycle gaps                                    | Fares         |
 | F2  | Medium   | Open   | Inactive fare configs are offered                             | Fares         |
 | F3  | Medium   | Open   | "No fare config" becomes the server default                   | Fares         |
@@ -567,7 +567,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 - **Resolved (M2d, 2026-12-05):** `validateSave` now refuses a split or merge point more than 30 m off the base polyline and a label another detour on the same Direction already uses, mirroring the server's checks; `buildDetourTarget` carries the Direction's existing labels. `detour-store.test.ts` covers both refusals.
 
-#### R1 — Same-vertex double pick strands the editor · High · Open
+#### R1 — Same-vertex double pick strands the editor · High · Done
 
 - **Where:** the pick transition in `restrictionStore.ts`; `RouteMap.tsx:141-157`.
 - **Trigger:** pick the same vertex twice (easy with nearest-vertex snapping).
@@ -576,7 +576,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** reject the second pick when it equals the first and stay in `picking(to)`; always Offer Re-range.
 - **Done when:** a same-vertex pick leaves the machine in a state where the next click is accepted.
 
-#### R2 — The next Add click wipes a completed range · High · Open
+- **Resolved (M2d, 2026-12-05):** `pick` refuses a second vertex equal to the first, keeps `mode: "picking"` and sets "Pick a second, different point.", so the next click completes the range instead of stranding the editor. `restriction-store.test.ts` proves the third click lands.
+
+#### R2 — The next Add click wipes a completed range · High · Done
 
 - **Where:** `RouteMap.tsx:141-157`.
 - **Trigger:** complete a range, then click the map again with Add active.
@@ -585,7 +587,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** model `both-picked` as a distinct state so an Add click is an explicit "start another range" decision.
 - **Done when:** a click after completion either extends nothing or asks before resetting.
 
-#### R3 — Dirty ranges are dropped without confirmation · Medium · Open
+- **Resolved (M2d, 2026-12-05):** map clicks now only pick while the store is in `picking`; `RouteMap` no longer calls `startNew()` on an idle editor. A completed range is replaced only by the explicit New range / Re-range action. `restriction-store.test.ts` proves an extra pick changes nothing.
+
+#### R3 — Dirty ranges are dropped without confirmation · Medium · Done
 
 - **Where:** `restrictionStore.ts` (`startNew`, `select`, `exit`, `enter`); `RouteWorkspace.tsx:127-139` (detour re-scope).
 - **Trigger:** select another row, leave restriction mode, open/close a detour, or switch routes.
@@ -593,6 +597,8 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** a picked range is lost silently.
 - **Fix sketch:** a shared leave/discard confirmation for the restriction machine.
 - **Done when:** any transition out of a dirty range asks once.
+
+- **Resolved (M2d, 2026-12-05):** `requestExit`, `requestEnter`, `requestStartNew` and `requestSelect` set `discardPrompt` when the range is dirty; `RestrictionPanel` renders a Discard this range? dialog with Keep editing / Discard, and only `confirmDiscard` runs the stored transition. Clean transitions never prompt. The route-level teardown keeps using `exit()` because the workspace leave guard already owns Route changes.
 
 #### R4 — Index ranges can be saved against a changed path · Medium · Done
 
@@ -614,7 +620,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** a save resolving after a selection change does not touch the new draft.
 - **Resolved (M2d, 2026-12-05):** the save captures the restriction id it is persisting and applies `markSaved` only while that id is still selected, so a late response cannot overwrite a newly selected draft. `restriction-save-selection.test.tsx` reproduces the late landing.
 
-#### R6 — Inherited rows are inert; dead save path · Low · Open
+#### R6 — Inherited rows are inert; dead save path · Low · Done
 
 - **Where:** `RestrictionsGroup.tsx:81-103` (unmounted); inheritance computation.
 - **Behaviour:** inherited ranges render but cannot be edited; degenerate/reversed ranges inherit nothing; `RestrictionsGroup` has a second save path that omits `detour_id`.
@@ -623,6 +629,8 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** inherited rows explain themselves and only one save path remains.
 
 ### 4.6 Fares (F)
+
+- **Resolved (M2d, 2026-12-05):** the unmounted `RestrictionsGroup` second save path (which omitted `detour_id`) is deleted, so there is one save path through the workspace toolbar; inherited ranges are not rendered by the editor at all, which removes the inert rows rather than implying they are editable.
 
 #### F1 — Fare dialog lifecycle gaps · Medium · Open
 
@@ -929,6 +937,7 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | A3 Done: inactive Accounts cannot be promoted; the trigger covers INSERT and UPDATE                                                                                                                                    |
 | 2026-12-05 | A1, A4-A8 Done: temporary-password handover locked, conditional Account writes, flag-first reset, Invited/Pending labels, inactive Accounts frozen, explicit Role choice and an orphan repair script                   |
 | 2026-12-05 | D3, D4, D6, D7 Done: detour draft signature includes stops; touched derives from the composition; text edits coalesce; a deleted detour offers save-as-new; placement and labels are checked client-side               |
+| 2026-12-05 | R1, R2, R3, R6 Done: same-vertex picks stay in picking; map clicks never start a range; dirty ranges confirm before discard; the dead second save path is gone                                                         |
 | 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                                                                                                                                                |
 | 2026-12-05 | W2, W7, W10, W11 Done: save is a freeze, serialized and timed out; copy names the failed half; a clean save is silent                                                                                                  |
 | 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact                                                                                                             |
