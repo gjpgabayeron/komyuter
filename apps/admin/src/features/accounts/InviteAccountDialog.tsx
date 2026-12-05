@@ -76,10 +76,13 @@ export function InviteAccountDialog({
     }
   };
 
-  const close = () => {
+  const close = (acknowledged = false) => {
     // A1: while the invite is in flight the password does not exist yet. A
     // dismissal here would discard the only copy the moment it arrives.
     if (invite.isPending) return;
+    // RA-08: once the Temporary Password is on screen, only the explicit Done
+    // action may discard it. Escape, the backdrop and the X all route here.
+    if (issued && !acknowledged) return;
     setIssued(null);
     onOpenChange(false);
   };
@@ -115,7 +118,7 @@ export function InviteAccountDialog({
               </p>
             </div>
             <DialogFooter>
-              <Button type="button" onClick={close}>
+              <Button type="button" onClick={() => close(true)}>
                 Done
               </Button>
             </DialogFooter>
@@ -193,7 +196,7 @@ export function InviteAccountDialog({
               <Button
                 type="button"
                 variant="outline"
-                onClick={close}
+                onClick={() => close()}
                 disabled={invite.isPending}
               >
                 Cancel

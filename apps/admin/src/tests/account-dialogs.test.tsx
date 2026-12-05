@@ -211,3 +211,39 @@ describe("ResetPasswordDialog", () => {
     expect(screen.queryByText("temp-pass-3")).toBeNull();
   });
 });
+
+describe("Issued Temporary Password is acknowledgement-only (RA-08)", () => {
+  it("refuses Escape after the password is shown and closes only on Done", async () => {
+    const onOpenChange = vi.fn();
+    mocks.invite = {
+      isPending: false,
+      mutateAsync: vi.fn(async () => ({
+        account: target,
+        temporaryPassword: "temp-pass-9",
+      })),
+    };
+    render(
+      <InviteAccountDialog open onOpenChange={onOpenChange} actor={owner} />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/email/i), {
+      target: { value: "new@komyuter.ph" },
+    });
+    fireEvent.change(screen.getByLabelText(/role/i), {
+      target: { value: "administrator" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+
+    const field = (await vi.waitFor(() =>
+      screen.getByDisplayValue("temp-pass-9"),
+    )) as HTMLInputElement;
+    expect(field.value).toBe("temp-pass-9");
+    escape();
+
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("temp-pass-9")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /done/i }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});

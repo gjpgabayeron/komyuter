@@ -460,6 +460,9 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
       },
 
       openEdit: (detour, target) => {
+        // RA-06: a saved alternative may only be opened against the Direction
+        // that owns it; a preview from another Route must never be adopted.
+        if (detour.direction_id !== target.directionId) return;
         snapSeq += 1;
         const entry = projectPointOnPolyline(
           detour.entry.coordinates,

@@ -15,7 +15,12 @@ import {
   logout,
   me,
 } from "@/features/auth/api";
-import { ApiError, clearStoredToken, getStoredToken } from "@/lib/api";
+import {
+  ApiError,
+  AUTH_TOKEN_KEY,
+  clearStoredToken,
+  getStoredToken,
+} from "@/lib/api";
 import {
   onAccessRevoked,
   onPasswordChangeRequired,
@@ -172,6 +177,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
+  }, [applyRestore]);
+
+  // RA-23: a sign-in, sign-out or password change in another tab rewrites the
+  // stored token. Re-read the identity under a fresh epoch so this tab follows
+  // instead of keeping an identity the token no longer belongs to.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== AUTH_TOKEN_KEY) return;
+      epochRef.current += 1;
+      const epoch = epochRef.current;
+      void restoreSession()
+        .then((result) => applyRestore(result, epoch))
+        .catch(() => {});
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [applyRestore]);
 
   const signIn = useCallback(async (email: string, password: string) => {

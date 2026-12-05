@@ -217,7 +217,7 @@ API; none is style.
 - **Done when:** a switch during any pre-save await cannot write another route.
 - **Resolved (M2d re-audit, 2026-12-05):** `savePlot` captures the Route/Direction pair before `resolvePendingSnap()` and re-checks it after the await, so a snap that resolves under a switched Route cannot write. Covered by the pending-snap case in `apps/admin/src/tests/resolutionGuards.test.tsx`.
 
-#### RA-06 · A detour preview survives a route switch and opens a foreign detour — High · Open
+#### RA-06 · A detour preview survives a route switch and opens a foreign detour — High · Fixed
 
 - **Where:** `detourPreviewStore.ts:21-28`; `Provider:251-256`; `detourStore.ts:462-501`; `RouteMap.tsx:383-396`
 - **Trigger:** preview a detour on A, switch to B, press "Edit alternative route".
@@ -227,6 +227,7 @@ API; none is style.
   base; otherwise a misleading conflict.
 - **Fix:** clear the preview on route/direction change; assert direction identity in `openEdit`.
 - **Done when:** a detour from another Direction cannot enter the editor.
+- **Resolved (M2d re-audit, 2026-12-05):** A Route change now hides the detour preview (`useDetourPreviewStore.getState().hide()` in the provider’s route-change effect) and `detourStore.openEdit` refuses a detour whose `direction_id` is not the open Direction’s, so a foreign detour can never be opened from stale state.
 
 #### RA-07 · `me()` clears a rotated token on a stale 401 — High · Fixed
 
@@ -241,7 +242,7 @@ API; none is style.
 
 - **Resolved (M2d re-audit, 2026-12-05):** `me()` and `restoreSession` clear the stored token only when the failing `ApiError` carries a token equal to the current one; the interceptor stamps every failure with the token its request used. Proven by `auth-transport.test.ts` “keeps a rotated token when a stale /me answers 401”.
 
-#### RA-08 · An issued Temporary Password is destroyed by Escape, backdrop or X — High · Open
+#### RA-08 · An issued Temporary Password is destroyed by Escape, backdrop or X — High · Fixed
 
 - **Where:** `InviteAccountDialog.tsx:78-84`; `ResetPasswordDialog.tsx:51-57`; `components/ui/dialog.tsx:43,60-74`
 - **Trigger:** after the handover panel appears, dismiss the dialog.
@@ -250,6 +251,7 @@ API; none is style.
 - **Impact:** the target is locked out until another reset — A1's original impact at high likelihood.
 - **Fix:** refuse dismissal while `issued !== null`, or require an explicit discard confirmation.
 - **Done when:** no dismissal path destroys an unacknowledged Temporary Password.
+- **Resolved (M2d re-audit, 2026-12-05):** Both dialogs now treat an issued Temporary Password as acknowledgement-only: `close(acknowledged)` refuses every dismissal (Escape, backdrop, the close button, Cancel) while `issued`/`visibleIssued` is set, and only the explicit Done button passes `true`. The new `account-dialogs.test.tsx` case presses Escape and asserts the password is still displayed, then Done closes.
 
 #### RA-09 · "Leave anyway" from the history guard is undone by the URL effect — High · Fixed
 
@@ -424,7 +426,7 @@ API; none is style.
 
 - **Resolved (M2d re-audit, 2026-12-05):** the unreachable effect gained a `retryTick` dependency, so a failed attempt re-arms the next delay (10 s → 20 s → 30 s cap) instead of stopping after one. Proven by `auth-hardening.test.tsx` “keeps backing off after a failed retry”.
 
-#### RA-23 · No cross-tab token/identity synchronisation — Medium · Open
+#### RA-23 · No cross-tab token/identity synchronisation — Medium · Fixed
 
 - **Where:** `lib/api.ts:50-56`; `auth.tsx:102-160`; no `storage`/`BroadcastChannel` listener
 - **Trigger:** tab A signed in; tab B signs out and another Account signs in.
@@ -432,6 +434,7 @@ API; none is style.
 - **Impact:** identity and capability divergence; the previous Account's cached data stays readable.
 - **Fix:** listen on `AUTH_TOKEN_KEY`; bump the epoch, clear client state, restore or end.
 - **Done when:** a token change in another tab converges this tab without a reload.
+- **Resolved (M2d re-audit, 2026-12-05):** `AuthProvider` now listens for `storage` events on `AUTH_TOKEN_KEY`, bumps the session epoch and re-applies `restoreSession()`, so a sign-in or sign-out in another tab replaces this tab’s identity within one event. `auth-hardening.test.tsx` writes a second token with another user and asserts the probe follows it.
 
 #### RA-24 · A metadata conflict cannot be retried and its plate survives success — Medium · Fixed
 
@@ -529,11 +532,12 @@ API; none is style.
 - **Fix:** offer to adopt the stops, or say the draft must be discarded.
 - **Resolved (M2d re-audit, 2026-12-05):** the create-refusal branch is now an adoption: when an active Direction exists it sets that `directionId`, seeds `baseRef`/`baseMetaRef`/`baseSeedKeyRef` from the loaded Direction, clears the `…/new` slot and tells the Administrator the draft is attached to it — no silent write, and the next Save is a replace with the adopted version. `draftAdoption.test.tsx` covers adoption then a `base_version`-carrying replace.
 
-#### RA-35 · Restriction warnings survive a successful re-range — Low · Open
+#### RA-35 · Restriction warnings survive a successful re-range — Low · Fixed
 
 - **Where:** `Provider:850`; `useRestrictionSave.ts:76-82`
 - **Impact:** the plate keeps claiming a fixed range is out of date.
 - **Fix:** drop that restriction's warning on a successful save, or recompute.
+- **Resolved (M2d re-audit, 2026-12-05):** A successful restriction save in `saveAll` clears `restrictionWarnings`, so the plate raised for a stale range cannot outlive the re-range that answered it.
 
 #### RA-36 · A password-change response stores its token outside the epoch — Low · Fixed
 
@@ -633,3 +637,4 @@ Each work package is independently green, carries its tests, and updates this do
 | 2026-12-05 | RA-WP7 fixed RA-20, RA-21, RA-27 and RA-32: search requests have one owner, a detour no longer hides behind a search, failed reads show a retry, and the plate survives the debounce. |
 | 2026-12-05 | RA-24 fixed: a metadata conflict re-bases from `current_version` and the next save succeeds in place; a completed save clears the plate. |
 | 2026-12-05 | RA-WP9: the test-integrity table is re-checked against the suites the packages added - nine claims are now covered by a failing-first test; the five remaining gaps (P5, R2, A1, A5, A8) are recorded as deliberate follow-ups. |
+| 2026-12-05 | RA-WP9 completion | RA-06, RA-08, RA-23, RA-35 fixed: a preview cannot outlive its Route, an issued Temporary Password is acknowledgement-only, a token written by another tab is followed, and a successful re-range clears its warning. |

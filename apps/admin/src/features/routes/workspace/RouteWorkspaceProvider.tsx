@@ -32,6 +32,7 @@ import { writesDraft } from "@/lib/capabilities";
 import { useAuth } from "@/features/auth/auth";
 import { useCapabilities } from "@/features/auth/useCapabilities";
 import { useDetourStore } from "@/features/detours/detourStore";
+import { useDetourPreviewStore } from "@/features/detours/detourPreviewStore";
 import { useDetourSave } from "@/features/detours/useDetourSave";
 import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
 import { useRestrictionSave } from "@/features/restrictions/useRestrictionSave";
@@ -253,6 +254,9 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     previousRouteRef.current = routeId;
     if (previous === routeId) return;
     if (useDetourStore.getState().open) useDetourStore.getState().close();
+    // RA-06: a preview pins one saved alternative; it cannot outlive the Route
+    // whose Direction it belongs to.
+    useDetourPreviewStore.getState().hide();
     useRestrictionStore.getState().exit();
     // N5: Back out of an edit returns to the focus it started from.
     const origin = editOriginRef.current;
@@ -1266,6 +1270,8 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         if (stillOwned() && baseRef.current) {
           baseRef.current = { ...baseRef.current, version: directionVersion };
         }
+        // RA-35: a successful re-range answers the warning it was raised for.
+        setRestrictionWarnings([]);
       }
       if (draftDirty) {
         if (!(await savePlot())) return;

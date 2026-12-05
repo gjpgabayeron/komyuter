@@ -48,10 +48,12 @@ export function ResetPasswordDialog({
     if (!open) setIssued(null);
   }, [open]);
 
-  const close = () => {
+  const close = (acknowledged = false) => {
     // A1: never discard the only copy of a Temporary Password that is still
     // being issued; the admin must read it first.
     if (pending) return;
+    // RA-08: once the password is shown, only the explicit Done discards it.
+    if (visibleIssued && !acknowledged) return;
     setIssued(null);
     onOpenChange(false);
   };
@@ -107,7 +109,7 @@ export function ResetPasswordDialog({
               </p>
             </div>
             <DialogFooter>
-              <Button type="button" onClick={close}>
+              <Button type="button" onClick={() => close(true)}>
                 Done
               </Button>
             </DialogFooter>
@@ -123,7 +125,11 @@ export function ResetPasswordDialog({
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="outline" onClick={close} disabled={pending}>
+              <Button
+                variant="outline"
+                onClick={() => close()}
+                disabled={pending}
+              >
                 Cancel
               </Button>
               <Button

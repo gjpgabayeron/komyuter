@@ -329,4 +329,27 @@ describe("Sign-out clears client state (S5)", () => {
     expect(usePlottingStore.getState().routeId).toBeNull();
     expect(localStorage.getItem("komyuter.admin.token")).toBeNull();
   });
+
+  it("follows a token written by another tab (RA-23)", async () => {
+    mocks.me.mockResolvedValue(mocks.userA);
+    setStoredToken("token-1");
+    renderAuth();
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("user-a");
+
+    // Tab B signs in as someone else: it rewrites the shared token.
+    mocks.me.mockResolvedValue(mocks.userB);
+    setStoredToken("token-2");
+    await act(async () => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "komyuter.admin.token",
+          newValue: "token-2",
+        }),
+      );
+    });
+    await flush();
+
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("user-b");
+  });
 });
