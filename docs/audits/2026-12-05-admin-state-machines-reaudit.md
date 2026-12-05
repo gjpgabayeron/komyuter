@@ -433,7 +433,7 @@ API; none is style.
 - **Fix:** listen on `AUTH_TOKEN_KEY`; bump the epoch, clear client state, restore or end.
 - **Done when:** a token change in another tab converges this tab without a reload.
 
-#### RA-24 · A metadata conflict cannot be retried and its plate survives success — Medium · Open
+#### RA-24 · A metadata conflict cannot be retried and its plate survives success — Medium · Fixed
 
 - **Where:** `Provider:1148-1151,1197-1207,1218-1250`
 - **Trigger:** Direction half succeeds, metadata PUT conflicts.
@@ -442,6 +442,8 @@ API; none is style.
 - **Impact:** the metadata edit is unrecoverable in place; a stale plate sits next to "Saved just now".
 - **Fix:** use `error.currentVersion` or invalidate the detail and re-base; clear conflict on success.
 - **Done when:** a metadata conflict can be resolved and a later success clears the plate.
+
+- **Resolved (M2d re-audit, 2026-12-05):** a metadata conflict now records the server's `current_version` (`metaVersionRef`) and invalidates the Route detail, so the next Save re-bases and succeeds in place; a completed save clears the conflict plate. Guarded by `saveLifecycle.test.tsx` “re-bases a metadata conflict and clears the plate on the next save (RA-24)” (red-first).
 
 #### RA-25 · Inherited restriction rows are rendered inert — Medium · Fixed
 
@@ -624,3 +626,4 @@ Each work package is independently green, carries its tests, and updates this do
 
 | 2026-12-05 | RA-WP6: RA-17, RA-18, RA-19, RA-25 and RA-31 fixed — a restriction transition asks before replacing a dirty range, a late save cannot write a newer draft, keep-as-new frees its label, inherited rows explain themselves, and detour-stop text coalesces into one undo step. |
 | 2026-12-05 | RA-WP7 fixed RA-20, RA-21, RA-27 and RA-32: search requests have one owner, a detour no longer hides behind a search, failed reads show a retry, and the plate survives the debounce. |
+| 2026-12-05 | RA-24 fixed: a metadata conflict re-bases from `current_version` and the next save succeeds in place; a completed save clears the plate. |

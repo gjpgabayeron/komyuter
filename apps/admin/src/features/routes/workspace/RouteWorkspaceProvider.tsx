@@ -337,6 +337,10 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   /** W5: the Route/Direction the frozen base belongs to. A new seed (or a
    *  merge) advances it; a cache refetch never does. */
   const baseSeedKeyRef = useRef<string | null>(null);
+  // RA-24: the Route Version the next metadata write must send. A metadata
+  // conflict records the server's current version here, so a retry re-bases
+  // instead of resending the version that already lost.
+  const metaVersionRef = useRef<number | null>(null);
   const pendingRestoreRef = useRef<DraftPayload | null>(null);
   const restoredRef = useRef<string | null>(null);
 
@@ -1288,8 +1292,11 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
             fare_config_id: meta.fareConfigId,
             // W5: the Route Version frozen when the batch began, not a cache
             // read after the direction write (which may have refreshed it).
-            base_version: current.version,
+            // RA-24: a conflict recorded the server's current version, so the
+            // retry re-bases rather than resending the lost one.
+            base_version: metaVersionRef.current ?? current.version,
           });
+          metaVersionRef.current = null;
           if (usePlottingStore.getState().routeId === startRouteId) {
             usePlottingStore.getState().setRouteMeta({
               name: updated.name,
@@ -1308,6 +1315,10 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
           usePlottingStore.getState().requestFit();
           setJustSaved(true);
           setSaveHalf(null);
+          // RA-24: a completed save supersedes any conflict plate from the
+          // previous attempt.
+          setConflict(false);
+          usePlottingStore.getState().setConflictPreview(null);
         }
       }
     } catch (error) {
@@ -1325,6 +1336,20 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         // lets the notice say so; otherwise the generic conflict copy stands.
         setSaveHalf(directionSaved ? "metadata" : null);
         setConflict(true);
+        // RA-24: remember the version the metadata write lost against, so the
+        // next Save re-bases instead of resending the stale one.
+        if (
+          directionSaved &&
+          error instanceof ApiError &&
+          error.currentVersion != null
+        ) {
+          metaVersionRef.current = error.currentVersion;
+          if (startRouteId) {
+            void queryClient.invalidateQueries({
+              queryKey: routeKeys.detail(startRouteId),
+            });
+          }
+        }
         toast.error(
           directionSaved
             ? "Your direction was saved. The route's details changed elsewhere — your edits are still here."

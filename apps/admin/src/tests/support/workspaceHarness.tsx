@@ -225,6 +225,7 @@ export function Probe(): ReactNode {
     saveAll,
     justSaved,
     saveHalf,
+    conflict,
     restrictionWarnings,
     onLoadLatest,
     openNewRoute,
@@ -241,6 +242,7 @@ export function Probe(): ReactNode {
       data-saving={String(saving)}
       data-just-saved={String(justSaved)}
       data-save-half={saveHalf ?? ""}
+      data-conflict={String(conflict)}
       data-restriction-warnings={restrictionWarnings.length}
       data-pathname={location.pathname}
       data-route-param={params.routeId ?? ""}
