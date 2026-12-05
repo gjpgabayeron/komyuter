@@ -145,7 +145,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | P3  | Medium   | Done   | Search/selection/session coupling                             | Search/map    |
 | P4  | Low      | Done   | Camera producers are unarbitrated                             | Search/map    |
 | P5  | Low      | Done   | Overview cache and gate edge cases                            | Search/map    |
-| X1  | Medium   | Open   | Query failures have no surface                                | Cross-cutting |
+| X1  | Medium   | Done   | Query failures have no surface                                | Cross-cutting |
 | X2  | Low      | Open   | Duplicate error toasts                                        | Cross-cutting |
 | X3  | Low      | Open   | No error boundary                                             | Cross-cutting |
 | X4  | Low      | Done   | `ADMIN.md` §11 item 10 contradicts the code                   | Documentation |
@@ -838,7 +838,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 ### 4.9 Cross-cutting (X)
 
-#### X1 — Query failures have no surface · Medium · Open
+#### X1 — Query failures have no surface · Medium · Done
 
 - **Where:** `useRouteQueries.ts`, `Overview.tsx`, `RouteWorkspace.tsx` query branches.
 - **Trigger:** directions/detours/overview/fare-config query fails.
@@ -846,6 +846,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** an operator edits against an empty world and assumes data loss.
 - **Fix sketch:** one shared query-error surface with Retry; distinguish empty from failed.
 - **Done when:** no query failure is rendered as an empty list.
+- **Resolved (M2d, 2026-12-05):** new `components/shared/QueryError.tsx` (role=alert, optional description, Retry) is now the one failure surface. Wired into the Route switcher (a failed routes query no longer reads "No routes match"), the Branch switcher (failed directions and detours lists, with the empty copy reserved for a successful empty result), the Restrictions list (the old bare paragraph gained Retry), the New Route dialog (a failed fare-config query no longer claims "No fare config exists" and blocks Create until Retry), and the focus plate's stop count. `tests/queryError.test.tsx` covers the alert and Retry; the admin suite stays green (63 files / 667 tests).
 
 #### X2 — Duplicate error toasts · Low · Open
 
@@ -988,3 +989,4 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | P3 Done: a confident hit settles the session instead of leaving the chrome blank; restriction mode abandons the search; a closing plate refuses clicks                                                                 |
 | 2026-12-05 | P4 Done: one camera queue per commit with an explicit priority; a fit waits for stops; the 3D tilt waits for the style to load                                                                                         |
 | 2026-12-05 | P5 Done: route writes drop the overview mirror; FocusPlate follows the live query; the gate reads the width floor before first paint                                                                                   |
+| 2026-12-05 | X1 Done: one QueryError surface with Retry; failed routes, directions, detours, restrictions and fare configs no longer render as empty lists                                                                          |

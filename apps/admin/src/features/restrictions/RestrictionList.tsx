@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Plate } from "@/components/shared/Plate";
+import { QueryError } from "@/components/shared/QueryError";
 import { usePlottingStore } from "@/lib/plottingStore";
 import {
   useDetoursQuery,
@@ -100,9 +101,11 @@ export function RestrictionList() {
             </p>
           ) : null}
           {restrictionsQuery.isError ? (
-            <p className="text-destructive px-1 py-2 text-xs">
-              Could not load restrictions.
-            </p>
+            <QueryError
+              compact
+              title="Could not load restrictions."
+              onRetry={() => void restrictionsQuery.refetch()}
+            />
           ) : null}
           {!restrictionsQuery.isLoading &&
           !restrictionsQuery.isError &&

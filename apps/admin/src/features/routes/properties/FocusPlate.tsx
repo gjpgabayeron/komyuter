@@ -2,6 +2,7 @@ import { Pencil, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DetailRow, DetailSection } from "@/components/shared/DetailList";
+import { QueryError } from "@/components/shared/QueryError";
 import { Plate } from "@/components/shared/Plate";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
@@ -67,10 +68,18 @@ export function FocusPlate({ routeId }: { routeId: string }) {
 
         <div className="overlay-scrollbar mt-3 -mr-3 min-h-0 flex-1 overflow-y-auto pr-3">
           <DetailSection className="mt-0 border-t-0 pt-0">
-            <DetailRow label="Stops">{stopCount ?? "—"}</DetailRow>
+            <DetailRow label="Stops">
+              {overviewQuery.isError ? "Unavailable" : (stopCount ?? "—")}
+            </DetailRow>
             <DetailRow label="Directions">
               {route?.direction_count ?? "—"}
             </DetailRow>
+            {overviewQuery.isError ? (
+              <QueryError
+                title="Could not load the route summary."
+                onRetry={() => void overviewQuery.refetch()}
+              />
+            ) : null}
           </DetailSection>
         </div>
 

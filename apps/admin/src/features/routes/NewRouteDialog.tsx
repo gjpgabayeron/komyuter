@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { FareConfigSelect } from "./FareConfigSelect";
+import { QueryError } from "@/components/shared/QueryError";
 import { resolveFareSelection } from "./farePrefill";
 import { isValidHexColor, randomRouteColor } from "./routeColors";
 import { useCreateRouteMutation } from "./useRouteQueries";
@@ -69,13 +70,21 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
   };
 
   const createMutation = useCreateRouteMutation();
-  // Route creation is blocked entirely until at least one fare config exists.
+  // X1: a failed fare-config query is not "there are no configs". Route
+  // creation is blocked until the list is known, and the failure offers Retry.
+  const fareFailed = fareQuery.isError;
   const noFareConfigs =
-    !fareQuery.isLoading && (fareQuery.data?.length ?? 0) === 0;
+    !fareQuery.isLoading && !fareFailed && (fareQuery.data?.length ?? 0) === 0;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!name.trim() || !shortName.trim()) return;
+    if (fareFailed) {
+      toast.error(
+        "The fare configuration list could not be loaded. Retry first.",
+      );
+      return;
+    }
     if (noFareConfigs) {
       toast.error(
         "No fare config exists yet — add one with “New fare config” in the fare field, then create the route.",
@@ -183,6 +192,12 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
             </div>
           </div>
           <DialogFooter className="flex-col items-stretch gap-2">
+            {fareFailed ? (
+              <QueryError
+                title="Could not load fare configurations."
+                onRetry={() => void fareQuery.refetch()}
+              />
+            ) : null}
             {noFareConfigs && (
               <p className="text-xs text-amber-700">
                 No fare config exists yet — routes require one. Use “New fare
@@ -199,7 +214,9 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
               </Button>
               <Button
                 type="submit"
-                disabled={createMutation.isPending || noFareConfigs}
+                disabled={
+                  createMutation.isPending || noFareConfigs || fareFailed
+                }
               >
                 {createMutation.isPending ? "Creating…" : "Create"}
               </Button>
