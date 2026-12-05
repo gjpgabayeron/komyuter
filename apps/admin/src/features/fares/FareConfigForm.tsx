@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -147,6 +147,14 @@ export function FareConfigForm({
   const update = useUpdateFareConfig();
   const isSaving = create.isPending || update.isPending;
 
+  // The mutation result object is a fresh observer each render, so the open
+  // effect must reach it by ref: listing it as a dependency would re-run the
+  // reset on every render and hide a refusal the moment it arrives (RA-29).
+  const createRef = useRef(create);
+  const updateRef = useRef(update);
+  createRef.current = create;
+  updateRef.current = update;
+
   const existingLabels = (configs ?? []).map((config) => ({
     label: config.label,
     fare_config_id: config.fare_config_id,
@@ -156,6 +164,10 @@ export function FareConfigForm({
     if (open) {
       setValues(config ? formValuesFromConfig(config) : LTFRB_DEFAULTS);
       setErrors({});
+      // RA-29: a refusal from the previous session must not greet the next
+      // open, and a stale prefill must not survive either.
+      createRef.current.reset();
+      updateRef.current.reset();
     }
   }, [open, config]);
 

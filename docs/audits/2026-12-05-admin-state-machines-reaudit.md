@@ -467,17 +467,21 @@ API; none is style.
 
 - **Resolved (M2d re-audit, 2026-12-05):** an unknown `fare_config_id` is now a 422 `VALIDATION_ERROR` naming the id, not a foreign-key 500. Proven by `crud.test.ts` (unknown config is validation).
 
-#### RA-29 · Fare form residue survives into the next session — Low · Open
+#### RA-29 · Fare form residue survives into the next session — Low · Fixed
 
 - **Where:** `FareConfigForm.tsx:155-160,397-401`
 - **Impact:** a previous refusal banner and stale prefill appear before any input.
 - **Fix:** reset both mutations and the form when `open` flips true.
 
-#### RA-30 · An empty fare catalogue blocks the legal "No fare config" choice — Low · Open
+- **Resolved (M2d re-audit, 2026-12-05):** opening the form now calls both mutations' `reset()` through refs (so the effect keeps `[open, config]` deps and a refusal is not cleared on every render), alongside the values/errors reset; `fareLifecycle.test.tsx` asserts both resets on the rising edge.
+
+#### RA-30 · An empty fare catalogue blocks the legal "No fare config" choice — Low · Fixed
 
 - **Where:** `NewRouteDialog.tsx:76-77,88-93,217-219`
 - **Impact:** the only honest choice is refused; F3's explicit null cannot be used on a fresh dataset.
 - **Fix:** drop the empty-catalogue block.
+
+- **Resolved (M2d re-audit, 2026-12-05):** the `noFareConfigs` block was removed from `NewRouteDialog` — the submit guard, the footer notice and the disabled Create button — so an empty catalogue offers the explicit `fare_config_id: null` that F3 already supports; only a failed query blocks creation. `fareLifecycle.test.tsx` creates a route from an empty catalogue.
 
 #### RA-31 · Detour-stop text is not coalesced in undo — Low · Open
 
@@ -597,3 +601,5 @@ Each work package is independently green, carries its tests, and updates this do
 | 2026-12-05 | RA-14 fixed — inactive Account rows offer reactivation only, and `ACCOUNT_INACTIVE` no longer reads as stale Permissions. |
 | 2026-12-05 | RA-15 and RA-28 fixed — a Route may only be assigned an existing, active fare config, and activation re-checks it; an unknown id is a validation error. |
 | 2026-12-05 | RA-16 fixed — the route-side fare form is gated on `FARES_EDIT`, with the default toggle passed through. |
+| 2026-12-05 | RA-29 fixed: opening the fare form clears the previous refusal and prefill. |
+| 2026-12-05 | RA-30 fixed: a route can be created with no fare config on a fresh dataset. |

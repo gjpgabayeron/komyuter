@@ -73,8 +73,6 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
   // X1: a failed fare-config query is not "there are no configs". Route
   // creation is blocked until the list is known, and the failure offers Retry.
   const fareFailed = fareQuery.isError;
-  const noFareConfigs =
-    !fareQuery.isLoading && !fareFailed && (fareQuery.data?.length ?? 0) === 0;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -82,12 +80,6 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
     if (fareFailed) {
       toast.error(
         "The fare configuration list could not be loaded. Retry first.",
-      );
-      return;
-    }
-    if (noFareConfigs) {
-      toast.error(
-        "No fare config exists yet — add one with “New fare config” in the fare field, then create the route.",
       );
       return;
     }
@@ -198,12 +190,6 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
                 onRetry={() => void fareQuery.refetch()}
               />
             ) : null}
-            {noFareConfigs && (
-              <p className="text-xs text-amber-700">
-                No fare config exists yet — routes require one. Use “New fare
-                config” in the fare field above to add one.
-              </p>
-            )}
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -214,9 +200,7 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
               </Button>
               <Button
                 type="submit"
-                disabled={
-                  createMutation.isPending || noFareConfigs || fareFailed
-                }
+                disabled={createMutation.isPending || fareFailed}
               >
                 {createMutation.isPending ? "Creating…" : "Create"}
               </Button>
