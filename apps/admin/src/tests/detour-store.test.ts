@@ -505,3 +505,41 @@ describe("detour draft signature (D3)", () => {
     expect(detourDraftSignature(base)).toBe(detourDraftSignature({ ...base }));
   });
 });
+
+describe("detour store — M2d re-audit (RA-19, RA-31)", () => {
+  it("frees the deleted detour's own label when the work is kept as new (RA-19)", () => {
+    const store = createDetourStore(stubSnap);
+    store
+      .getState()
+      .openNew({ ...TARGET, existingDetourLabels: ["Flood bypass"] });
+    const get = () => store.getState();
+    get().setDeleted(true);
+    store.setState({
+      editDetourId: "det-1",
+      editBaseline: {
+        detour_id: "det-1",
+        label: "Flood bypass",
+      } as never,
+      label: "Flood bypass",
+    });
+
+    get().keepAsNew();
+
+    expect(get().target?.existingDetourLabels).toEqual([]);
+    expect(get().detourStops).toHaveLength(0);
+  });
+
+  it("coalesces a typed detour-stop text into one undo step (RA-31)", () => {
+    const store = openNewStore();
+    const get = () => store.getState();
+    placeNodes(store);
+    const stopId = get().detourStops[0]!.id;
+    const before = get().past.length;
+
+    get().updateDetourStop(stopId, { name: "Corner" });
+    get().updateDetourStop(stopId, { name: "Corner Store" });
+    get().updateDetourStop(stopId, { name: "Corner Store A" });
+
+    expect(get().past).toHaveLength(before + 1);
+  });
+});

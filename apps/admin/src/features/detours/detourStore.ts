@@ -659,7 +659,13 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
       updateDetourStop: (id, patch) => {
         const { detourStops } = get();
         if (!detourStops.some((stop) => stop.id === id)) return;
-        recordHistory();
+        // RA-31: a typed stop field coalesces like the detour's own text, so a
+        // name typed character by character is one undo step, not twenty.
+        const textField = (["name", "landmark_hint", "notes"] as const).find(
+          (field) => field in patch && patch[field] !== undefined,
+        );
+        if (textField) recordTextHistory(`stop:${id}:${textField}`);
+        else recordHistory();
         set({
           detourStops: detourStops.map((stop) =>
             stop.id === id ? { ...stop, ...patch } : stop,
@@ -719,12 +725,32 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
       setLastError: (lastError) => set({ lastError }),
       setDeleted: (deleted) => set({ deleted }),
       keepAsNew: () =>
-        set({
-          deleted: false,
-          editDetourId: null,
-          editBaseline: null,
-          lastError: null,
-          touched: true,
+        set((state) => {
+          // RA-19: the detour being kept is no longer saved, so its label may
+          // be reused and the saved count drops by one.
+          const label = state.editBaseline?.label ?? null;
+          const target = state.target;
+          return {
+            deleted: false,
+            editDetourId: null,
+            editBaseline: null,
+            lastError: null,
+            touched: true,
+            ...(target && label
+              ? {
+                  target: {
+                    ...target,
+                    existingDetourLabels: (
+                      target.existingDetourLabels ?? []
+                    ).filter((existing) => existing !== label),
+                    existingDetourCount: Math.max(
+                      0,
+                      target.existingDetourCount - 1,
+                    ),
+                  },
+                }
+              : {}),
+          };
         }),
 
       setTargetStops: (stops) => {

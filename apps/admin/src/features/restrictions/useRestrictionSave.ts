@@ -62,9 +62,30 @@ export function useRestrictionSave() {
       detour_id: detourId,
       note: note.trim() === "" ? null : note.trim(),
     };
-    // R5: a save that lands after the operator selected another row must not
-    // overwrite the newer draft.
-    const savingId = selectedId;
+    // R5 / RA-18: a save that lands after the operator moved on must not
+    // overwrite the newer draft. Compare the whole draft identity, not just the
+    // selection: a create has no id, and starting a new range also has none.
+    const savingDraft = {
+      editing,
+      selectedId,
+      fromIndex,
+      toIndex,
+      kind,
+      detourId,
+      note,
+    };
+    const stillSameDraft = () => {
+      const live = useRestrictionStore.getState();
+      return (
+        live.editing === savingDraft.editing &&
+        live.selectedId === savingDraft.selectedId &&
+        live.fromIndex === savingDraft.fromIndex &&
+        live.toIndex === savingDraft.toIndex &&
+        live.kind === savingDraft.kind &&
+        live.detourId === savingDraft.detourId &&
+        live.note === savingDraft.note
+      );
+    };
     setLastError(null);
     try {
       const saved = selectedId
@@ -73,7 +94,7 @@ export function useRestrictionSave() {
             patch: { ...payload, is_active: isActive },
           })
         : await createMutation.mutateAsync(payload);
-      if (useRestrictionStore.getState().selectedId === savingId) {
+      if (stillSameDraft()) {
         useRestrictionStore.getState().markSaved(saved);
       }
       return {

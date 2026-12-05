@@ -30,7 +30,7 @@ export function RestrictionList() {
   const detoursQuery = useDetoursQuery(directionId);
   const selectedId = useRestrictionStore((s) => s.selectedId);
   const detourId = useRestrictionStore((s) => s.detourId);
-  const select = useRestrictionStore((s) => s.select);
+  const select = useRestrictionStore((s) => s.requestSelect);
   const startNew = useRestrictionStore((s) => s.requestStartNew);
   const setTool = usePlottingStore((s) => s.setTool);
 
@@ -159,6 +159,12 @@ export function RestrictionList() {
                 <span className="text-muted-foreground block truncate text-[11px]">
                   {restrictionRangeLabel(restriction)}
                 </span>
+                {isInherited ? (
+                  <span className="text-muted-foreground mt-0.5 block text-[10px] leading-snug">
+                    Kept from the main route: it lies entirely outside the
+                    detour, so it cannot be edited here.
+                  </span>
+                ) : null}
               </button>
             );
           })}

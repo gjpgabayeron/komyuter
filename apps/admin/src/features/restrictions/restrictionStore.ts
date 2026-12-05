@@ -187,6 +187,7 @@ export const useRestrictionStore = create<RestrictionEditorState>(
     reset: () => set({ ...IDLE, editing: false, saving: false }),
 
     requestExit: () => {
+      if (get().saving) return; // RA-18: no draft transition mid-save
       if (get().dirty) {
         set({
           discardPrompt: "exit",
@@ -197,6 +198,7 @@ export const useRestrictionStore = create<RestrictionEditorState>(
       get().exit();
     },
     requestEnter: (detourId = null) => {
+      if (get().saving) return; // RA-18
       if (get().dirty) {
         set({
           discardPrompt: "enter",
@@ -207,6 +209,7 @@ export const useRestrictionStore = create<RestrictionEditorState>(
       get().enter(detourId);
     },
     requestStartNew: () => {
+      if (get().saving) return; // RA-18: no draft transition mid-save
       if (get().dirty) {
         set({
           discardPrompt: "new",
@@ -217,6 +220,7 @@ export const useRestrictionStore = create<RestrictionEditorState>(
       get().startNew();
     },
     requestSelect: (restriction) => {
+      if (get().saving) return; // RA-18
       if (get().dirty) {
         set({
           discardPrompt: "select",

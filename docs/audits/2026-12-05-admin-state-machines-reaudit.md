@@ -352,7 +352,7 @@ API; none is style.
 
 - **Resolved (M2d re-audit, 2026-12-05):** the route-side picker asks the capability module (`fareAccess(capabilitiesFromPermissions(...))`). The “New fare config” entry renders only with `showCreate`, and the nested form receives `showDefaultToggle`, so a `ROUTES_EDIT`-only Account can assign but never create. Proven by `farePickerGate.test.tsx` (entry absent without `FARES_EDIT`, form with the default switch with it).
 
-#### RA-17 · Three paths discard a dirty restriction range without the prompt — Medium · Open
+#### RA-17 · Three paths discard a dirty restriction range without the prompt — Medium · Fixed
 
 - **Where:** `PlotActionBar.tsx:307-310,351-355`; `RestrictionList.tsx:126-128`
 - **Trigger:** dirty range, then Add tool, Plot-mode toggle, or another row.
@@ -362,7 +362,9 @@ API; none is style.
 - **Fix:** route all three through the request transitions.
 - **Done when:** every exit from a dirty range asks once.
 
-#### RA-18 · A late restriction create overwrites the current draft — Medium · Open
+- **Resolved (M2d re-audit, 2026-12-05):** Every restriction transition now goes through the store's `request*` path: the rail's row click, the tool toggle and the editor-mode toggle all ask before a dirty range is replaced. Test: `restrictionRail.test.tsx`.
+
+#### RA-18 · A late restriction create overwrites the current draft — Medium · Fixed
 
 - **Where:** `useRestrictionSave.ts:67,76-78`; `RestrictionList.tsx:76-84`
 - **Trigger:** save a new range, then start a new one or leave before the response.
@@ -373,7 +375,9 @@ API; none is style.
 - **Fix:** compare a full draft identity or generation, never `null`; gate New/Leave while saving.
 - **Done when:** a late create cannot touch a newer draft.
 
-#### RA-19 · "Save as new detour" is refused by the stale label snapshot — Medium · Open
+- **Resolved (M2d re-audit, 2026-12-05):** A save snapshots the whole draft identity (editing, selection, indices, kind, detour, note) and applies `markSaved` only when every field still matches; the request transitions are refused while saving. Test: `restrictionSaveIdentity.test.tsx`.
+
+#### RA-19 · "Save as new detour" is refused by the stale label snapshot — Medium · Fixed
 
 - **Where:** `detourStore.ts:721-728,875-888`; `RouteHeader.tsx:309,325`
 - **Trigger:** another admin deletes the detour; keep the same label and press "Save as new".
@@ -382,6 +386,8 @@ API; none is style.
 - **Impact:** D6's recovery path loops; the work is saveable only after an unrequested rename.
 - **Fix:** drop the deleted label on `keepAsNew`, or keep the id as the exclusion.
 - **Done when:** the 404 recovery path saves without renaming.
+
+- **Resolved (M2d re-audit, 2026-12-05):** `keepAsNew` drops the deleted detour's own label from the target and decrements the count, so the work keeps the name it had. Test: `detour-store.test.ts`.
 
 #### RA-20 · Area search has no request ownership — Medium · Open
 
@@ -433,7 +439,7 @@ API; none is style.
 - **Fix:** use `error.currentVersion` or invalidate the detail and re-base; clear conflict on success.
 - **Done when:** a metadata conflict can be resolved and a later success clears the plate.
 
-#### RA-25 · Inherited restriction rows are rendered inert — Medium · Open
+#### RA-25 · Inherited restriction rows are rendered inert — Medium · Fixed
 
 - **Where:** `RestrictionList.tsx:118-164`
 - **Trigger:** restrictions inherited across a detour boundary.
@@ -444,6 +450,8 @@ API; none is style.
 - **Done when:** a disabled inherited row states why it cannot be edited.
 
 ### Low
+
+- **Resolved (M2d re-audit, 2026-12-05):** Inherited rows carry the reason inline: they lie entirely outside the detour, so they cannot be edited there. Test: `restrictionRail.test.tsx`.
 
 #### RA-26 · A 401 expiry does not clear client state — Low · Fixed
 
@@ -483,11 +491,13 @@ API; none is style.
 
 - **Resolved (M2d re-audit, 2026-12-05):** the `noFareConfigs` block was removed from `NewRouteDialog` — the submit guard, the footer notice and the disabled Create button — so an empty catalogue offers the explicit `fare_config_id: null` that F3 already supports; only a failed query blocks creation. `fareLifecycle.test.tsx` creates a route from an empty catalogue.
 
-#### RA-31 · Detour-stop text is not coalesced in undo — Low · Open
+#### RA-31 · Detour-stop text is not coalesced in undo — Low · Fixed
 
 - **Where:** `detourStore.ts:659-668`
 - **Impact:** a typed stop name is one undo step per keystroke; D4's text complaint persists here.
 - **Fix:** route stop text through the coalescing path keyed by stop id + field.
+
+- **Resolved (M2d re-audit, 2026-12-05):** Detour-stop text edits coalesce per stop and field, so a typed name is one undo step. Test: `detour-store.test.ts`.
 
 #### RA-32 · The search cleanup creates a ~350 ms empty-column gap — Low · Open
 
@@ -603,3 +613,5 @@ Each work package is independently green, carries its tests, and updates this do
 | 2026-12-05 | RA-16 fixed — the route-side fare form is gated on `FARES_EDIT`, with the default toggle passed through. |
 | 2026-12-05 | RA-29 fixed: opening the fare form clears the previous refusal and prefill. |
 | 2026-12-05 | RA-30 fixed: a route can be created with no fare config on a fresh dataset. |
+
+| 2026-12-05 | RA-WP6: RA-17, RA-18, RA-19, RA-25 and RA-31 fixed — a restriction transition asks before replacing a dirty range, a late save cannot write a newer draft, keep-as-new frees its label, inherited rows explain themselves, and detour-stop text coalesces into one undo step. |
