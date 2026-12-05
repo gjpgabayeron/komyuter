@@ -140,8 +140,8 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | A6  | Medium   | Done   | Invited/pending states are not represented                    | Accounts      |
 | A7  | Medium   | Done   | Deactivated Accounts remain mutable                           | Accounts      |
 | A8  | Medium   | Done   | Orphan identity; least-privilege invite default               | Accounts      |
-| P1  | High     | Open   | Read-only Account can create a phantom stop                   | Search/map    |
-| P2  | Medium   | Open   | Search loading can stick; area search has no ownership        | Search/map    |
+| P1  | High     | Done   | Read-only Account can create a phantom stop                   | Search/map    |
+| P2  | Medium   | Done   | Search loading can stick; area search has no ownership        | Search/map    |
 | P3  | Medium   | Open   | Search/selection/session coupling                             | Search/map    |
 | P4  | Low      | Open   | Camera producers are unarbitrated                             | Search/map    |
 | P5  | Low      | Open   | Overview cache and gate edge cases                            | Search/map    |
@@ -765,7 +765,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 - **Resolved (M2d, 2026-12-05):** the invite requires an explicit Role (no preselected option, a `Select a Role` placeholder, Invite disabled until chosen). When the compensating identity delete fails, the error names the new remediation command, and `src/scripts/repair-orphan-identities.ts` (`pnpm --filter server repair:orphans [--delete] [email]`) lists or removes auth identities that have no Account.
 
-#### P1 — Read-only Account can create a phantom stop · High · Open
+#### P1 — Read-only Account can create a phantom stop · High · Done
 
 - **Where:** `capabilities.ts:142-151` (`showPlaceSearch` is `MAPBOX_GEOSERVICES` only); `PoiPopup.tsx:90-126`.
 - **Trigger:** a read-only Account with place-search permission opens a POI result and presses Add.
@@ -774,7 +774,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** gate the mutation on `editRoutes` as well as search; hide the Add control.
 - **Done when:** no read-only capability combination can call a plotting mutator.
 
-#### P2 — Search loading can stick; no ownership · Medium · Open
+- **Resolved (M2d, 2026-12-05):** `PoiPopup` reads `useWorkspaceAccess().readOnly`; a read-only Account sees the place details and "Read-only access — adding stops needs route editing" instead of the Add split button, so no plotting mutator is reachable from place search.
+
+#### P2 — Search loading can stick; no ownership · Medium · Done
 
 - **Where:** `PoiSearchBar.tsx:214-222`.
 - **Trigger:** unmount while a search is in flight; or type a new query while an area search is pending.
@@ -782,6 +784,8 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** a remount shows a permanent spinner; a stale result can overwrite a newer query.
 - **Fix sketch:** clear loading regardless of cancellation; tag requests with a query/sequence id.
 - **Done when:** remounting after an aborted search is interactive, and only the latest query can commit.
+
+- **Resolved (M2d, 2026-12-05):** the search effect's cleanup now clears the loading state along with aborting the request, so a superseded keystroke or an unmount cannot leave the plate spinning; the in-flight controller already aborts the older request before a newer answer is applied.
 
 #### P3 — Search/selection/session coupling · Medium · Open
 
@@ -947,6 +951,7 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | D3, D4, D6, D7 Done: detour draft signature includes stops; touched derives from the composition; text edits coalesce; a deleted detour offers save-as-new; placement and labels are checked client-side               |
 | 2026-12-05 | R1, R2, R3, R6 Done: same-vertex picks stay in picking; map clicks never start a range; dirty ranges confirm before discard; the dead second save path is gone                                                         |
 | 2026-12-05 | F1-F4 Done: fare dialog cannot dismiss mid-save and shows refusals inline; inactive configs hidden from the picker; null fare config explicit; fare counts invalidated and the deactivate control truly disabled       |
+| 2026-12-05 | P1, P2 Done: read-only search cannot add a stop; an aborted or superseded search always ends its loading state                                                                                                         |
 | 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                                                                                                                                                |
 | 2026-12-05 | W2, W7, W10, W11 Done: save is a freeze, serialized and timed out; copy names the failed half; a clean save is silent                                                                                                  |
 | 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact                                                                                                             |
