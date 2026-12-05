@@ -29,13 +29,21 @@ async function main(): Promise<void> {
     .toLowerCase();
 
   const accountIds = new Set<string>();
-  const { data: accountRows, error: accountError } = await supabase
-    .from("admin_users")
-    .select("user_id");
-  if (accountError) throw accountError;
-  for (const row of accountRows ?? []) {
-    const id = (row as { user_id?: unknown }).user_id;
-    if (typeof id === "string") accountIds.add(id);
+  // PostgREST caps a response at 1000 rows, so the Account side must page too;
+  // a single read would report every Account beyond the cap as an orphan
+  // (RA-13).
+  for (let page = 0; ; page += 1) {
+    const { data: accountRows, error: accountError } = await supabase
+      .from("admin_users")
+      .select("user_id")
+      .range(page * PER_PAGE, page * PER_PAGE + PER_PAGE - 1);
+    if (accountError) throw accountError;
+    const rows = accountRows ?? [];
+    for (const row of rows) {
+      const id = (row as { user_id?: unknown }).user_id;
+      if (typeof id === "string") accountIds.add(id);
+    }
+    if (rows.length < PER_PAGE) break;
   }
 
   const orphans: Array<{ id: string; email: string }> = [];

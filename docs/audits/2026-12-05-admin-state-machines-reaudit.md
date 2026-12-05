@@ -282,7 +282,7 @@ API; none is style.
 
 ### Medium
 
-#### RA-11 · The forced reset still writes without a lifecycle precondition — Medium · Open
+#### RA-11 · The forced reset still writes without a lifecycle precondition — Medium · Fixed
 
 - **Where:** `accounts.ts:431-446`
 - **Trigger:** concurrent deactivation or out-of-reach Role move between the reach check and the write.
@@ -291,7 +291,9 @@ API; none is style.
 - **Fix:** conditional update on `role_id`/`is_active`, `409`/`ACCOUNT_INACTIVE` on zero rows.
 - **Done when:** a concurrent deactivation makes one reset conflict.
 
-#### RA-12 · Invite compensation reports failure on success — Medium · Open
+- **Resolved (M2d re-audit, 2026-12-05):** the password-reset flag write is a conditional `UPDATE ... WHERE user_id AND role_id AND is_active = observed` returning its row; zero rows answers 409 `CONFLICT` before the credential is replaced. Proven by `account-status.test.ts` “refuses a password reset that would overwrite a concurrent Role change”.
+
+#### RA-12 · Invite compensation reports failure on success — Medium · Fixed
 
 - **Where:** `accounts.ts:130-140`
 - **Trigger:** any failed `admin_users` insert.
@@ -301,7 +303,9 @@ API; none is style.
 - **Fix:** destructure `error`; keep a `.catch` only for transport throws.
 - **Done when:** a successful compensating delete surfaces the original insert error.
 
-#### RA-13 · The orphan-repair script can delete live identities — Medium · Open
+- **Resolved (M2d re-audit, 2026-12-05):** the invite compensation now inspects the resolved `{ error }` from `deleteUser` instead of treating any resolution as success, so a surviving identity raises the internal error naming `repair:orphans`.
+
+#### RA-13 · The orphan-repair script can delete live identities — Medium · Fixed
 
 - **Where:** `repair-orphan-identities.ts:32-39`
 - **Trigger:** more than the PostgREST row cap of Accounts, then `--delete`.
@@ -309,6 +313,8 @@ API; none is style.
 - **Impact:** Accounts beyond the cap are classified as orphans and their identities deleted.
 - **Fix:** page the Account read, or read ids over the `pg` pool.
 - **Done when:** the script's Account set is complete regardless of row count.
+
+- **Resolved (M2d re-audit, 2026-12-05):** `repair-orphan-identities.ts` pages `admin_users` with `range()` alongside the paged Auth list, so Accounts beyond the PostgREST 1000-row cap are not reported as orphans.
 
 #### RA-14 · The Accounts table offers forbidden actions and misroutes their refusal — Medium · Open
 
@@ -579,3 +585,4 @@ Each work package is independently green, carries its tests, and updates this do
 | 2026-12-05 | RA-WP2 | RA-33 and RA-34 fixed: a successful create clears its `…/new` slot, and a cache-seeded draft adopts the active Direction instead of being refused. |
 | 2026-12-05 | RA-WP3: RA-07, RA-22, RA-26, RA-36, RA-37 and RA-38 fixed — token-aware identity reads, a repeating backoff, expiry clearing client state, the password-change token bound to its epoch, tokenless 401s ignored, and revocation winning over expiry. |
 | 2026-12-05 | RA-WP4: RA-09 fixed — accepting the leave confirmation ends the edit before the queued navigation is replayed, so it is never intercepted a second time. |
+| 2026-12-05 | RA-WP5 (part): RA-11, RA-12 and RA-13 fixed — the reset flag write is conditional on the observed Role/status, invite compensation reads the resolved Supabase error, and the orphan repair pages Accounts. |

@@ -476,4 +476,45 @@ describe("Account status and deactivation (M2b)", () => {
     expect(afterRow.mustChangePassword).toBe(true);
     expect(afterRow.lastSignInAt).toBeTruthy();
   });
+
+  it("refuses a password reset that would overwrite a concurrent Role change (RA-11)", async () => {
+    const account = await createTestAdmin("reset-race", "administrator");
+    const roles = await app.inject({
+      method: "GET",
+      url: "/api/admin/roles",
+      headers: auth(ownerToken),
+    });
+    const otherRole = roles
+      .json()
+      .data.find(
+        (role: { roleId: string }) =>
+          role.roleId !== "administrator" && role.roleId !== "super-admin",
+      );
+    expect(otherRole).toBeTruthy();
+
+    const pool = createTestPool();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "UPDATE admin_users SET role_id = $1 WHERE user_id = $2",
+        [otherRole.roleId, account.userId],
+      );
+
+      const pending = app.inject({
+        method: "POST",
+        url: `/api/admin/accounts/${account.userId}/password-reset`,
+        headers: auth(ownerToken),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await client.query("COMMIT");
+      const response = await pending;
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.code).toBe("CONFLICT");
+    } finally {
+      client.release();
+      await pool.end();
+    }
+  });
 });

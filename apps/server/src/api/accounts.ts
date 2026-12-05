@@ -127,10 +127,13 @@ export async function registerAccounts(
         // Do not leave an auth identity with no Account behind it. If the
         // compensating delete also fails, name the remedy: the identity blocks
         // the email until the repair command removes it (A8).
+        // supabase-js resolves with `{ data, error }`; it does not throw, so the
+        // error field (not the absence of a rejection) is what decides whether
+        // the identity survived (RA-12).
         const cleanup = await supabase.auth.admin
           .deleteUser(data.user.id)
-          .catch((error: unknown) => error);
-        if (cleanup) {
+          .catch((error: unknown) => ({ error }));
+        if (cleanup.error) {
           throw internal(
             `The Account row could not be created and its identity could not be removed. ` +
               `Run \`pnpm --filter server repair:orphans -- --delete ${input.email}\` before inviting that email again.`,
@@ -428,10 +431,24 @@ export async function registerAccounts(
       // write fails, the Account keeps a password it knows and the observed
       // flag is restored; the reverse order would lock it out with a temporary
       // password nobody was told (and no forced-change screen).
-      await db
+      const flagged = await db
         .update(adminUsers)
         .set({ must_change_password: true })
-        .where(eq(adminUsers.user_id, userId));
+        .where(
+          and(
+            eq(adminUsers.user_id, userId),
+            eq(adminUsers.role_id, current.roleId),
+            eq(adminUsers.is_active, current.isActive),
+          ),
+        )
+        .returning({ userId: adminUsers.user_id });
+      if (flagged.length === 0) {
+        // RA-11: the Account changed (role or status) between the read and the
+        // write; refuse instead of resetting a credential for a stale view.
+        throw conflict(
+          "This Account changed while you were editing it. Reload and try again.",
+        );
+      }
 
       const { error: updateError } = await supabase.auth.admin.updateUserById(
         userId,
