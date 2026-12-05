@@ -17,5 +17,8 @@ export function canResetPassword(
 ): boolean {
   if (target.userId === actor.userId) return false;
   if (target.isSuperAdmin) return false;
+  // The server refuses a reset while the target is deactivated (RA-14); the
+  // handover path is to reactivate first.
+  if (target.isActive === false) return false;
   return canManageRole(authorityOfActor(actor), roleShapeOf(target.role));
 }

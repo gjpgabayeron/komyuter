@@ -170,6 +170,26 @@ describe("Bare 403 asks for a fresh identity (S6)", () => {
     expect(changed).toHaveBeenCalledTimes(1);
     off();
   });
+
+  it("does not treat an inactive-Account refusal as a permission change (RA-14)", async () => {
+    // ACCOUNT_INACTIVE names the *target's* state, not the actor's cached
+    // Permissions, so re-reading /me would be a spurious identity refresh.
+    const changed = vi.fn();
+    const off = onPermissionChanged(changed);
+    setStoredToken("token-1");
+    rejectWith(403, {
+      success: false,
+      error: { code: "ACCOUNT_INACTIVE", message: "Reactivate it first" },
+    });
+
+    await expect(
+      api.put("/api/admin/accounts/other/role", { roleId: "viewer" }),
+    ).rejects.toMatchObject({ code: "ACCOUNT_INACTIVE" });
+
+    expect(changed).not.toHaveBeenCalled();
+    expect(getStoredToken()).toBe("token-1");
+    off();
+  });
 });
 
 describe("Request health surface (S8)", () => {

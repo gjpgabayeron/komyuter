@@ -147,6 +147,7 @@ api.interceptors.response.use(
       } else if (
         status === 403 &&
         envelopeCode !== "ACCOUNT_DEACTIVATED" &&
+        envelopeCode !== "ACCOUNT_INACTIVE" &&
         envelopeCode !== "PASSWORD_CHANGE_REQUIRED"
       ) {
         // A bare 403 means the cached Permissions are stale (S6). Ask the

@@ -158,4 +158,21 @@ describe("assignableRoleChanges — a row's Role picker", () => {
       ),
     ).toEqual([]);
   });
+
+  it("offers nothing on a deactivated row (RA-14)", () => {
+    // The server refuses a Role change while the Account is inactive, so the
+    // row must not offer one; reactivation is the only legal move.
+    expect(
+      assignableRoleChanges(
+        {
+          userId: "target-1",
+          isSuperAdmin: false,
+          isActive: false,
+          role: PLOTTER,
+        },
+        actorOf(ADMINISTRATOR),
+        ROLES,
+      ),
+    ).toEqual([]);
+  });
 });

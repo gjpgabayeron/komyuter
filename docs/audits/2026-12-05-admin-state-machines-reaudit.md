@@ -316,7 +316,7 @@ API; none is style.
 
 - **Resolved (M2d re-audit, 2026-12-05):** `repair-orphan-identities.ts` pages `admin_users` with `range()` alongside the paged Auth list, so Accounts beyond the PostgREST 1000-row cap are not reported as orphans.
 
-#### RA-14 · The Accounts table offers forbidden actions and misroutes their refusal — Medium · Open
+#### RA-14 · The Accounts table offers forbidden actions and misroutes their refusal — Medium · Fixed
 
 - **Where:** `AccountTable.tsx:84,121-157`; `roles.ts:71-84`; `reset.ts:16-22`; `lib/api.ts:140-148`
 - **Trigger:** a deactivated row within reach.
@@ -326,6 +326,8 @@ API; none is style.
 - **Fix:** include `isActive` in the target policies; add `ACCOUNT_INACTIVE` to the interceptor's
   exclusions.
 - **Done when:** a deactivated row offers reactivation only.
+
+- **Resolved (M2d re-audit, 2026-12-05):** a deactivated row now offers reactivation only. `RoleTarget` carries `isActive`, so `assignableRoleChanges` returns `[]` and `canResetPassword` returns false for an inactive target; the transport no longer treats `ACCOUNT_INACTIVE` as a stale-Permissions signal, so the target's refusal cannot trigger a spurious `/me` read. Proven by `account-roles.test.ts` (deactivated row offers nothing), `account-reset.test.ts` (no reset while inactive) and `auth-transport.test.ts` (ACCOUNT_INACTIVE does not emit a permission change).
 
 #### RA-15 · An inactive fare config can still be assigned or activated onto — Medium · Open
 
@@ -586,3 +588,4 @@ Each work package is independently green, carries its tests, and updates this do
 | 2026-12-05 | RA-WP3: RA-07, RA-22, RA-26, RA-36, RA-37 and RA-38 fixed — token-aware identity reads, a repeating backoff, expiry clearing client state, the password-change token bound to its epoch, tokenless 401s ignored, and revocation winning over expiry. |
 | 2026-12-05 | RA-WP4: RA-09 fixed — accepting the leave confirmation ends the edit before the queued navigation is replayed, so it is never intercepted a second time. |
 | 2026-12-05 | RA-WP5 (part): RA-11, RA-12 and RA-13 fixed — the reset flag write is conditional on the observed Role/status, invite compensation reads the resolved Supabase error, and the orphan repair pages Accounts. |
+| 2026-12-05 | RA-14 fixed — inactive Account rows offer reactivation only, and `ACCOUNT_INACTIVE` no longer reads as stale Permissions. |
