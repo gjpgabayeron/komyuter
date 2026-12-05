@@ -117,11 +117,11 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | W12 | Low      | Done   | Restriction warnings are toast-only; no invalidation          | Save          |
 | D1  | High     | Done   | Detour edit is unconditional last-write-wins                  | Detour        |
 | D2  | Medium   | Done   | Create conflict check is a cached count                       | Detour        |
-| D3  | High     | Open   | Detour draft omits its stops                                  | Detour        |
-| D4  | Medium   | Open   | `touched` survives undo; text history is per keystroke        | Detour        |
+| D3  | High     | Done   | Detour draft omits its stops                                  | Detour        |
+| D4  | Medium   | Done   | `touched` survives undo; text history is per keystroke        | Detour        |
 | D5  | High     | Done   | Detour survives a Route switch                                | Detour        |
-| D6  | Medium   | Open   | A deleted detour strands the editor                           | Detour        |
-| D7  | Low      | Open   | Client validation trusts the server for placement and labels  | Detour        |
+| D6  | Medium   | Done   | A deleted detour strands the editor                           | Detour        |
+| D7  | Low      | Done   | Client validation trusts the server for placement and labels  | Detour        |
 | R1  | High     | Open   | Same-vertex double pick strands the editor                    | Restriction   |
 | R2  | High     | Open   | The next Add click wipes a completed range                    | Restriction   |
 | R3  | Medium   | Open   | Dirty ranges are dropped without confirmation                 | Restriction   |
@@ -512,7 +512,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** concurrent create/edit is detected regardless of cache freshness.
 - **Resolved (M2d, 2026-12-05):** the cached-count check is gone; creating a detour compare-and-swaps the Direction Version the editor loaded, so a concurrent create or edit is refused by the server regardless of query freshness.
 
-#### D3 — Detour draft omits its stops · High · Open
+#### D3 — Detour draft omits its stops · High · Done
 
 - **Where:** `DetourGroup.tsx:134-161` (signature and deps).
 - **Trigger:** rename or annotate a detour stop, then switch detours or close the tab.
@@ -521,7 +521,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** include stops in the signature and payload; flush on unmount/switch.
 - **Done when:** a stop rename survives a detour switch and a reload.
 
-#### D4 — `touched` survives undo; text history is per keystroke · Medium · Open
+- **Resolved (M2d, 2026-12-05):** the autosave signature is now `detourDraftSignature(...)`, which includes every stop's id, name, location, type, guarantee flag, hint and notes; `DetourGroup` rebuilds it from the live stops, so a stop edit dirties the draft and is written before a switch. `detour-store.test.ts` proves a rename or note change moves the signature.
+
+#### D4 — `touched` survives undo; text history is per keystroke · Medium · Done
 
 - **Where:** `detourStore.ts:314-322`, `:603-627`.
 - **Trigger:** undo back to the saved composition; or type a label.
@@ -529,6 +531,8 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the workspace claims unsaved work when the composition is pristine; undo is unusable for text.
 - **Fix sketch:** derive `touched` by comparing to a baseline; coalesce text history.
 - **Done when:** undoing to the saved composition clears Save, and one undo removes a whole label edit.
+
+- **Resolved (M2d, 2026-12-05):** `undo`/`redo` derive `touched` from the composition against `editBaseline` (or the opened new-detour state) instead of carrying a stale flag, so undoing back to the pristine state clears Save. Label, commuter and driver edits coalesce within a one-second window: a typed label is one undo step. `detour-store.test.ts` covers both.
 
 #### D5 — Detour survives a Route switch · High · Done
 
@@ -540,7 +544,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** a route switch cannot leave a detour editor targeting the previous Direction.
 - **Resolved (M2d, 2026-12-05):** the Route-change effect closes the detour and exits the restriction editor; `useDetourSave` additionally refuses when `target.directionId` no longer matches the open direction. `navigationGuards.test.tsx` (D5) covers the switch.
 
-#### D6 — A deleted detour strands the editor · Medium · Open
+#### D6 — A deleted detour strands the editor · Medium · Done
 
 - **Where:** `useDetourSave.ts:116-120` (edit path returns before the count check); `detours.ts:304-331` (hard delete).
 - **Trigger:** another admin deletes the detour while it is being edited.
@@ -549,7 +553,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** surface 404 as a deleted-entity state with "keep as new" / "discard".
 - **Done when:** a deleted detour produces an actionable state, not a repeated error.
 
-#### D7 — Client validation trusts the server for placement and labels · Low · Open
+- **Resolved (M2d, 2026-12-05):** a `404` from the detour update sets `deleted` on the store instead of repeating the error; the editor renders "Another Administrator deleted this detour" with Save as new detour (`keepAsNew` clears `editDetourId`/`editBaseline`) and Discard. `detour-store.test.ts` covers the transition.
+
+#### D7 — Client validation trusts the server for placement and labels · Low · Done
 
 - **Where:** `detourStore.ts:669-741`.
 - **Behaviour:** the client checks presence, loop length, and non-empty text, but not that entry/exit are still on the base or that the label is unique; it relies on server refusal.
@@ -558,6 +564,8 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** both sides reject the same invalid composition before submit.
 
 ### 4.5 Restriction (R)
+
+- **Resolved (M2d, 2026-12-05):** `validateSave` now refuses a split or merge point more than 30 m off the base polyline and a label another detour on the same Direction already uses, mirroring the server's checks; `buildDetourTarget` carries the Direction's existing labels. `detour-store.test.ts` covers both refusals.
 
 #### R1 — Same-vertex double pick strands the editor · High · Open
 
@@ -920,6 +928,7 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | A2 Done: server refuses an unchanged password; the flag stays set                                                                                                                                                      |
 | 2026-12-05 | A3 Done: inactive Accounts cannot be promoted; the trigger covers INSERT and UPDATE                                                                                                                                    |
 | 2026-12-05 | A1, A4-A8 Done: temporary-password handover locked, conditional Account writes, flag-first reset, Invited/Pending labels, inactive Accounts frozen, explicit Role choice and an orphan repair script                   |
+| 2026-12-05 | D3, D4, D6, D7 Done: detour draft signature includes stops; touched derives from the composition; text edits coalesce; a deleted detour offers save-as-new; placement and labels are checked client-side               |
 | 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                                                                                                                                                |
 | 2026-12-05 | W2, W7, W10, W11 Done: save is a freeze, serialized and timed out; copy names the failed half; a clean save is silent                                                                                                  |
 | 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact                                                                                                             |
