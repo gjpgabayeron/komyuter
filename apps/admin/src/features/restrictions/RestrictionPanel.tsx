@@ -1,4 +1,14 @@
 import type { RestrictionKind } from "@komyuter/shared";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -41,6 +51,9 @@ export function RestrictionPanel() {
   const setKind = useRestrictionStore((s) => s.setKind);
   const setNote = useRestrictionStore((s) => s.setNote);
   const setActive = useRestrictionStore((s) => s.setActive);
+  const discardPrompt = useRestrictionStore((s) => s.discardPrompt);
+  const confirmDiscard = useRestrictionStore((s) => s.confirmDiscard);
+  const cancelDiscard = useRestrictionStore((s) => s.cancelDiscard);
 
   const detour =
     detoursQuery.data?.find((item) => item.detour_id === detourId) ?? null;
@@ -184,6 +197,29 @@ export function RestrictionPanel() {
           )}
         </div>
       </Plate>
+
+      {/* R3: leaving a dirty range is a decision, not an accident. */}
+      <AlertDialog
+        open={discardPrompt !== null}
+        onOpenChange={(open) => {
+          if (!open) cancelDiscard();
+        }}
+      >
+        <AlertDialogContent className="sm:max-w-sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard this range?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The restriction range you have not saved yet will be lost.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDiscard}>
+              Discard range
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </aside>
   );
 }

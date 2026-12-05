@@ -30,7 +30,7 @@ export function RestrictionList() {
   const selectedId = useRestrictionStore((s) => s.selectedId);
   const detourId = useRestrictionStore((s) => s.detourId);
   const select = useRestrictionStore((s) => s.select);
-  const startNew = useRestrictionStore((s) => s.startNew);
+  const startNew = useRestrictionStore((s) => s.requestStartNew);
   const setTool = usePlottingStore((s) => s.setTool);
 
   const direction =

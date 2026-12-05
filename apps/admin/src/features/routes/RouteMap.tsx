@@ -143,8 +143,10 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
       // Restriction mode reuses the toolbar tool: Select chooses a saved band
       // (handled by RestrictionLayer), Add starts/re-ranges a range and the
       // next two map clicks choose its endpoints.
-      if (tool === "add") {
-        if (restriction.mode !== "picking") restriction.startNew();
+      // R2: map clicks only ever pick while the store is in `picking`. A
+      // completed range is never silently replaced by a new one; the operator
+      // starts another range explicitly from the panel.
+      if (tool === "add" && restriction.mode === "picking") {
         if (openDirection) {
           const rangeLine =
             restriction.detourId === null

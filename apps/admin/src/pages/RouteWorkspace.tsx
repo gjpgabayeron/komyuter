@@ -117,6 +117,9 @@ function RouteWorkspaceInner() {
   const routeId = usePlottingStore((s) => s.routeId);
 
   useEffect(() => {
+    // A Route change abandons the restriction editor; the route itself is
+    // already behind the workspace leave guard (R3 keeps the in-editor
+    // transitions explicit, not this teardown).
     useRestrictionStore.getState().exit();
     return () => {
       useRestrictionStore.getState().exit();
@@ -131,12 +134,12 @@ function RouteWorkspaceInner() {
     if (!store.editing) return;
     if (detourOpen) {
       if (editDetourId) {
-        if (store.detourId !== editDetourId) store.enter(editDetourId);
+        if (store.detourId !== editDetourId) store.requestEnter(editDetourId);
       } else {
-        store.exit();
+        store.requestExit();
       }
     } else if (store.detourId !== null) {
-      store.enter(null);
+      store.requestEnter(null);
     }
   }, [detourOpen, editDetourId]);
   // A search session owns the right column while it lasts: results when the
