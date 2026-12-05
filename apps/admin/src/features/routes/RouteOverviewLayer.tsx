@@ -7,6 +7,7 @@ import type {
 } from "maplibre-gl";
 import type { GeoLineString } from "@komyuter/shared";
 import { useOverviewQuery } from "./useRouteQueries";
+import { QueryError } from "@/components/shared/QueryError";
 import { usePlottingStore } from "@/lib/plottingStore";
 import {
   ensureGeoJsonSource,
@@ -560,6 +561,15 @@ export function RouteOverviewLayer({
           </Marker>
         );
       })}
+      {overview.isError && (
+        <div className="pointer-events-auto absolute top-3 left-3 z-10 max-w-64">
+          <QueryError
+            compact
+            title="Could not load the overview."
+            onRetry={() => void overview.refetch()}
+          />
+        </div>
+      )}
       {hover && (
         <div
           role="status"

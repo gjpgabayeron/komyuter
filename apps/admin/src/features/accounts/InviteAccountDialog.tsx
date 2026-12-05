@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { QueryError } from "@/components/shared/QueryError";
 import { useInviteAccount, useRolesQuery } from "./queries";
 import { assignableRoles, type RoleActor } from "./roles";
 import { TemporaryPasswordPanel } from "./TemporaryPasswordPanel";
@@ -147,7 +148,9 @@ export function InviteAccountDialog({
                   id="invite-role"
                   value={roleId}
                   onChange={(event) => setRoleId(event.target.value)}
-                  disabled={roles.isLoading || noAssignableRoles}
+                  disabled={
+                    roles.isLoading || roles.isError || noAssignableRoles
+                  }
                   className="border-border bg-muted h-8 w-full rounded-md border px-2 text-sm"
                   required
                 >
@@ -155,7 +158,7 @@ export function InviteAccountDialog({
                   {noAssignableRoles && (
                     <option value="">No Role is yours to assign</option>
                   )}
-                  {!roles.isLoading && !noAssignableRoles && (
+                  {!roles.isLoading && !roles.isError && !noAssignableRoles && (
                     <option value="" disabled>
                       Select a Role
                     </option>
@@ -166,6 +169,13 @@ export function InviteAccountDialog({
                     </option>
                   ))}
                 </select>
+                {roles.isError && (
+                  <QueryError
+                    compact
+                    title="Could not load Roles."
+                    onRetry={() => void roles.refetch()}
+                  />
+                )}
                 {noAssignableRoles ? (
                   <p className="text-xs text-amber-700">
                     Every Role sits at or above your position, or grants a

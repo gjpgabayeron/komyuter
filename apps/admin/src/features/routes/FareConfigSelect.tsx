@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Plus, Search } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { QueryError } from "@/components/shared/QueryError";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { FareConfigForm } from "@/features/fares/FareConfigForm";
@@ -210,9 +211,20 @@ export function FareConfigSelect({
               </button>
             </li>
           )}
-          {!fareQuery.isLoading && filtered.length === 0 && (
-            <li className="text-muted-foreground px-2 py-1.5 text-xs">
-              No matches.
+          {!fareQuery.isLoading &&
+            !fareQuery.isError &&
+            filtered.length === 0 && (
+              <li className="text-muted-foreground px-2 py-1.5 text-xs">
+                No matches.
+              </li>
+            )}
+          {fareQuery.isError && (
+            <li className="px-2 py-1.5">
+              <QueryError
+                compact
+                title="Could not load fare configurations."
+                onRetry={() => void fareQuery.refetch()}
+              />
             </li>
           )}
           {!fareQuery.isLoading &&

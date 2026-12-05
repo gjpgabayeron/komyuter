@@ -87,6 +87,9 @@ export function PoiSearchBar({
    *  (deleting back below the minimum query). The `searchActive` effect would
    *  otherwise wipe the characters still under the caret. */
   const preserveQueryRef = useRef(false);
+  // RA-20: one sequence across the typed query and area search, so a late
+  // answer from the previous request can never commit.
+  const querySeqRef = useRef(0);
 
   // ⌘K / Ctrl+K focuses the field while the workspace owns the keyboard.
   // Child dialogs (route/stop delete) are detected in the DOM, the same guard
@@ -160,6 +163,10 @@ export function PoiSearchBar({
       return;
     }
     let cancelled = false;
+    const seq = ++querySeqRef.current;
+    // RA-32: keep the plate open across the debounce instead of collapsing
+    // until the request starts.
+    if (usePlottingStore.getState().searchActive) setPoiLoading(true);
     // One controller per query: the cleanup aborts the in-flight request when
     // the plotter types again, so a slow answer cannot overwrite a newer one.
     const controller = new AbortController();
@@ -179,7 +186,7 @@ export function PoiSearchBar({
           controller.signal,
           lastSearchRef.current === null,
         );
-        if (cancelled) return;
+        if (cancelled || seq !== querySeqRef.current) return;
         lastSearchRef.current = viewport
           ? {
               query: q,
@@ -213,12 +220,12 @@ export function PoiSearchBar({
           });
         }
       } catch (error) {
-        if (cancelled || isAbort(error)) return;
+        if (cancelled || seq !== querySeqRef.current || isAbort(error)) return;
         setPoiCandidates([]);
         setPoiHoverId(null);
         setPoiSearch(q, "request_failed");
       } finally {
-        if (!cancelled) setPoiLoading(false);
+        if (!cancelled && seq === querySeqRef.current) setPoiLoading(false);
       }
     }, SEARCH_DEBOUNCE_MS);
     return () => {
@@ -227,7 +234,7 @@ export function PoiSearchBar({
       clearTimeout(timer);
       // P2: an aborted request still ends its loading state; the unmount or
       // superseding keystroke must not leave the plate spinning forever.
-      setPoiLoading(false);
+      if (seq === querySeqRef.current) setPoiLoading(false);
     };
     // Keyed to the query only: the store actions are stable, and `runQuery`
     // reads the camera at call time, so including their identities would
@@ -256,6 +263,7 @@ export function PoiSearchBar({
     setPoiHoverId(null);
     setPoiSearch(last.query, null);
     setPoiLoading(true);
+    const seq = ++querySeqRef.current;
     const controller = new AbortController();
     try {
       const { hits, status, viewport } = await runQuery(
@@ -264,6 +272,8 @@ export function PoiSearchBar({
         // "Search this area" is an explicit viewport request, never a cluster.
         false,
       );
+      // RA-20: only the newest request may commit its answer.
+      if (seq !== querySeqRef.current) return;
       lastSearchRef.current = viewport
         ? {
             query: last.query,
@@ -277,11 +287,11 @@ export function PoiSearchBar({
       // Deliberately no camera request: the plotter is already looking where
       // they want to look, so only the result set moves.
     } catch (error) {
-      if (isAbort(error)) return;
+      if (seq !== querySeqRef.current || isAbort(error)) return;
       setPoiCandidates([]);
       setPoiSearch(last.query, "request_failed");
     } finally {
-      setPoiLoading(false);
+      if (seq === querySeqRef.current) setPoiLoading(false);
     }
   };
 

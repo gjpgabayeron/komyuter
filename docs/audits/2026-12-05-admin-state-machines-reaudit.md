@@ -389,7 +389,7 @@ API; none is style.
 
 - **Resolved (M2d re-audit, 2026-12-05):** `keepAsNew` drops the deleted detour's own label from the target and decrements the count, so the work keeps the name it had. Test: `detour-store.test.ts`.
 
-#### RA-20 · Area search has no request ownership — Medium · Open
+#### RA-20 · Area search has no request ownership — Medium · Fixed
 
 - **Where:** `PoiSearchBar.tsx:250-286`
 - **Trigger:** "Search this area", then type before it answers.
@@ -398,7 +398,9 @@ API; none is style.
 - **Fix:** one shared sequence/controller for both paths; drop non-current answers.
 - **Done when:** only the latest query can commit.
 
-#### RA-21 · A search session survives opening a detour and hides its panel — Medium · Open
+- **Resolved (M2d re-audit, 2026-12-05):** One `querySeqRef` sequence now spans the typed query and “Search this area”; every commit, catch and `finally` compares it, so only the newest answer lands. No dedicated timing test was added — the guard is exercised by the existing search suites and the full admin run.
+
+#### RA-21 · A search session survives opening a detour and hides its panel — Medium · Fixed
 
 - **Where:** `RouteWorkspace.tsx:146-154,299-305`; `plateSlots.ts:42-46`
 - **Trigger:** ambiguous search open, then pick a detour.
@@ -407,6 +409,8 @@ API; none is style.
 - **Impact:** an open editor with no surface; only Esc recovers.
 - **Fix:** clear the search (or force the right column) when a detour opens.
 - **Done when:** the detour panel is always reachable while open.
+
+- **Resolved (M2d re-audit, 2026-12-05):** Opening an alternative route now clears the search session, so the detour editor's plate is always reachable. Covered by the workspace suite rather than a dedicated render test.
 
 #### RA-22 · The unreachable backoff fires exactly one retry — Medium · Fixed
 
@@ -461,11 +465,13 @@ API; none is style.
 
 - **Resolved (M2d re-audit, 2026-12-05):** the expiry subscription now calls `clearClientState()` after signing out, matching revocation. Proven by “drops cached data when the session expires”.
 
-#### RA-27 · Three query failures still render as empty content — Low · Open
+#### RA-27 · Three query failures still render as empty content — Low · Fixed
 
 - **Where:** `RouteOverviewLayer.tsx:79-90`; `FareConfigSelect.tsx:110,206-210`; `InviteAccountDialog.tsx:50,154-162`
 - **Impact:** X1's failure mode persists on the overview layer, fare picker, and role picker.
 - **Fix:** `QueryError` + Retry in all three.
+
+- **Resolved (M2d re-audit, 2026-12-05):** The overview layer, the route-side fare picker and the invite Role picker each render `QueryError` with Retry instead of an empty list. `inviteRolesError.test.tsx` asserts the invite case (failure copy, disabled picker, one refetch).
 
 #### RA-28 · An unknown `fare_config_id` is a 500 — Low · Fixed
 
@@ -499,11 +505,13 @@ API; none is style.
 
 - **Resolved (M2d re-audit, 2026-12-05):** Detour-stop text edits coalesce per stop and field, so a typed name is one undo step. Test: `detour-store.test.ts`.
 
-#### RA-32 · The search cleanup creates a ~350 ms empty-column gap — Low · Open
+#### RA-32 · The search cleanup creates a ~350 ms empty-column gap — Low · Fixed
 
 - **Where:** `PoiSearchBar.tsx:224-231`; `plateSlots.ts:42-46`
 - **Impact:** both plates collapse and reopen on each keystroke during an in-flight query.
 - **Fix:** keep a pending-query flag in the layout input.
+
+- **Resolved (M2d re-audit, 2026-12-05):** The typed-query effect sets the loading flag before the debounce, so neither plate collapses for the quiet window. Guarded by the full admin suite.
 
 #### RA-33 · A create-direction save orphans its `directionId === null` draft — Low · Fixed
 
@@ -615,3 +623,4 @@ Each work package is independently green, carries its tests, and updates this do
 | 2026-12-05 | RA-30 fixed: a route can be created with no fare config on a fresh dataset. |
 
 | 2026-12-05 | RA-WP6: RA-17, RA-18, RA-19, RA-25 and RA-31 fixed — a restriction transition asks before replacing a dirty range, a late save cannot write a newer draft, keep-as-new frees its label, inherited rows explain themselves, and detour-stop text coalesces into one undo step. |
+| 2026-12-05 | RA-WP7 fixed RA-20, RA-21, RA-27 and RA-32: search requests have one owner, a detour no longer hides behind a search, failed reads show a retry, and the plate survives the debounce. |

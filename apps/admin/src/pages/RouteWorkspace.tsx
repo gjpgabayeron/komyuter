@@ -152,6 +152,14 @@ function RouteWorkspaceInner() {
     usePlottingStore.getState().clearSearchSession();
     usePlottingStore.getState().setPoi(null);
   }, [restrictionEditing]);
+  // RA-21: an ambiguous search session owns the right column and would hide the
+  // detour editor that just opened. Opening an alternative route abandons the
+  // search so the editor's plate is always reachable.
+  useEffect(() => {
+    if (!detourOpen) return;
+    usePlottingStore.getState().clearSearchSession();
+  }, [detourOpen]);
+
   // A search session owns the right column while it lasts: results when the
   // answer is ambiguous, nothing when a single hit is being shown on the map.
   const searchActive = usePlottingStore((s) => s.searchActive);
