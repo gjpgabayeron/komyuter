@@ -170,6 +170,9 @@ export function FareConfigForm({
   const preview = farePreviewRows(values);
 
   const handleOpenChange = (next: boolean) => {
+    // F1: a save in flight must not be dismissed; the response (and the
+    // server message if it refuses) belongs to this dialog.
+    if (!next && isSaving) return;
     if (!next) {
       setValues(LTFRB_DEFAULTS);
       setErrors({});
@@ -391,10 +394,17 @@ export function FareConfigForm({
             </p>
           ) : null}
 
+          {create.error !== null || update.error !== null ? (
+            <p role="alert" className="text-destructive text-xs">
+              {(create.error ?? update.error)?.message}
+            </p>
+          ) : null}
+
           <DialogFooter>
             <Button
               type="button"
               variant="outline"
+              disabled={isSaving}
               onClick={() => handleOpenChange(false)}
             >
               Cancel

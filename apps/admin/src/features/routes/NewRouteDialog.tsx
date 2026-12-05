@@ -87,7 +87,9 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
         name: name.trim(),
         short_name: shortName.trim(),
         color,
-        fare_config_id: fareConfigId ?? undefined,
+        // F3: an explicit null means "no fare config"; undefined would be
+        // indistinguishable from a field the operator never saw.
+        fare_config_id: fareConfigId,
         // Draft-first workflow: new routes start inactive for review (Pasted #42).
         is_active: false,
       });

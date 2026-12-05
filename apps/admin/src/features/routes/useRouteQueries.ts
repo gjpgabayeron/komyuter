@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/lib/api";
-import { routeKeys } from "@/lib/queryKeys";
+import { fareConfigKeys, routeKeys } from "@/lib/queryKeys";
 import { readOverviewCache, writeOverviewCache } from "@/lib/overviewCache";
 import {
   patchRouteCreated,
@@ -126,6 +126,8 @@ export function useCreateRouteMutation() {
     mutationFn: (payload: CreateRoutePayload) => createRoute(payload),
     onSuccess: (route: RouteSummary) => {
       patchRouteCreated(queryClient, route);
+      // F4: active_route_count in the fare list just changed.
+      void queryClient.invalidateQueries({ queryKey: fareConfigKeys.all });
       toast.success(`Route "${route.name}" created.`);
     },
     onError: (error: Error) => {
@@ -147,6 +149,7 @@ export function useDeleteRouteMutation() {
     }) => deleteRoute(routeId, baseVersion),
     onSuccess: (_result, { routeId }) => {
       patchRouteDeleted(queryClient, routeId);
+      void queryClient.invalidateQueries({ queryKey: fareConfigKeys.all });
       toast.success("Route deleted.");
     },
     onError: (error: Error) => {
@@ -163,6 +166,7 @@ export function useUpdateRouteMutation(routeId: string) {
       updateRoute(routeId, patch),
     onSuccess: (route: RouteSummary) => {
       patchRouteMeta(queryClient, route);
+      void queryClient.invalidateQueries({ queryKey: fareConfigKeys.all });
       toast.success("Route updated.");
     },
     onError: (error: Error) => {

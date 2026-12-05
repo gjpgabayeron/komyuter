@@ -107,7 +107,16 @@ export function FareConfigSelect({
     };
   }, [open]);
 
-  const configs = useMemo(() => fareQuery.data ?? [], [fareQuery.data]);
+  const allConfigs = useMemo(() => fareQuery.data ?? [], [fareQuery.data]);
+  // F2: inactive configs are not offered for assignment, but a Route already
+  // pointing at one still displays it until the operator changes it.
+  const configs = useMemo(() => {
+    const active = allConfigs.filter((config) => config.is_active);
+    const selectedInactive = allConfigs.find(
+      (config) => config.fare_config_id === value && !config.is_active,
+    );
+    return selectedInactive ? [selectedInactive, ...active] : active;
+  }, [allConfigs, value]);
   const selected = configs.find((c) => c.fare_config_id === value) ?? null;
 
   const filtered = useMemo(() => {
