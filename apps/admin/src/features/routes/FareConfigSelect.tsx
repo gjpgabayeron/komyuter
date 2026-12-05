@@ -6,6 +6,8 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { FareConfigForm } from "@/features/fares/FareConfigForm";
 import { useFareConfigsQuery } from "@/features/fares/queries";
+import { useAuth } from "@/features/auth/auth";
+import { capabilitiesFromPermissions, fareAccess } from "@/lib/capabilities";
 import type { FareConfigDetail } from "@/features/fares/api";
 import { formatPeso } from "@/features/fares/format";
 
@@ -52,6 +54,11 @@ export function FareConfigSelect({
   disabled,
 }: FareConfigSelectProps) {
   const fareQuery = useFareConfigsQuery();
+  // RA-16: the nested form is a FARES_EDIT surface. A ROUTES_EDIT Account
+  // without it may assign a config, never create one.
+  const fare = fareAccess(
+    capabilitiesFromPermissions(useAuth().user?.permissions ?? []),
+  );
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -233,16 +240,18 @@ export function FareConfigSelect({
             ))}
         </ul>
         <div className="mt-1 shrink-0 border-t pt-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start"
-            onClick={openCreate}
-          >
-            <Plus className="size-3.5" />
-            New fare config
-          </Button>
+          {fare.showCreate ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="w-full justify-start"
+              onClick={openCreate}
+            >
+              <Plus className="size-3.5" />
+              New fare config
+            </Button>
+          ) : null}
         </div>
       </div>
     ) : null;
@@ -278,6 +287,7 @@ export function FareConfigSelect({
         open={creating}
         onOpenChange={handleCreatingOpenChange}
         onCreated={handleCreated}
+        showDefaultToggle={fare.showDefaultToggle}
       />
     </>
   );
