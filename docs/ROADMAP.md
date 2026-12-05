@@ -373,6 +373,11 @@ Risk: this is the one place where the milestone name overpromises. Closing it me
 Supabase stack in the job (Docker on the runner, several minutes slower); it was considered and
 declined. State this honestly in the thesis rather than claiming CI covers both halves.
 
+**Closed in M2d (2026-12-05).** `.github/workflows/server-integration.yml` runs this suite on
+`ubuntu-latest` with the Supabase CLI pinned to 2.111.0, path-filtered to `apps/server/**`,
+`packages/shared/**`, `supabase/**`, `deploy/**` and `pnpm-lock.yaml`. Unrelated PRs stay Docker-free.
+The remaining repository step is adding the workflow to required checks on the protected branch.
+
 ### Out of scope by existing decision
 
 - ETA anywhere in navigation output (ADR-0009).

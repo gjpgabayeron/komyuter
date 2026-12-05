@@ -1,0 +1,91 @@
+name: Server integration
+
+# M2d (WP0c): the server's integration half needs a live Supabase stack, so it
+# cannot join the always-on `ci.yml` check job without making every docs-only
+# pull request boot Docker and pull images. A separate workflow with `paths`
+# keeps that cost on the changes that can actually break the server or its
+# schema: the server itself, the shared package it imports, the migrations and
+# seed, the deploy tooling, and the lockfile.
+#
+# This closes the "server regressions merge green" gap recorded in
+# docs/ROADMAP.md (M4, "The CI gap"). Required-check configuration is a
+# repository setting: add `Server integration` to the branch protection for
+# `dev` and `main` after the first green run.
+on:
+  push:
+    paths:
+      - "apps/server/**"
+      - "packages/shared/**"
+      - "supabase/**"
+      - "deploy/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/server-integration.yml"
+  pull_request:
+    paths:
+      - "apps/server/**"
+      - "packages/shared/**"
+      - "supabase/**"
+      - "deploy/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/server-integration.yml"
+
+concurrency:
+  group: server-integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Pinned to the CLI this repository is developed against (2.111.0). The
+      # local stack's contract — ports, `status -o env` output, seed behaviour —
+      # is CLI behaviour; an unpinned `latest` would move the job silently.
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.111.0
+
+      # Starts Postgres + PostGIS, GoTrue, PostgREST and the rest of the local
+      # stack, applies `supabase/migrations/`, and runs `supabase/seed.sql` into
+      # the `postgres` database. Docker is present on ubuntu-latest.
+      - name: Start the local Supabase stack
+        run: supabase start
+
+      # The harness reads the ordinary server env. DATABASE_URL and the other
+      # locals are the stack's documented defaults; the service-role key is
+      # generated per stack, so it is read from `supabase status` rather than
+      # hardcoded. ALLOW_DEV_CREDENTIAL=true matches apps/server/.env: the login
+      # suite exercises both sides of that gate with envWith().
+      - name: Export the stack environment
+        run: |
+          SERVICE_ROLE_KEY="$(supabase status -o env | sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"$/\1/p')"
+          if [ -z "$SERVICE_ROLE_KEY" ]; then
+            echo "::error title=server-integration::supabase status did not report SERVICE_ROLE_KEY"
+            exit 1
+          fi
+          {
+            echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+            echo "SUPABASE_URL=http://127.0.0.1:54321"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "ADMIN_EMAIL=admin@komyuter.ph"
+            echo "ADMIN_PASSWORD=komyuter-admin-dev"
+            echo "ALLOW_DEV_CREDENTIAL=true"
+          } >> "$GITHUB_ENV"
+
+      # The suite recreates its own `komyuter_test` database from the migrations,
+      # snapshots the seeded baseline, and drops the test database afterwards.
+      # It must not run files in parallel (vitest.config.ts fileParallelism=false).
+      - name: Test (server)
+        run: pnpm --filter server test
