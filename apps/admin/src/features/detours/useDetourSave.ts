@@ -7,6 +7,7 @@ import {
 } from "@/features/routes/useRouteQueries";
 import { useAuth } from "@/features/auth/auth";
 import { clearDetourDraft, clearDetourDraftFor } from "@/lib/draft";
+import { usePlottingStore } from "@/lib/plottingStore";
 import { routeKeys } from "@/lib/queryKeys";
 import { useDetourStore } from "./detourStore";
 
@@ -115,6 +116,15 @@ export function useDetourSave() {
   ): Promise<DetourSaveOutcome> => {
     if (!open || !target || !touched) {
       return { ok: true, directionVersion: baseVersion };
+    }
+    // D5: the editor belongs to the Direction it opened on. If the workspace
+    // moved, refuse rather than write the old Direction under the new Route.
+    const liveDirectionId = usePlottingStore.getState().directionId;
+    if (target.directionId !== liveDirectionId) {
+      setLastError(
+        "The route changed while this detour was open — reopen the detour.",
+      );
+      return { ok: false };
     }
 
     if (editDetourId && editBaseline) {

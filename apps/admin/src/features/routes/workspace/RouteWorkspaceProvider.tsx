@@ -231,20 +231,67 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     focusedRouteId,
   });
 
-  // URL param seeds the store; the store is then the source of truth.
+  // --- Navigation side effects (WP8) ---
+  // Capture where an edit began: a focus plate click starts an edit with the
+  // route still focused, so Back can return there (N5).
   useEffect(() => {
-    usePlottingStore.getState().openRoute(routeParam ?? null);
-  }, [routeParam]);
+    return usePlottingStore.subscribe((state, previous) => {
+      if (previous.routeId === null && state.routeId !== null) {
+        editOriginRef.current = {
+          routeId: state.routeId,
+          focused: previous.focusedRouteId === state.routeId,
+        };
+      }
+    });
+  }, []);
 
-  /** T5/T6/T7 — leave the editor (Esc / Back). Dirty edits ask first (styled
-   *  confirm, FR-007 — never window.confirm); clean edits snap back to a
-   *  clean overview (openRoute(null) clears focus, selection, and tool — the
-   *  idle slate; the draft safety net is untouched). */
+  // D5: the detour editor targets one Direction. A Route switch must close it
+  // rather than leave a save pointed at the previous Route. The restriction
+  // editor is re-scoped the same way (R3).
+  useEffect(() => {
+    const previous = previousRouteRef.current;
+    previousRouteRef.current = routeId;
+    if (previous === routeId) return;
+    if (useDetourStore.getState().open) useDetourStore.getState().close();
+    useRestrictionStore.getState().exit();
+    // N5: Back out of an edit returns to the focus it started from.
+    const origin = editOriginRef.current;
+    if (routeId === null && origin && origin.routeId === previous) {
+      editOriginRef.current = null;
+      if (
+        origin.focused &&
+        routes.some((route) => route.route_id === origin.routeId)
+      ) {
+        usePlottingStore.getState().setFocusedRouteId(origin.routeId);
+      }
+    }
+  }, [routeId, routes]);
+
+  // N5: a focused Route that disappeared (deleted here or elsewhere) must not
+  // leave a plate pointing at nothing.
+  useEffect(() => {
+    if (!focusedRouteId || !routesLoaded) return;
+    if (!routes.some((route) => route.route_id === focusedRouteId)) {
+      usePlottingStore.getState().setFocusedRouteId(null);
+    }
+  }, [focusedRouteId, routes, routesLoaded]);
+
+  // URL param seeds the store; the store then owns the transition. The URL
+  // follows it below, so refresh and copied links identify the editing screen.
+  // N3: the ref is cleared synchronously before a confirmed navigation, so the
+  // patched history below cannot intercept the navigation it just approved.
+  const pendingAfterLeaveRef = useRef<(() => void) | null>(null);
+  const bypassGuardRef = useRef(false);
+  const urlChangeRef = useRef(false);
+  const pendingUrlTargetRef = useRef<string | null>(null);
+  const previousRouteRef = useRef<string | null>(routeId);
+  const editOriginRef = useRef<{ routeId: string; focused: boolean } | null>(
+    null,
+  );
   const closeEdit = (after?: () => void) => {
     usePlottingStore.getState().openRoute(null);
     after?.();
   };
-  const pendingAfterLeaveRef = useRef<(() => void) | null>(null);
   const requestCloseEdit = (after?: () => void) => {
     if (showSave) {
       pendingAfterLeaveRef.current = after ?? null;
@@ -257,6 +304,10 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     const after = pendingAfterLeaveRef.current;
     pendingAfterLeaveRef.current = null;
     setLeaveConfirmOpen(false);
+    // N3: `after` often navigates in this same tick. The render that would set
+    // `dirtyRef` has not happened yet, so clear it now — one confirmation must
+    // produce exactly one navigation.
+    dirtyRef.current = false;
     closeEdit(after ?? undefined);
   };
 
@@ -351,8 +402,14 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         return;
       }
       // Just became clean (undo back to the baseline / save) — drop the
-      // stored Draft so a stale copy is never offered again.
-      if (prevState.draftDirty) {
+      // stored Draft so a stale copy is never offered again. N2: a slot change
+      // (route switch / foreign restore) also turns the draft clean, but that
+      // must never clear the slot the writer did not write.
+      if (
+        prevState.draftDirty &&
+        prevState.routeId === state.routeId &&
+        prevState.directionId === state.directionId
+      ) {
         clearDraft(userId, state.routeId, state.directionId);
         writer.cancel();
         refreshDrafts();
@@ -393,6 +450,9 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     if (!userId) return;
     restoredRef.current = `${draft.routeId}/${draft.directionId}`;
     baseRef.current = draft.base;
+    // W5: the restored draft's base is the frozen ancestor; mark the seed key
+    // so the subscription never re-derives it from a later cache refresh.
+    baseSeedKeyRef.current = `${draft.routeId}/${draft.directionId}`;
     if (draft.base?.routeMeta) baseMetaRef.current = draft.base.routeMeta;
     usePlottingStore.getState().restoreDraft(draft);
     clearDraft(userId, draft.routeId, draft.directionId);
@@ -409,7 +469,15 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     }
     if (entry.routeId !== routeId) {
       // Another route's Draft: open that route, restore once it has loaded.
+      // N2: that is still a leave, so the outgoing Draft must meet the same
+      // confirmation; its writer flushes only after the guard says yes.
       pendingRestoreRef.current = draft;
+      if (showSave) {
+        requestCloseEdit(() =>
+          usePlottingStore.getState().openRoute(entry.routeId),
+        );
+        return;
+      }
       usePlottingStore.getState().openRoute(entry.routeId);
       return;
     }
@@ -905,7 +973,8 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         requestCloseEditRef.current(() =>
           usePlottingStore.getState().openRoute(nextRouteId),
         ),
-      openNewRoute: () => setNewRouteOpen(true),
+      openNewRoute: () =>
+        requestCloseEditRef.current(() => setNewRouteOpen(true)),
       goOverview: () => requestCloseEditRef.current(() => navigate("/routes")),
     });
     return () => registerWorkspaceBridge(null);
@@ -921,6 +990,66 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   // protects the tab-close path on top of the restore offer.
   const detourOpenRef = useRef(false);
   detourOpenRef.current = useDetourStore.getState().open;
+
+  // --- N4: the URL mirrors the open Route, and Back/Forward is guarded ---
+  // The address bar, refresh and copied links identify the editing screen; a
+  // URL change while dirty meets the same leave confirmation as a route
+  // switch. The store still owns selection; the URL is its projection.
+  const previousRouteParamRef = useRef<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    const param = routeParam ?? null;
+    if (
+      previousRouteParamRef.current !== undefined &&
+      previousRouteParamRef.current === param
+    ) {
+      return;
+    }
+    previousRouteParamRef.current = param;
+    if (param === usePlottingStore.getState().routeId) return;
+    // N4: a Back/Forward or typed address that would discard unsaved work asks
+    // first. The browser has already moved; put the URL back on the Route that
+    // is still open until the admin decides, then honour the destination.
+    if (dirtyRef.current && routeId !== null) {
+      urlChangeRef.current = true;
+      pendingUrlTargetRef.current = param;
+      pendingAfterLeaveRef.current = () => {
+        const target = pendingUrlTargetRef.current;
+        pendingUrlTargetRef.current = null;
+        bypassGuardRef.current = true;
+        navigate(target ? `/routes/${target}` : "/routes");
+        usePlottingStore.getState().openRoute(target);
+      };
+      setLeaveConfirmOpen(true);
+      bypassGuardRef.current = true;
+      navigate(`/routes/${routeId}`, { replace: true });
+      return;
+    }
+    // N4: tell the projection effect this store change came FROM the URL, so
+    // it does not fight the address back to the previous (null) Route. Without
+    // this the two effects oscillate on a deep link: the mirror would navigate
+    // to "/routes" before `openRoute` re-rendered, then the URL effect would
+    // close the Route again.
+    urlChangeRef.current = true;
+    usePlottingStore.getState().openRoute(param);
+  }, [routeParam, routeId, navigate]);
+
+  // The projection half: whenever the store opens or closes a Route, replace
+  // the address with it. `replace` keeps Back meaning "leave the workspace",
+  // not "walk through every Route you clicked".
+  useEffect(() => {
+    const param = routeParam ?? null;
+    if (routeId === param) {
+      urlChangeRef.current = false;
+      return;
+    }
+    if (urlChangeRef.current) {
+      urlChangeRef.current = false;
+      return;
+    }
+    bypassGuardRef.current = true;
+    navigate(routeId ? `/routes/${routeId}` : "/routes", { replace: true });
+  }, [routeId, routeParam, navigate]);
 
   // Tab close / refresh: ask before the page unloads.
   useEffect(() => {
@@ -974,11 +1103,12 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       unused: string,
       url?: string | URL | null,
     ) => {
-      if (dirtyRef.current) {
+      if (dirtyRef.current && !bypassGuardRef.current) {
         pendingNavRef.current = { push: true, data, url };
         setNavConfirmOpen(true);
         return;
       }
+      bypassGuardRef.current = false;
       originalPush.call(window.history, data, unused, url);
     }) as typeof window.history.pushState;
     window.history.replaceState = ((
@@ -986,11 +1116,12 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       unused: string,
       url?: string | URL | null,
     ) => {
-      if (dirtyRef.current) {
+      if (dirtyRef.current && !bypassGuardRef.current) {
         pendingNavRef.current = { push: false, data, url };
         setNavConfirmOpen(true);
         return;
       }
+      bypassGuardRef.current = false;
       originalReplace.call(window.history, data, unused, url);
     }) as typeof window.history.replaceState;
     return () => {
@@ -1160,7 +1291,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     restrictionWarnings,
     justSaved,
     draftRestored,
-    openNewRoute: () => setNewRouteOpen(true),
+    openNewRoute: () => requestCloseEdit(() => setNewRouteOpen(true)),
     anyDialogOpen,
     requestCloseEdit,
     saveAll,
@@ -1180,7 +1311,11 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         open={leaveConfirmOpen}
         onOpenChange={(open) => {
           setLeaveConfirmOpen(open);
-          if (!open) pendingAfterLeaveRef.current = null;
+          if (!open) {
+            pendingAfterLeaveRef.current = null;
+            pendingRestoreRef.current = null;
+            pendingUrlTargetRef.current = null;
+          }
         }}
         onLeave={confirmLeaveEdit}
       />

@@ -98,11 +98,11 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | S6  | Medium   | Open   | Capabilities freeze until reload                              | Session       |
 | S7  | Medium   | Open   | Session flags overwrite each other                            | Session       |
 | S8  | Low      | Open   | Mid-session backend failure is invisible                      | Session       |
-| N1  | High     | Open   | New Route bypasses the leave guard                            | Navigation    |
-| N2  | High     | Open   | Foreign-draft restore bypasses the guard                      | Navigation    |
-| N3  | High     | Open   | Leave confirm double-fires on navigation                      | Navigation    |
-| N4  | Medium   | Open   | URL and store diverge by design                               | Navigation    |
-| N5  | Low      | Open   | Focus is not addressable; Back skips it                       | Navigation    |
+| N1  | High     | Done   | New Route bypasses the leave guard                            | Navigation    |
+| N2  | High     | Done   | Foreign-draft restore bypasses the guard                      | Navigation    |
+| N3  | High     | Done   | Leave confirm double-fires on navigation                      | Navigation    |
+| N4  | Medium   | Done   | URL and store diverge by design                               | Navigation    |
+| N5  | Low      | Done   | Focus is not addressable; Back skips it                       | Navigation    |
 | W1  | Critical | Done   | Direction create silently re-kinds an existing Direction      | Save          |
 | W2  | High     | Done   | Save is not a freeze; the map stays live                      | Save          |
 | W3  | High     | Done   | Post-save stop hydration is lossy                             | Save          |
@@ -119,7 +119,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | D2  | Medium   | Done   | Create conflict check is a cached count                       | Detour        |
 | D3  | High     | Open   | Detour draft omits its stops                                  | Detour        |
 | D4  | Medium   | Open   | `touched` survives undo; text history is per keystroke        | Detour        |
-| D5  | High     | Open   | Detour survives a Route switch                                | Detour        |
+| D5  | High     | Done   | Detour survives a Route switch                                | Detour        |
 | D6  | Medium   | Open   | A deleted detour strands the editor                           | Detour        |
 | D7  | Low      | Open   | Client validation trusts the server for placement and labels  | Detour        |
 | R1  | High     | Open   | Same-vertex double pick strands the editor                    | Restriction   |
@@ -310,7 +310,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 ### 4.2 Navigation and workspace view (N)
 
-#### N1 — New Route bypasses the leave guard · High · Open
+#### N1 — New Route bypasses the leave guard · High · Done
 
 - **Where:** `Provider:834` (`openNewRoute`), `:1026`; `NewRouteDialog.tsx:97-106`.
 - **Trigger:** a dirty edit → RouteSwitcher → New Route → create.
@@ -318,8 +318,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the current unsaved work is removed from the screen without confirmation; it survives only as a stored Draft, which the user may not know about.
 - **Fix sketch:** route `openNewRoute` through the same leave decision; open the dialog only after the user confirms.
 - **Done when:** New Route from a dirty edit produces the same confirmation as a route switch.
+- **Resolved (M2d, 2026-12-05):** both `openNewRoute` entry points (the workspace bridge and the context value) now run through `requestCloseEdit`, so the dialog opens only after the leave decision. `navigationGuards.test.tsx` (N1) covers it.
 
-#### N2 — Foreign-draft restore bypasses the guard · High · Open
+#### N2 — Foreign-draft restore bypasses the guard · High · Done
 
 - **Where:** `Provider:387-412`; the draft subscription's clean branch at `:339-343`.
 - **Trigger:** editing Route A (dirty) while a Draft for Route B is offered; click restore.
@@ -327,8 +328,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** A's most recent edits (up to the 500 ms debounce) are lost; B's "new direction" Draft slot is deleted before the restore effect applies it, so a failed apply is unrecoverable.
 - **Fix sketch:** make the writer own its slot (capture route/direction at write time and never clear a slot it did not write); guard the restore like any other leave.
 - **Done when:** restoring another route's Draft cannot clear that Draft or cancel the current route's pending write.
+- **Resolved (M2d, 2026-12-05):** the draft subscription now clears only the slot it wrote (`prevState.routeId`/`directionId` must still match), and a foreign-draft restore goes through `requestCloseEdit` before `openRoute`. `navigationGuards.test.tsx` (N2) keeps the pending A draft.
 
-#### N3 — Leave confirm double-fires on navigation · High · Open
+#### N3 — Leave confirm double-fires on navigation · High · Done
 
 - **Where:** `Provider:234-252` (`confirmLeaveEdit`), `:835` (`goOverview`), `:842-843` (`dirtyRef`), `:894-927` (patched history).
 - **Trigger:** dirty edit → Routes breadcrumb/goOverview → confirm leave.
@@ -336,8 +338,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** double prompt; cancelling the second leaves the URL at `/routes/:id` while the store is closed. The user can end up on the overview surface at a route URL, or fail to navigate at all.
 - **Fix sketch:** update `dirtyRef` synchronously when the store closes, or defer `after()` to after the state has committed; suppress re-entry for a navigation already confirmed.
 - **Done when:** one confirm produces exactly one navigation and no second dialog.
+- **Resolved (M2d, 2026-12-05):** `confirmLeaveEdit` clears `dirtyRef.current` synchronously before `after()` navigates, and the patched history honours a one-shot `bypassGuardRef`. `navigationGuards.test.tsx` (N3) confirms one `/routes` navigation with neither dialog left open.
 
-#### N4 — URL and store diverge by design · Medium · Open
+#### N4 — URL and store diverge by design · Medium · Done
 
 - **Where:** `Provider:226-228` (URL→store only); no `navigate` to `/routes/:id` anywhere; Back/Forward comment at `:862-867`.
 - **Trigger:** row click, header switch, FocusPlate edit, New Route.
@@ -345,8 +348,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** refresh loses the open route; Back silently closes a dirty edit (Draft remains); a copied URL does not identify the editing screen.
 - **Fix sketch:** decide the contract — either URL-owned routing with guarded transitions, or an explicit "store-owned, URL advisory" note and removal of the deep-link route.
 - **Done when:** Back/refresh and the address bar have one documented, tested behaviour.
+- **Resolved (M2d, 2026-12-05):** the store stays authoritative and the URL mirrors it with `replace`; a deep link seeds the store; a URL change while dirty raises the same leave confirmation; `urlChangeRef`/`bypassGuardRef` stop the two effects oscillating. `navigationGuards.test.tsx` (N4) covers deep link, open and close.
 
-#### N5 — Focus is not addressable; Back skips it · Low · Open
+#### N5 — Focus is not addressable; Back skips it · Low · Done
 
 - **Where:** `plotting:848-891` (openRoute clears focus); `FocusPlate.tsx`; `Header.tsx:42-43`.
 - **Trigger:** overview → focus a route → Edit → Back.
@@ -354,6 +358,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** loss of context; a stale plate after a delete.
 - **Fix sketch:** make Back return to the previous view state, or drop the claim that edit → focus is reversible; clear focus on delete.
 - **Done when:** the Back target is explicit and a deleted focus target cannot render.
+- **Resolved (M2d, 2026-12-05):** `editOriginRef` records whether the edit started from focus, closing the Route returns to that focus, and a focused Route missing from the list clears the focus. `navigationGuards.test.tsx` (N5) covers both.
 
 ### 4.3 Save and conflict (W)
 
@@ -517,7 +522,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** derive `touched` by comparing to a baseline; coalesce text history.
 - **Done when:** undoing to the saved composition clears Save, and one undo removes a whole label edit.
 
-#### D5 — Detour survives a Route switch · High · Open
+#### D5 — Detour survives a Route switch · High · Done
 
 - **Where:** `plotting:848-891` resets only the plotting store; the detour store has no route coupling.
 - **Trigger:** open a detour on Route A; switch to Route B via the header; continue editing; Save.
@@ -525,6 +530,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** a detour is written to the wrong Route/Direction from the operator's point of view — a wrong-entity write.
 - **Fix sketch:** close the detour (with the existing confirm) on any route change; make the save target a snapshot validated against the open direction.
 - **Done when:** a route switch cannot leave a detour editor targeting the previous Direction.
+- **Resolved (M2d, 2026-12-05):** the Route-change effect closes the detour and exits the restriction editor; `useDetourSave` additionally refuses when `target.directionId` no longer matches the open direction. `navigationGuards.test.tsx` (D5) covers the switch.
 
 #### D6 — A deleted detour strands the editor · Medium · Open
 
@@ -833,7 +839,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 | A Temporary Password must be replaced on first change | ADR-0019 §4/§14      | **No** — same password accepted (A2); handover can be discarded (A1)                                                  |
 | Stale writes are refused, never last-write-wins       | ADR-0020             | Yes for route/direction, direction create and detour/restriction writes (W1, D1, R4); one aggregate Direction Version |
 | The polyline is never merged                          | ADR-0020 §6          | Yes in the resolver; re-derived edits can still move it silently (W3)                                                 |
-| Unsaved work is never lost on navigation              | `docs/ADMIN.md` §5.4 | **No** — N1, N2, N3                                                                                                   |
+| Unsaved work is never lost on navigation              | `docs/ADMIN.md` §5.4 | **Yes** — guarded New Route, draft restore and leave navigation; the URL mirrors the open Route                       |
 | Read-only Accounts cannot write                       | ADR-0019 M2b         | **No** — P1 phantom stop                                                                                              |
 | A Direction save is atomic                            | `docs/ADMIN.md` §5.4 | Yes — the batch aborts or resolves, and a save in flight freezes the draft (W2, W8)                                   |
 | URL reflects the open route                           | UI convention        | **No** — one-way sync only (N4)                                                                                       |
@@ -887,13 +893,14 @@ Ordered by damage prevented per unit of work, not by severity alone.
 
 ## 10. Changelog
 
-| Date       | Change                                                                                                                                                                                                      |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-05 | Initial audit at `fc1a5a1`; 59 findings recorded, all Open                                                                                                                                                  |
-| 2026-12-05 | W1 Done: one active base Direction enforced by API, preflight and partial unique index                                                                                                                      |
-| 2026-12-05 | A2 Done: server refuses an unchanged password; the flag stays set                                                                                                                                           |
-| 2026-12-05 | A3 Done: inactive Accounts cannot be promoted; the trigger covers INSERT and UPDATE                                                                                                                         |
-| 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                                                                                                                                     |
-| 2026-12-05 | W2, W7, W10, W11 Done: save is a freeze, serialized and timed out; copy names the failed half; a clean save is silent                                                                                       |
-| 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact                                                                                                  |
-| 2026-12-05 | W5, W6, W8, W9, W12, D1, D2, R4, R5 Done: one Direction Version governs base, detours and restrictions; base frozen at seed/restore; clean merge continues; undo cannot cross it; stale ranges stay visible |
+| Date       | Change                                                                                                                                                                                                                 |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-05 | Initial audit at `fc1a5a1`; 59 findings recorded, all Open                                                                                                                                                             |
+| 2026-12-05 | W1 Done: one active base Direction enforced by API, preflight and partial unique index                                                                                                                                 |
+| 2026-12-05 | A2 Done: server refuses an unchanged password; the flag stays set                                                                                                                                                      |
+| 2026-12-05 | A3 Done: inactive Accounts cannot be promoted; the trigger covers INSERT and UPDATE                                                                                                                                    |
+| 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                                                                                                                                                |
+| 2026-12-05 | W2, W7, W10, W11 Done: save is a freeze, serialized and timed out; copy names the failed half; a clean save is silent                                                                                                  |
+| 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact                                                                                                             |
+| 2026-12-05 | W5, W6, W8, W9, W12, D1, D2, R4, R5 Done: one Direction Version governs base, detours and restrictions; base frozen at seed/restore; clean merge continues; undo cannot cross it; stale ranges stay visible            |
+| 2026-12-05 | N1, N2, N3, N4, N5, D5 Done: New Route and foreign-draft restore are guarded; one confirm navigates once; the URL mirrors the open Route with guarded Back; focus is restored; a Route switch closes the detour editor |

@@ -1,7 +1,13 @@
 ﻿/* eslint-disable react-refresh/only-export-components -- test utility, not app code */
 import type { ReactNode } from "react";
 import { render, type RenderResult } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+} from "react-router-dom";
 import { vi } from "vitest";
 import { useDetourStore } from "@/features/detours/detourStore";
 import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
@@ -115,6 +121,8 @@ vi.mock("@/features/routes/useRouteQueries", () => ({
 
 vi.mock("@/features/fares/queries", () => ({
   useFareConfigsQuery: () => ({ data: [], isLoading: false, isError: false }),
+  useCreateFareConfig: () => ({ mutateAsync: mocks.noop, isPending: false }),
+  useUpdateFareConfig: () => ({ mutateAsync: mocks.noop, isPending: false }),
 }));
 
 vi.mock("@/features/detours/useDetourSave", () => ({
@@ -197,7 +205,11 @@ function Probe(): ReactNode {
     saveHalf,
     restrictionWarnings,
     onLoadLatest,
+    openNewRoute,
+    requestCloseEdit,
   } = useRouteWorkspace();
+  const location = useLocation();
+  const params = useParams();
   return (
     <div
       data-testid="probe"
@@ -208,12 +220,20 @@ function Probe(): ReactNode {
       data-just-saved={String(justSaved)}
       data-save-half={saveHalf ?? ""}
       data-restriction-warnings={restrictionWarnings.length}
+      data-pathname={location.pathname}
+      data-route-param={params.routeId ?? ""}
     >
       <button data-testid="save" onClick={() => void saveAll()}>
         Save
       </button>
       <button data-testid="load-latest" onClick={onLoadLatest}>
         Open load latest
+      </button>
+      <button data-testid="new-route" onClick={openNewRoute}>
+        New route
+      </button>
+      <button data-testid="close-edit" onClick={() => requestCloseEdit()}>
+        Close edit
       </button>
     </div>
   );
