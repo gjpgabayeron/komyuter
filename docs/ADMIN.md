@@ -316,7 +316,7 @@ Status: ✅ implemented · 🟡 partial · 🚧 planned · ⛔ superseded. "Plan
 7. **Snap straight-line fallback is never committed** — committing it would silently corrupt geometry; it renders dashed + warning.
 8. **Undo does not cover reorder/link edits** — documented in `plottingHistory.ts`; keep it that way or extend deliberately.
 9. **Concurrent plotting is resolved, not prevented** — two Accounts may plot at once; a save based on a stale Direction Version is refused and reconciled by the resolver (stops and Route details merge, the polyline takes one side and re-snaps on request). Nothing is overwritten silently, and nothing is merged geometrically.
-10. **Detours/restrictions have no UI yet** — the admin's `routesApi` does not call `detours`/`restrictions` endpoints; adding UI is R1.
+10. **Detours and restrictions are implemented** (M2c/M2d) — the branch switcher creates/edits alternative routes and the restriction editor owns a range on the main route or a detour; both write through `routesApi` with the aggregate Direction Version, so a stale editor is refused rather than last-write-wins. See §5.4 and §5.10.
 11. **Server auth hardening** — login is throttled (5-failure account/source blocks) and origin-guarded (`ADMIN_ORIGINS`); do not bypass for local dev except via `ALLOW_DEV_CREDENTIAL`.
 12. **`/routes/overview` is a reserved slug** — the overview endpoint coexists with `/routes/:routeId`; keep the guard.
 13. **Fare configs: exactly one default** — enforced server-side; the form pre-validates `validateDefaultUnset`.

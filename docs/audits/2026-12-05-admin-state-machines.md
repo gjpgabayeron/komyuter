@@ -148,7 +148,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | X1  | Medium   | Open   | Query failures have no surface                                | Cross-cutting |
 | X2  | Low      | Open   | Duplicate error toasts                                        | Cross-cutting |
 | X3  | Low      | Open   | No error boundary                                             | Cross-cutting |
-| X4  | Low      | Open   | `ADMIN.md` §11 item 10 contradicts the code                   | Documentation |
+| X4  | Low      | Done   | `ADMIN.md` §11 item 10 contradicts the code                   | Documentation |
 
 ---
 
@@ -841,7 +841,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** a route-level error boundary that offers reload and draft recovery.
 - **Done when:** a thrown render error leaves the shell and a recovery path.
 
-#### X4 — `ADMIN.md` §11 item 10 contradicts the code · Low · Open
+#### X4 — `ADMIN.md` §11 item 10 contradicts the code · Low · Done
 
 - **Where:** `docs/ADMIN.md:319` says detours/restrictions have no UI, while §5.10 and the code implement them.
 - **Impact:** a reader of the authority ladder gets a false limitation; a planned fix might be skipped as "not built".
@@ -867,6 +867,8 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 | Browser Back/Forward           | View → all                     | Bypasses the guard by design; clears the open route but leaves the detour open                                                      | N4, D5     |
 | Sign out                       | Session → all                  | Token cleared; caches and stores survive for the next account                                                                       | S5         |
 | Backend 5xx/offline            | Session/save                   | No durable surface; save stays enabled; no timeout                                                                                  | S8, W10    |
+
+- **Resolved (M2d, 2026-12-05):** `docs/ADMIN.md` §11 item 10 now describes the shipped detour and restriction editors and their aggregate Direction Version rather than claiming no UI exists. X1-X3 remain open.
 
 ### Systemic patterns
 
@@ -952,6 +954,7 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | R1, R2, R3, R6 Done: same-vertex picks stay in picking; map clicks never start a range; dirty ranges confirm before discard; the dead second save path is gone                                                         |
 | 2026-12-05 | F1-F4 Done: fare dialog cannot dismiss mid-save and shows refusals inline; inactive configs hidden from the picker; null fare config explicit; fare counts invalidated and the deactivate control truly disabled       |
 | 2026-12-05 | P1, P2 Done: read-only search cannot add a stop; an aborted or superseded search always ends its loading state                                                                                                         |
+| 2026-12-05 | X4 Done: ADMIN.md §11 item 10 describes the shipped detour/restriction editors                                                                                                                                         |
 | 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                                                                                                                                                |
 | 2026-12-05 | W2, W7, W10, W11 Done: save is a freeze, serialized and timed out; copy names the failed half; a clean save is silent                                                                                                  |
 | 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact                                                                                                             |
