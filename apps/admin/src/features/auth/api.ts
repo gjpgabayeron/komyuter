@@ -55,17 +55,39 @@ export async function logout(token: string | null): Promise<void> {
 export async function login(
   email: string,
   password: string,
+  isCurrent: () => boolean = () => true,
 ): Promise<AuthUser> {
+  const previousToken = getStoredToken();
   const { data } = await api.post<LoginResponse>("/api/auth/login", {
     email,
     password,
   });
-  setStoredToken(data.access_token);
-  const currentUser = await me();
-  if (!currentUser) {
-    throw new Error("Sign-in succeeded but the session could not be restored");
+  // L5: a sign-in that was superseded (another tab signed in, or the operator
+  // tried again) must not write its token over the newer session.
+  if (!isCurrent()) {
+    throw new Error("Sign-in was superseded by a newer session.");
   }
-  return currentUser;
+  setStoredToken(data.access_token);
+  try {
+    const currentUser = await me();
+    if (!currentUser) {
+      throw new Error(
+        "Sign-in succeeded but the session could not be restored",
+      );
+    }
+    if (!isCurrent()) {
+      throw new Error("Sign-in was superseded by a newer session.");
+    }
+    return currentUser;
+  } catch (error) {
+    // A failed identity read (M26 keeps the token for an unreachable retry)
+    // must not leave this abandoned attempt's token behind.
+    if (!isCurrent() && getStoredToken() === data.access_token) {
+      if (previousToken) setStoredToken(previousToken);
+      else clearStoredToken();
+    }
+    throw error;
+  }
 }
 
 export async function me(): Promise<AuthUser | null> {

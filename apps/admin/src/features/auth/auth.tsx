@@ -129,6 +129,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const applyRestore = useCallback((result: RestoreResult, epoch: number) => {
     if (epoch !== epochRef.current) return;
+    // H5: a successful restore is a new session. Clear the latch left by an
+    // earlier revocation, or its next real expiry is swallowed forever.
+    if (result.status === "authenticated") {
+      endReasonRef.current = "none";
+      setEndReason("none");
+    }
     setUser(result.user);
     setStatus(result.status);
   }, []);
@@ -185,6 +191,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== AUTH_TOKEN_KEY) return;
+      // M22: the token now names a different session (sign-out, sign-in as
+      // another Account, password rotation). Everything cached belongs to the
+      // old identity; the draft writer is userId-keyed and would otherwise
+      // persist the old workspace under the new Account's key.
+      clearClientState();
       epochRef.current += 1;
       const epoch = epochRef.current;
       void restoreSession()
@@ -197,17 +208,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(async (email: string, password: string) => {
     // Any earlier restore or refresh is stale from this moment on (S2), and the
-    // previous identity must not survive a failed attempt (S4).
-    epochRef.current += 1;
+    // previous identity must not survive a failed attempt (S4). M23: capture the
+    // epoch so a late result cannot overwrite (or clear) a newer session.
+    const epoch = ++epochRef.current;
     endReasonRef.current = "none";
     setStatus("authenticating");
     setEndReason("none");
     setUser(null);
     try {
-      const currentUser = await login(email, password);
+      const currentUser = await login(email, password, () => {
+        return epoch === epochRef.current;
+      });
+      if (epoch !== epochRef.current) return;
       setUser(currentUser);
       setStatus("authenticated");
     } catch (error) {
+      if (epoch !== epochRef.current) throw error;
+      // M26: login stores the token before reading `/me`. A network/5xx failure
+      // after a successful sign-in is not an authentication failure — keep the
+      // valid token and let the unreachable retry recover it.
+      if (isUnreachable(error)) {
+        setUser(null);
+        setStatus("unreachable");
+        throw error;
+      }
       clearStoredToken();
       setUser(null);
       setStatus("unauthenticated");
@@ -247,7 +271,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // The action stores the session it answers with before this resolves, so
       // the identity read here is made with a live token. If the session ended
       // while the request was in flight the token is not stored at all (RA-36).
-      const epoch = epochRef.current;
+      // M24: advance the epoch before the request. An in-flight `/me` from the
+      // old session must not land after the fresh user and restore
+      // `mustChangePassword`, or end the session on the old token's 401.
+      const epoch = ++epochRef.current;
       const next = await changePassword(currentPassword, newPassword, () => {
         return epoch === epochRef.current;
       });

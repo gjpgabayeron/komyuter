@@ -72,6 +72,11 @@ export const api = axios.create({
   timeout: 20_000,
 });
 
+/** M/L4: the token whose 401 was processed first. A simultaneous 403
+ *  ACCOUNT_DEACTIVATED for the same token must still be reported as a
+ *  revocation rather than being ignored because the token is already gone. */
+let lastExpiredToken: string | null = null;
+
 api.interceptors.request.use((config) => {
   const token = getStoredToken();
   (config as TokenStampedConfig).authToken = token;
@@ -131,9 +136,13 @@ api.interceptors.response.use(
     const stamped = (error.config as TokenStampedConfig | undefined)?.authToken;
     // A tokenless request must never be treated as a match (RA-37).
     const tokenMatches = stamped != null && stamped === getStoredToken();
+    const sameJustExpired =
+      stamped != null &&
+      stamped === lastExpiredToken &&
+      getStoredToken() === null;
     if (!isLoginRequest(error.config?.url)) {
       const failure = classifyAuthFailure(status, envelopeCode);
-      if (failure === "access-revoked" && tokenMatches) {
+      if (failure === "access-revoked" && (tokenMatches || sameJustExpired)) {
         clearStoredToken();
         emitAccessRevoked();
       } else if (failure === "password-change-required" && tokenMatches) {
@@ -142,6 +151,7 @@ api.interceptors.response.use(
         // Remember where the user was so a fresh sign-in can drop them back
         // (survives a full reload, unlike location.state).
         saveReturnPath(currentPath());
+        lastExpiredToken = stamped ?? null;
         clearStoredToken();
         emitSessionExpired();
       } else if (
