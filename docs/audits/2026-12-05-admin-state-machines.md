@@ -90,14 +90,14 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 
 | ID  | Sev      | Status | Finding                                                       | Machine       |
 | --- | -------- | ------ | ------------------------------------------------------------- | ------------- |
-| S1  | High     | Open   | Stale `401` clears a fresh token                              | Session       |
-| S2  | High     | Open   | Restore has no epoch; late response overwrites sign-in        | Session       |
-| S3  | High     | Open   | `unreachable` is a terminal trap                              | Session       |
-| S4  | Medium   | Open   | Failed sign-in leaves the previous user and token             | Session       |
-| S5  | Medium   | Open   | Sign-out is local; caches and stores survive                  | Session       |
-| S6  | Medium   | Open   | Capabilities freeze until reload                              | Session       |
-| S7  | Medium   | Open   | Session flags overwrite each other                            | Session       |
-| S8  | Low      | Open   | Mid-session backend failure is invisible                      | Session       |
+| S1  | High     | Done   | Stale `401` clears a fresh token                              | Session       |
+| S2  | High     | Done   | Restore has no epoch; late response overwrites sign-in        | Session       |
+| S3  | High     | Done   | `unreachable` is a terminal trap                              | Session       |
+| S4  | Medium   | Done   | Failed sign-in leaves the previous user and token             | Session       |
+| S5  | Medium   | Done   | Sign-out is local; caches and stores survive                  | Session       |
+| S6  | Medium   | Done   | Capabilities freeze until reload                              | Session       |
+| S7  | Medium   | Done   | Session flags overwrite each other                            | Session       |
+| S8  | Low      | Done   | Mid-session backend failure is invisible                      | Session       |
 | N1  | High     | Done   | New Route bypasses the leave guard                            | Navigation    |
 | N2  | High     | Done   | Foreign-draft restore bypasses the guard                      | Navigation    |
 | N3  | High     | Done   | Leave confirm double-fires on navigation                      | Navigation    |
@@ -236,7 +236,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 ### 4.1 Session (S)
 
-#### S1 — A stale `401` clears a fresh token · High · Open
+#### S1 — A stale `401` clears a fresh token · High · Done
 
 - **Where:** `api:100-106`; `features/auth/api.ts:79-95`.
 - **Trigger:** a request is issued with token T1; the password is changed (token T2 issued); the T1 request resolves `401`.
@@ -244,8 +244,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the user is signed out immediately after a successful password change or a concurrent tab's refresh; the fresh session is destroyed by a superseded request.
 - **Fix sketch:** stamp each request with the token it used; clear only when the failing token equals the current token; ignore `401` from superseded tokens.
 - **Done when:** a test rotates the token while a request is in flight, resolves that request `401`, and asserts the new session and token survive.
+- **Resolved (M2d, 2026-12-05):** every request records the token it was sent with (`authToken` on the axios config) and the interceptor ends a session only when that token is still the stored one. A superseded `401` or `ACCOUNT_DEACTIVATED` response now rejects as an ordinary `ApiError` without clearing the fresh token; an explicit `Authorization` header also survives the interceptor so sign-out can end the session it is discarding. `auth-transport.test.ts` covers the stale and current-token paths.
 
-#### S2 — Restore has no epoch · High · Open
+#### S2 — Restore has no epoch · High · Done
 
 - **Where:** `auth.tsx:118-131`; `restoreSession` at `:58-84`.
 - **Trigger:** mount restore is slow; the user signs in, changes a password, or a session event lands before the restore resolves.
@@ -253,8 +254,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** a successful sign-in can be overwritten by a stale `unauthenticated` or `authenticated` result; StrictMode doubles the race.
 - **Fix sketch:** an incrementing epoch captured at call time and checked before every write.
 - **Done when:** a deferred restore resolving after sign-in cannot change the state.
+- **Resolved (M2d, 2026-12-05):** `AuthProvider` keeps an epoch ref; every restore, identity refresh and password-change read captures it and applies its result only if the epoch is unchanged. Signing in, signing out and both session endings bump it. `auth-hardening.test.tsx` holds a restore open across a successful sign-in and asserts the late result is ignored.
 
-#### S3 — `unreachable` is a terminal trap · High · Open
+#### S3 — `unreachable` is a terminal trap · High · Done
 
 - **Where:** `auth.tsx:58-84`; `BackendUnreachable.tsx`.
 - **Trigger:** cold load while the backend is down, or a 5xx on `/me`.
@@ -262,8 +264,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** a user whose backend is briefly down is stranded with no way to reach the login form or another account; the token is retained but unusable.
 - **Fix sketch:** add a "Sign out" exit and an online/visibility retry; keep Retry.
 - **Done when:** `unreachable` can reach `unauthenticated` without a reload.
+- **Resolved (M2d, 2026-12-05):** the plate gained a Sign out button, and the provider retries on its own: bounded backoff from `retryDelayMs` (10 s doubling to a 30 s cap), immediate retry on `online` and on the tab becoming visible. `auth-hardening.test.tsx` drives a failed restore through the timer to a resumed session.
 
-#### S4 — Failed sign-in leaves the previous user and token · Medium · Open
+#### S4 — Failed sign-in leaves the previous user and token · Medium · Done
 
 - **Where:** `auth.tsx:141-144`; `/login` is outside `RequireAuth` (`router.tsx`).
 - **Trigger:** a signed-in user opens `/login`; a sign-in attempt fails.
@@ -271,8 +274,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** an inconsistent session state (unauthenticated with identity); a route guard may still see a stale user on the next render.
 - **Fix sketch:** clear the previous identity on any sign-in attempt; make `/login` terminal for authenticated users.
 - **Done when:** signing in from an existing session cannot leave a partial identity.
+- **Resolved (M2d, 2026-12-05):** a sign-in attempt clears the cached identity before it starts and clears the stored token when it fails, and `Login` now redirects an authenticated Account to its return path instead of rendering a second identity over the first. `auth-hardening.test.tsx` asserts the failed attempt leaves no user.
 
-#### S5 — Sign-out is local only · Medium · Open
+#### S5 — Sign-out is local only · Medium · Done
 
 - **Where:** `auth.tsx` sign-out; `auth-login.ts:148-165` implements logout but the SPA never calls it; no `queryClient.clear()` anywhere.
 - **Trigger:** sign out, then sign in as another Account.
@@ -280,8 +284,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** cross-account data bleed for 30 s–5 min; a deactivated Account's cached data remains visible; the server session stays alive.
 - **Fix sketch:** call `POST /api/auth/logout`, cancel in-flight queries, clear the query client and all stores on sign-out and on `ACCOUNT_DEACTIVATED`.
 - **Done when:** after sign-out, no prior Account's data can be read from a store or the cache.
+- **Resolved (M2d, 2026-12-05):** `signOut` calls `POST /api/auth/logout` with the token being discarded, then `clearClientState()` cancels and clears the Query client, clears the overview cache and resets the plotting, detour and restriction stores. The `ACCOUNT_DEACTIVATED` ending clears the same state. `auth-hardening.test.tsx` seeds a query and the plotting store, signs out, and asserts both are gone.
 
-#### S6 — Capabilities freeze until reload · Medium · Open
+#### S6 — Capabilities freeze until reload · Medium · Done
 
 - **Where:** `lib/capabilities.ts`; `useCapabilities` over the cached `user`; global `refetchOnWindowFocus: false` (`lib/queryClient.ts:3-11`).
 - **Trigger:** a Role or Permission change made by another admin while the SPA is open.
@@ -289,8 +294,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** confusing refusal loop with a futile Retry; a demoted admin can still open Accounts.
 - **Fix sketch:** refetch `/me` on focus and on a bare `403`; classify `403` separately from connectivity.
 - **Done when:** a permission change is reflected within one focus cycle, and `403` is not shown as "backend unreachable".
+- **Resolved (M2d, 2026-12-05):** the provider re-reads `/me` on window focus or tab visibility (throttled to once per 30 s), and a bare `403 FORBIDDEN` emits a permission-change event that triggers the same refresh instead of a connectivity classification. `auth-transport.test.ts` asserts the event and token survival; `auth-hardening.test.tsx` asserts the focus refresh replaces the identity.
 
-#### S7 — Session flags overwrite each other · Medium · Open
+#### S7 — Session flags overwrite each other · Medium · Done
 
 - **Where:** `auth.tsx:96-131`.
 - **Trigger:** a `401` and `ACCOUNT_DEACTIVATED` arrive close together.
@@ -298,8 +304,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the login plate can give the wrong explanation (expired instead of revoked).
 - **Fix sketch:** model the cause as one enum (`none | expired | revoked`).
 - **Done when:** a simultaneous expiry and revocation has a deterministic, tested precedence.
+- **Resolved (M2d, 2026-12-05):** one `EndReason` value (`none | expired | revoked`) is the state of record; `sessionExpired` and `accessRevoked` are derived from it for existing consumers, so they cannot disagree. `auth-hardening.test.tsx` emits both endings in sequence and asserts the enum and both projections.
 
-#### S8 — Mid-session backend failure is invisible · Low · Open
+#### S8 — Mid-session backend failure is invisible · Low · Done
 
 - **Where:** `useOnline.ts`, `ConnectionBanner.tsx`; `/me` refresh failures are swallowed.
 - **Trigger:** backend 5xx while online.
@@ -307,6 +314,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** actions fail with individual toasts; the user cannot tell the system is degraded.
 - **Fix sketch:** derive a degraded state from recent request failures, not just the browser flag.
 - **Done when:** a 5xx burst surfaces a persistent, dismissible notice.
+- **Resolved (M2d, 2026-12-05):** the API interceptors report transport failures and successes into `lib/requestHealth.ts`; `RequestFailureBanner` is mounted at the app root and shows a dismissible degraded notice until the next successful response. `auth-transport.test.ts` raises it on a 5xx, clears it on success, and proves a `401` does not raise it.
 
 ### 4.2 Navigation and workspace view (N)
 
@@ -904,3 +912,4 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact                                                                                                             |
 | 2026-12-05 | W5, W6, W8, W9, W12, D1, D2, R4, R5 Done: one Direction Version governs base, detours and restrictions; base frozen at seed/restore; clean merge continues; undo cannot cross it; stale ranges stay visible            |
 | 2026-12-05 | N1, N2, N3, N4, N5, D5 Done: New Route and foreign-draft restore are guarded; one confirm navigates once; the URL mirrors the open Route with guarded Back; focus is restored; a Route switch closes the detour editor |
+| 2026-12-05 | S1-S8 Done: token-stamped endings, session epoch, recoverable unreachable state, cleared identities, server logout with cache/store reset, focus and 403 identity refresh, one end reason, request-failure notice      |

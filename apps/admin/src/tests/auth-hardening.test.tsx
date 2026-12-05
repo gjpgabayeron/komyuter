@@ -1,0 +1,244 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
+import { AuthProvider, useAuth } from "@/features/auth/auth";
+import { ApiError, clearStoredToken, setStoredToken } from "@/lib/api";
+import { queryClient } from "@/lib/queryClient";
+import { usePlottingStore } from "@/lib/plottingStore";
+import { useDetourStore } from "@/features/detours/detourStore";
+import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import {
+  emitAccessRevoked,
+  emitSessionExpired,
+} from "@/features/auth/authEvents";
+
+const mocks = vi.hoisted(() => {
+  const user = (id: string, name: string) => ({
+    id,
+    email: `${id}@komyuter.ph`,
+    name,
+    role: { roleId: "role-1", name: "Administrator" },
+    isSuperAdmin: false,
+    permissions: [],
+    mustChangePassword: false,
+  });
+  return {
+    login: vi.fn(),
+    me: vi.fn(),
+    logout: vi.fn(),
+    changePassword: vi.fn(),
+    userA: user("user-a", "Ana"),
+    userB: user("user-b", "Ben"),
+  };
+});
+
+vi.mock("@/features/auth/api", () => ({
+  login: mocks.login,
+  me: mocks.me,
+  logout: mocks.logout,
+  changePassword: mocks.changePassword,
+}));
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function Probe(): ReactNode {
+  const auth = useAuth();
+  return (
+    <div
+      data-testid="auth-probe"
+      data-status={auth.status}
+      data-end-reason={auth.endReason}
+      data-user={auth.user?.id ?? ""}
+      data-expired={String(auth.sessionExpired)}
+      data-revoked={String(auth.accessRevoked)}
+    >
+      <button
+        data-testid="sign-in"
+        onClick={() => void auth.signIn("a@b.ph", "secret").catch(() => {})}
+      >
+        Sign in
+      </button>
+      <button data-testid="sign-out" onClick={auth.signOut}>
+        Sign out
+      </button>
+    </div>
+  );
+}
+
+function renderAuth(): void {
+  render(
+    <AuthProvider>
+      <Probe />
+    </AuthProvider>,
+  );
+}
+
+beforeEach(() => {
+  mocks.login.mockReset();
+  mocks.me.mockReset();
+  mocks.logout.mockReset();
+  mocks.changePassword.mockReset();
+  mocks.logout.mockResolvedValue(undefined);
+  clearStoredToken();
+  queryClient.clear();
+  usePlottingStore.getState().reset();
+  useDetourStore.getState().close();
+  useRestrictionStore.getState().reset();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("Session lifecycle hardening (S2, S4, S7)", () => {
+  it("does not let a late restore overwrite a fresh sign-in (S2)", async () => {
+    setStoredToken("token-1");
+    const restore = deferred<unknown>();
+    mocks.me.mockReturnValueOnce(restore.promise);
+    mocks.login.mockResolvedValue(mocks.userB);
+
+    renderAuth();
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.status).toBe("loading");
+
+    fireEvent.click(screen.getByTestId("sign-in"));
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.status).toBe(
+      "authenticated",
+    );
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("user-b");
+
+    restore.resolve(mocks.userA);
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("user-b");
+  });
+
+  it("clears the previous identity when a sign-in attempt fails (S4)", async () => {
+    setStoredToken("token-1");
+    mocks.me.mockResolvedValue(mocks.userA);
+    mocks.login.mockRejectedValue(
+      new ApiError("UNAUTHORIZED", "Bad login", 401),
+    );
+
+    renderAuth();
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("user-a");
+
+    fireEvent.click(screen.getByTestId("sign-in"));
+    await flush();
+
+    expect(screen.getByTestId("auth-probe").dataset.status).toBe(
+      "unauthenticated",
+    );
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("");
+  });
+
+  it("records one end reason instead of two flags (S7)", async () => {
+    setStoredToken("token-1");
+    mocks.me.mockResolvedValue(mocks.userA);
+    renderAuth();
+    await flush();
+
+    act(() => emitSessionExpired());
+    expect(screen.getByTestId("auth-probe").dataset.endReason).toBe("expired");
+    expect(screen.getByTestId("auth-probe").dataset.revoked).toBe("false");
+
+    act(() => emitAccessRevoked());
+    expect(screen.getByTestId("auth-probe").dataset.endReason).toBe("revoked");
+    expect(screen.getByTestId("auth-probe").dataset.expired).toBe("false");
+  });
+});
+
+describe("Unreachable recovery (S3)", () => {
+  it("retries on its own and resumes the session", async () => {
+    vi.useFakeTimers();
+    setStoredToken("token-1");
+    mocks.me
+      .mockRejectedValueOnce(
+        new ApiError("NETWORK", "Cannot reach the server."),
+      )
+      .mockResolvedValueOnce(mocks.userA);
+
+    renderAuth();
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.status).toBe("unreachable");
+
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId("auth-probe").dataset.status).toBe(
+      "authenticated",
+    );
+  });
+});
+
+describe("Identity freshness (S6)", () => {
+  it("re-reads /me when the window regains focus", async () => {
+    setStoredToken("token-1");
+    mocks.me
+      .mockResolvedValueOnce(mocks.userA)
+      .mockResolvedValueOnce(mocks.userB);
+
+    renderAuth();
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("user-a");
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await flush();
+
+    expect(mocks.me).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("user-b");
+  });
+});
+
+describe("Sign-out clears client state (S5)", () => {
+  it("ends the provider session, calls logout and drops cached data", async () => {
+    setStoredToken("token-1");
+    mocks.me.mockResolvedValue(mocks.userA);
+    queryClient.setQueryData(["private"], { secret: true });
+    usePlottingStore.setState({ routeId: "route-a" });
+
+    renderAuth();
+    await flush();
+
+    fireEvent.click(screen.getByTestId("sign-out"));
+    await flush();
+
+    expect(mocks.logout).toHaveBeenCalledWith("token-1");
+    expect(screen.getByTestId("auth-probe").dataset.status).toBe(
+      "unauthenticated",
+    );
+    expect(queryClient.getQueryData(["private"])).toBeUndefined();
+    expect(usePlottingStore.getState().routeId).toBeNull();
+    expect(localStorage.getItem("komyuter.admin.token")).toBeNull();
+  });
+});

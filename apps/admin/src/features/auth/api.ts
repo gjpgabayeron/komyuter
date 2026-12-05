@@ -31,6 +31,21 @@ interface LoginResponse {
   };
 }
 
+/**
+ * Ends the identity provider's session for the token being discarded (S5).
+ * The token is passed explicitly because the SPA clears its stored copy at the
+ * same moment; without it, the logout request would arrive unauthenticated and
+ * the server-side session would outlive the sign-out.
+ */
+export async function logout(token: string | null): Promise<void> {
+  if (!token) return;
+  await api.post(
+    "/api/auth/logout",
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+}
+
 export async function login(
   email: string,
   password: string,

@@ -1,11 +1,17 @@
 import axios from "axios";
+import type { InternalAxiosRequestConfig } from "axios";
 import {
   classifyAuthFailure,
   emitAccessRevoked,
   emitPasswordChangeRequired,
+  emitPermissionChanged,
   emitSessionExpired,
 } from "@/features/auth/authEvents";
 import { saveReturnPath } from "@/features/auth/redirect";
+import {
+  reportRequestFailure,
+  reportRequestSuccess,
+} from "@/lib/requestHealth";
 
 export const AUTH_TOKEN_KEY = "komyuter.admin.token";
 
@@ -28,6 +34,17 @@ export class ApiError extends Error {
     this.status = status;
     this.currentVersion = currentVersion;
   }
+}
+
+/**
+ * The token a request actually went out with (S1).
+ *
+ * A 401 must only end the session it belongs to. Without the stamp, a request
+ * sent with the pre-password-change token could land after the change and
+ * clear the fresh token it never used.
+ */
+interface TokenStampedConfig extends InternalAxiosRequestConfig {
+  authToken?: string | null;
 }
 
 export function getStoredToken(): string | null {
@@ -53,14 +70,18 @@ export const api = axios.create({
 
 api.interceptors.request.use((config) => {
   const token = getStoredToken();
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+  (config as TokenStampedConfig).authToken = token;
+  // An explicit header wins: sign-out sends the token it is ending even though
+  // the stored token is already gone (S5).
+  if (token && !config.headers.has("Authorization")) {
+    config.headers.set("Authorization", `Bearer ${token}`);
   }
   return config;
 });
 
 api.interceptors.response.use(
   (response) => {
+    reportRequestSuccess();
     const body = response.data;
     if (body && typeof body === "object" && "success" in body) {
       if (body.success === true) {
@@ -78,12 +99,19 @@ api.interceptors.response.use(
     return response;
   },
   (error) => {
+    if (axios.isCancel(error)) {
+      return Promise.reject(error);
+    }
     const status = error.response?.status;
     const body = error.response?.data;
     const envelopeCode =
       body && typeof body === "object" && "success" in body
         ? (body as { error?: { code?: string } }).error?.code
         : undefined;
+
+    if (status === undefined || status >= 500) {
+      reportRequestFailure();
+    }
 
     // The three ways a session ends are told apart here, once: a Deactivated
     // Account (403 ACCOUNT_DEACTIVATED) is access revoked — the token is
@@ -94,19 +122,29 @@ api.interceptors.response.use(
     // so the token is KEPT and the change screen is opened instead. Login
     // failures are none of them: they render the ordinary "invalid credentials"
     // message.
+    const stamped = (error.config as TokenStampedConfig | undefined)?.authToken;
+    const tokenMatches = stamped === getStoredToken();
     if (!isLoginRequest(error.config?.url)) {
       const failure = classifyAuthFailure(status, envelopeCode);
-      if (failure === "access-revoked") {
+      if (failure === "access-revoked" && tokenMatches) {
         clearStoredToken();
         emitAccessRevoked();
-      } else if (failure === "password-change-required") {
+      } else if (failure === "password-change-required" && tokenMatches) {
         emitPasswordChangeRequired();
-      } else if (failure === "session-expired") {
+      } else if (failure === "session-expired" && tokenMatches) {
         // Remember where the user was so a fresh sign-in can drop them back
         // (survives a full reload, unlike location.state).
         saveReturnPath(currentPath());
         clearStoredToken();
         emitSessionExpired();
+      } else if (
+        status === 403 &&
+        envelopeCode !== "ACCOUNT_DEACTIVATED" &&
+        envelopeCode !== "PASSWORD_CHANGE_REQUIRED"
+      ) {
+        // A bare 403 means the cached Permissions are stale (S6). Ask the
+        // identity layer to re-read them; it is not a connectivity failure.
+        emitPermissionChanged();
       }
     }
     if (body && body.success === false) {
@@ -125,9 +163,6 @@ api.interceptors.response.use(
       return Promise.reject(
         new ApiError("UNAUTHORIZED", "Invalid or expired token", status),
       );
-    }
-    if (axios.isCancel(error)) {
-      return Promise.reject(error);
     }
     return Promise.reject(
       new ApiError("NETWORK", "Cannot reach the server.", status),
