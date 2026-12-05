@@ -24,6 +24,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { toast } from "sonner";
 import { QueryError } from "@/components/shared/QueryError";
 import { cn } from "@/lib/utils";
 import { filterDetours, filterRoutes } from "@/lib/headerSearch";
@@ -490,13 +491,23 @@ function BranchSwitcher({
                         <DropdownMenuItem
                           onClick={() => {
                             if (!direction) return;
-                            void updateMutation.mutateAsync({
-                              detourId: detour.detour_id,
-                              patch: {
-                                is_active: !detour.is_active,
-                                base_version: direction.version,
-                              },
-                            });
+                            void updateMutation
+                              .mutateAsync({
+                                detourId: detour.detour_id,
+                                patch: {
+                                  is_active: !detour.is_active,
+                                  base_version: direction.version,
+                                },
+                              })
+                              .catch((error: unknown) => {
+                                // X2: the update mutation no longer toasts, so
+                                // this direct caller owns the message.
+                                toast.error(
+                                  error instanceof Error
+                                    ? error.message
+                                    : "The alternative route could not be updated.",
+                                );
+                              });
                           }}
                         >
                           {detour.is_active ? "Deactivate" : "Activate"}

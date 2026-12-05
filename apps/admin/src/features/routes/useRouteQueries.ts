@@ -6,7 +6,6 @@ import {
 } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
-import { ApiError } from "@/lib/api";
 import { fareConfigKeys, routeKeys } from "@/lib/queryKeys";
 import {
   readOverviewCache,
@@ -195,9 +194,8 @@ export function useUpdateRouteMutation(routeId: string) {
       void queryClient.invalidateQueries({ queryKey: fareConfigKeys.all });
       toast.success("Route updated.");
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    // X2: the workspace save owns the failure message; a hook-level toast here
+    // duplicated it with different wording.
   });
 }
 
@@ -213,16 +211,7 @@ export function useSaveDirectionMutation(routeId: string) {
       // A direction write changes the polyline the overview draws.
       refreshOverviewCache(queryClient, routeKeys.overview);
     },
-    onError: (error: Error) => {
-      // A save conflict surfaces as an inline banner, not a toast; a stale base
-      // is a Save Conflict too, and the resolver owns the message (M2c).
-      if (
-        error instanceof ApiError &&
-        (error.code === "CONFLICT" || error.code === "VERSION_CONFLICT")
-      )
-        return;
-      toast.error(error.message);
-    },
+    // X2: the workspace save owns every failure (conflict plate or one toast).
   });
 }
 
@@ -237,14 +226,6 @@ export function useReplaceDirectionMutation(directionId: string) {
       patchRouteFromSave(queryClient, result);
       // A direction write changes the polyline the overview draws.
       refreshOverviewCache(queryClient, routeKeys.overview);
-    },
-    onError: (error: Error) => {
-      if (
-        error instanceof ApiError &&
-        (error.code === "CONFLICT" || error.code === "VERSION_CONFLICT")
-      )
-        return;
-      toast.error(error.message);
     },
   });
 }
@@ -271,9 +252,7 @@ export function useCreateDetourMutation(directionId: string) {
       });
       toast.success("Detour saved.");
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    // X2: the detour editor shows the refusal inline; the hook stays quiet.
   });
 }
 
@@ -289,9 +268,8 @@ export function useUpdateDetourMutation(directionId: string) {
       });
       toast.success("Detour updated.");
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    // X2: the detour editor owns the refusal (inline) and the RouteHeader
+    // toggle decides its own message.
   });
 }
 
@@ -343,9 +321,7 @@ export function useCreateRestrictionMutation(directionId: string) {
       });
       toast.success("Restriction saved.");
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    // X2: the restriction editor shows the refusal inline.
   });
 }
 
@@ -363,9 +339,7 @@ export function useUpdateRestrictionMutation(directionId: string) {
       });
       toast.success("Restriction updated.");
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    // X2: the restriction editor shows the refusal inline.
   });
 }
 

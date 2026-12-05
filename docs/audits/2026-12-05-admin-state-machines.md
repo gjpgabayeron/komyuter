@@ -146,7 +146,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | P4  | Low      | Done   | Camera producers are unarbitrated                             | Search/map    |
 | P5  | Low      | Done   | Overview cache and gate edge cases                            | Search/map    |
 | X1  | Medium   | Done   | Query failures have no surface                                | Cross-cutting |
-| X2  | Low      | Open   | Duplicate error toasts                                        | Cross-cutting |
+| X2  | Low      | Done   | Duplicate error toasts                                        | Cross-cutting |
 | X3  | Low      | Open   | No error boundary                                             | Cross-cutting |
 | X4  | Low      | Done   | `ADMIN.md` §11 item 10 contradicts the code                   | Documentation |
 
@@ -848,7 +848,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** no query failure is rendered as an empty list.
 - **Resolved (M2d, 2026-12-05):** new `components/shared/QueryError.tsx` (role=alert, optional description, Retry) is now the one failure surface. Wired into the Route switcher (a failed routes query no longer reads "No routes match"), the Branch switcher (failed directions and detours lists, with the empty copy reserved for a successful empty result), the Restrictions list (the old bare paragraph gained Retry), the New Route dialog (a failed fare-config query no longer claims "No fare config exists" and blocks Create until Retry), and the focus plate's stop count. `tests/queryError.test.tsx` covers the alert and Retry; the admin suite stays green (63 files / 667 tests).
 
-#### X2 — Duplicate error toasts · Low · Open
+#### X2 — Duplicate error toasts · Low · Done
 
 - **Where:** mutation `onError` plus the save-catch toast; restriction inline error plus toast.
 - **Trigger:** any refused save.
@@ -856,6 +856,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** noise; the more precise message can be the one that disappears first.
 - **Fix sketch:** one owner per error surface.
 - **Done when:** one failure yields one message.
+- **Resolved (M2d, 2026-12-05):** one owner per surface. The route metadata, direction save/replace, detour create/update and restriction create/update mutations no longer toast on error — the workspace save (conflict plate or one toast), the detour editor (`lastError`) and the restriction editor (`lastError`) report instead. The direct detour activation toggle in the Route header now owns its message explicitly, because its mutation is quiet. Destructive and standalone mutations (create/delete route, delete detour, deactivate restriction, fares, accounts) keep their hook toast, since no editor is on screen. `tests/errorSurface.test.tsx` pins both halves: the save-owned mutation stays silent, the direct delete still toasts once.
 
 #### X3 — No error boundary · Low · Open
 
@@ -990,3 +991,4 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | P4 Done: one camera queue per commit with an explicit priority; a fit waits for stops; the 3D tilt waits for the style to load                                                                                         |
 | 2026-12-05 | P5 Done: route writes drop the overview mirror; FocusPlate follows the live query; the gate reads the width floor before first paint                                                                                   |
 | 2026-12-05 | X1 Done: one QueryError surface with Retry; failed routes, directions, detours, restrictions and fare configs no longer render as empty lists                                                                          |
+| 2026-12-05 | X2 Done: one owner per failure — the save path and editors report; save-path mutations stopped toasting over them                                                                                                      |
