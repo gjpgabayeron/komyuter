@@ -172,7 +172,8 @@ export interface HarnessOptions {
 }
 
 function Probe(): ReactNode {
-  const { uiState, hasRoute, showSave, saving } = useRouteWorkspace();
+  const { uiState, hasRoute, showSave, saving, saveAll, justSaved, saveHalf } =
+    useRouteWorkspace();
   return (
     <div
       data-testid="probe"
@@ -180,8 +181,164 @@ function Probe(): ReactNode {
       data-has-route={String(hasRoute)}
       data-show-save={String(showSave)}
       data-saving={String(saving)}
-    />
+      data-just-saved={String(justSaved)}
+      data-save-half={saveHalf ?? ""}
+    >
+      <button data-testid="save" onClick={() => void saveAll()}>
+        Save
+      </button>
+    </div>
   );
+}
+
+const ROUTE_ID = "11111111-1111-4111-8111-111111111111";
+const DIRECTION_ID = "22222222-2222-4222-8222-222222222222";
+
+const attribution = { userId: "user-1", name: "Ana" };
+
+/** A Route Detail with one active base Direction, as the detail query returns it. */
+export function routeDetailFixture(version = 3): RouteDetail {
+  return {
+    route_id: ROUTE_ID,
+    name: "Route One",
+    short_name: "R1",
+    color: "#118ab2",
+    is_active: true,
+    fare_config_id: null,
+    version,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+    created_by: attribution,
+    updated_by: attribution,
+    directions: [
+      {
+        direction_id: DIRECTION_ID,
+        route_id: ROUTE_ID,
+        label: "To Two",
+        base_polyline: {
+          type: "LineString",
+          coordinates: [
+            [121, 14],
+            [121.005, 14.005],
+            [121.01, 14.01],
+          ],
+        },
+        origin_stop_id: "s1",
+        destination_stop_id: "s2",
+        is_active: true,
+        version,
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+        created_by: attribution,
+        updated_by: attribution,
+        stops: [],
+      },
+    ],
+  };
+}
+
+/** The two-stop saved Direction a create/replace response answers with. */
+export function savedDirectionFixture(version = 4) {
+  const polyline = {
+    type: "LineString" as const,
+    coordinates: [
+      [121, 14],
+      [121.005, 14.005],
+      [121.01, 14.01],
+    ] as Array<[number, number]>,
+  };
+  const stops = [
+    {
+      stop_id: "s1",
+      direction_id: DIRECTION_ID,
+      name: "One",
+      stop_order: 1,
+      type: "waiting_area",
+      location: { type: "Point", coordinates: [121, 14] },
+      is_guaranteed_service: true,
+      landmark_hint: null,
+      notes: null,
+      created_by: attribution,
+      updated_by: attribution,
+    },
+    {
+      stop_id: "s2",
+      direction_id: DIRECTION_ID,
+      name: "Two edited",
+      stop_order: 2,
+      type: "waiting_area",
+      location: { type: "Point", coordinates: [121.01, 14.01] },
+      is_guaranteed_service: true,
+      landmark_hint: null,
+      notes: null,
+      created_by: attribution,
+      updated_by: attribution,
+    },
+  ];
+  return {
+    direction_id: DIRECTION_ID,
+    route_id: ROUTE_ID,
+    label: "To Two edited",
+    base_polyline: polyline,
+    origin_stop_id: "s1",
+    destination_stop_id: "s2",
+    is_active: true,
+    version,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+    created_by: attribution,
+    updated_by: attribution,
+    stops,
+    return_direction: null,
+    restriction_warnings: [],
+  };
+}
+
+/**
+ * Put the store in the state the RouteList seed would produce for an open
+ * Route with one active Direction, then make it dirty through a real edit.
+ */
+export function seedDirtyDirection(): void {
+  const store = usePlottingStore.getState();
+  store.openRoute(ROUTE_ID);
+  store.setDirectionId(DIRECTION_ID);
+  store.setStops(
+    [
+      {
+        id: "s1",
+        name: "One",
+        type: "waiting_area",
+        location: [121, 14],
+      },
+      {
+        id: "s2",
+        name: "Two",
+        type: "waiting_area",
+        location: [121.01, 14.01],
+      },
+    ],
+    {
+      type: "LineString",
+      coordinates: [
+        [121, 14],
+        [121.005, 14.005],
+        [121.01, 14.01],
+      ],
+    },
+  );
+  store.captureSavedBaseline();
+  store.updateStop("s2", { name: "Two edited" });
+}
+
+/** A promise plus the handles a test needs to settle it later. */
+export function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 }
 
 /** Mount the real provider with every outside dependency stubbed. */
@@ -189,16 +346,16 @@ export function renderWorkspaceHarness(
   options: HarnessOptions = {},
 ): RenderResult {
   const path = options.path ?? "/routes";
+  const workspace = (children?: ReactNode) => (
+    <RouteWorkspaceProvider>{children ?? <Probe />}</RouteWorkspaceProvider>
+  );
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
+        <Route path="/routes" element={workspace(options.children)} />
         <Route
-          path="/routes/*"
-          element={
-            <RouteWorkspaceProvider>
-              {options.children ?? <Probe />}
-            </RouteWorkspaceProvider>
-          }
+          path="/routes/:routeId/*"
+          element={workspace(options.children)}
         />
       </Routes>
     </MemoryRouter>,

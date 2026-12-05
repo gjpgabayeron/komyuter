@@ -143,7 +143,10 @@ interface RouteWorkspaceValue {
   restoreDraft: (entry: DraftSummary) => void;
   discardDraft: (entry: DraftSummary) => void;
   /** Which half of the save succeeded before a conflict (null when neither). */
-  saveHalf: "direction" | "metadata" | null;
+  /** Which half a conflict left unsaved: `metadata` means the Direction
+   *  itself was saved first. `null` means nothing was written, so the banner
+   *  must not claim the Direction was saved (W7). */
+  saveHalf: "metadata" | null;
   onLoadLatest: () => void;
   onDismissConflict: () => void;
 }
@@ -199,9 +202,9 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     routeExists: boolean;
     routeName: string;
   } | null>(null);
-  const [saveHalf, setSaveHalf] = useState<"direction" | "metadata" | null>(
-    null,
-  );
+  const [saveHalf, setSaveHalf] = useState<"metadata" | null>(null);
+  /** W10: one Save at a time, regardless of how the shot was fired. */
+  const saveInFlightRef = useRef(false);
   const lastChoicesRef = useRef<MergeChoices>({});
   const [justSaved, setJustSaved] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
@@ -931,6 +934,14 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     // Nothing to save without the editing Permission — the affordance is not
     // mounted, and the shortcut is inactive, so this is belt and braces.
     if (!canWriteDraft) return;
+    // W10: a second Save while one is in flight is a no-op, not a second write.
+    if (saveInFlightRef.current) return;
+    // W11: Ctrl+S on a clean workspace must not claim it just saved something.
+    if (!showSave) return;
+    saveInFlightRef.current = true;
+    // W7: only a completed Direction save may be reported as one.
+    let directionSaved = false;
+    setSaveHalf(null);
     usePlottingStore.getState().setSaving(true);
     try {
       // The universal Save owns the detour half too: validate/save the open
@@ -938,7 +949,10 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       // silently behind.
       if (useDetourStore.getState().open && !(await saveDetour())) return;
       if (restrictionDirty && !(await saveRestriction())) return;
-      if (draftDirty && !(await savePlot())) return;
+      if (draftDirty) {
+        if (!(await savePlot())) return;
+        directionSaved = true;
+      }
       const meta = usePlottingStore.getState().routeMeta;
       const current = routeQuery.data;
       if (current && meta && isRouteMetaDirty(meta, current)) {
@@ -973,16 +987,20 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         error instanceof ApiError &&
         (error.code === "CONFLICT" || error.code === "VERSION_CONFLICT")
       ) {
-        // The plotting half already saved; only the metadata half was refused.
-        setSaveHalf("direction");
+        // W7: name the half that was refused. Only a completed Direction save
+        // lets the notice say so; otherwise the generic conflict copy stands.
+        setSaveHalf(directionSaved ? "metadata" : null);
         setConflict(true);
         toast.error(
-          "Your direction was saved. The route's details changed elsewhere — your edits are still here.",
+          directionSaved
+            ? "Your direction was saved. The route's details changed elsewhere — your edits are still here."
+            : "Another Administrator edited this route. Your work is still here — adjust and save again, or load the latest.",
         );
       } else {
         toast.error(error instanceof Error ? error.message : "Save failed.");
       }
     } finally {
+      saveInFlightRef.current = false;
       usePlottingStore.getState().setSaving(false);
     }
   };

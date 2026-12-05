@@ -20,7 +20,7 @@ interface StatusBarProps {
   /** Who last wrote the Direction, when the server recorded it. */
   conflictOwner?: string | null;
   /** Which half of the save succeeded before the conflict, when known. */
-  saveHalf?: "direction" | "metadata" | null;
+  saveHalf?: "metadata" | null;
   onRestoreDraft: (entry: DraftSummary) => void;
   onDiscardDraft: (entry: DraftSummary) => void;
   onLoadLatest: () => void;
@@ -106,7 +106,7 @@ export function StatusBar({
           <span className="min-w-0 flex-1">
             <span className="text-destructive font-medium">Save conflict</span>{" "}
             <span className="text-muted-foreground">
-              {saveHalf === "direction"
+              {saveHalf === "metadata"
                 ? "Your direction was saved. The route's details changed elsewhere — your edits are still here."
                 : `${conflictOwner ?? "Another Administrator"} edited this route. Your work is still here — adjust and save again, or load the latest.`}
             </span>

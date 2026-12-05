@@ -45,6 +45,10 @@ export function clearStoredToken(): void {
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL,
   headers: { "Content-Type": "application/json" },
+  // W10: a hung request must release the workspace's save lock rather than
+  // holding it forever. The batch's total ceiling is enforced by this timeout
+  // per request; the Save affordance re-enables when the rejection lands.
+  timeout: 20_000,
 });
 
 api.interceptors.request.use((config) => {

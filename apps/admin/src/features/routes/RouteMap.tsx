@@ -120,6 +120,8 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
   }, [detourOpen, detourEntry, detourExit, polyline]);
   const openDirectionId = usePlottingStore((s) => s.directionId);
   const routeMeta = usePlottingStore((s) => s.routeMeta);
+  // W2: a save in flight freezes every map mutation (click, drag, placement).
+  const saving = usePlottingStore((s) => s.saving);
   const { data: savedDetours } = useDetoursQuery(openDirectionId);
   const { data: directions } = useDirectionsQuery(routeId);
   const { data: directionStops } = useDirectionStopsQuery(openDirectionId);
@@ -127,6 +129,9 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
     directions?.find((d) => d.direction_id === openDirectionId) ?? null;
 
   const handleMapClick = (event: { lngLat: { lng: number; lat: number } }) => {
+    // W2: the save owns the draft until it answers; a mid-save click would be
+    // overwritten by the response and silently cleared from the Draft.
+    if (saving) return;
     // A map click closes the popup but keeps the picked marker: the place the
     // search resolved to is still the answer, and a click on the map should not
     // erase it. Only the popup's own dismiss (× / `onClose`) drops the marker.
@@ -209,7 +214,8 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
     tool === "select" &&
     !readOnly &&
     !detourOpen &&
-    !restrictionEditing;
+    !restrictionEditing &&
+    !saving;
 
   // Keep a visible connecting line between stops (FR-006): the committed
   // road-snapped draft is drawn separately; before any path exists a
