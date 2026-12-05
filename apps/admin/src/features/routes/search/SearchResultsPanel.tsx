@@ -16,7 +16,7 @@ import { REVEAL_DURATION_MS } from "../workspace/motion";
 const EMPTY_VALID_COPY = "Nothing in this area. Move the map and search again.";
 
 const UNAVAILABLE_COPY: Record<
-  Exclude<PoiSearchStatus, "out_of_area" | null>,
+  Exclude<PoiSearchStatus, "out_of_area" | "no_results" | null>,
   string
 > = {
   no_token:
@@ -62,7 +62,7 @@ function panelStateOf(s: SearchSnapshot) {
 function unavailableCopy(status: PoiSearchStatus): string {
   if (status === null) return "Search is unavailable right now.";
   const copy = UNAVAILABLE_COPY[
-    status as Exclude<PoiSearchStatus, "out_of_area" | null>
+    status as Exclude<PoiSearchStatus, "out_of_area" | "no_results" | null>
   ] as string | undefined;
   return copy ?? "Search is unavailable right now.";
 }
@@ -302,7 +302,8 @@ export function SearchResultsPanel() {
           </p>
         ) : (
           view.status !== null &&
-          view.status !== "out_of_area" && (
+          view.status !== "out_of_area" &&
+          view.status !== "no_results" && (
             <p className="text-muted-foreground mt-2 px-1 text-xs">
               {unavailableCopy(view.status)}
             </p>

@@ -363,6 +363,26 @@ describe("detour store — draft persistence (US4, T031)", () => {
     expect(state.detourStops).toHaveLength(1);
     expect(state.draftOffer).toBe(false);
   });
+
+  it("restores the edited detour baseline so save takes the update path (H6)", async () => {
+    const store = openNewStore();
+    placeNodes(store);
+    await vi.waitFor(() => expect(store.getState().loop).not.toBeNull());
+    const draft = store.getState().serializeDraft();
+    expect(draft).not.toBeNull();
+    if (!draft) return;
+    draft.editDetourId = "det-1";
+    draft.editBaseline = {
+      detour_id: "det-1",
+      label: draft.label,
+    } as never;
+
+    const restored = createDetourStore(stubSnap);
+    restored.getState().restoreDraft(draft);
+
+    expect(restored.getState().editBaseline?.detour_id).toBe("det-1");
+    expect(restored.getState().editDetourId).toBe("det-1");
+  });
 });
 
 describe("detour store — M2d detour hardening (D3, D4, D6, D7)", () => {
@@ -541,5 +561,15 @@ describe("detour store — M2d re-audit (RA-19, RA-31)", () => {
     get().updateDetourStop(stopId, { name: "Corner Store A" });
 
     expect(get().past).toHaveLength(before + 1);
+  });
+
+  it("starts a fresh text history after opening another detour (M13)", () => {
+    const store = openNewStore();
+    const get = () => store.getState();
+    get().setLabel("First session");
+    get().openNew({ ...TARGET, existingDetourCount: 1 });
+    get().setLabel("Second session");
+
+    expect(get().past).toHaveLength(1);
   });
 });

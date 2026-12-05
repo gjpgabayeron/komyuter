@@ -148,13 +148,20 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
       // starts another range explicitly from the panel.
       if (tool === "add" && restriction.mode === "picking") {
         if (openDirection) {
+          const detourState = useDetourStore.getState();
+          const liveLoop =
+            detourState.open &&
+            detourState.editDetourId === restriction.detourId &&
+            detourState.loop
+              ? detourState.loop
+              : null;
           const rangeLine =
             restriction.detourId === null
               ? openDirection.base_polyline
-              : (savedDetours?.find(
+              : (liveLoop ??
+                savedDetours?.find(
                   (detour) => detour.detour_id === restriction.detourId,
                 )?.detour_polyline ??
-                useDetourStore.getState().loop ??
                 openDirection.base_polyline);
           const index = nearestVertexIndex(
             [event.lngLat.lng, event.lngLat.lat],

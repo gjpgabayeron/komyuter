@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -205,9 +206,11 @@ describe("ResetPasswordDialog", () => {
       <ResetPasswordDialog account={other} onOpenChange={onOpenChange} />,
     );
 
-    pending.resolve({ account: target, temporaryPassword: "temp-pass-3" });
-
-    await waitFor(() => expect(mocks.noop).not.toThrow());
+    await act(async () => {
+      pending.resolve({ account: target, temporaryPassword: "temp-pass-3" });
+      await pending.promise;
+      await Promise.resolve();
+    });
     expect(screen.queryByText("temp-pass-3")).toBeNull();
   });
 });

@@ -160,7 +160,9 @@ export const useRestrictionStore = create<RestrictionEditorState>(
         return {
           fromIndex: from,
           toIndex: to,
-          mode: "idle",
+          // M15: dragging the first endpoint must not end the picking mode —
+          // the operator still has to place the second point.
+          mode: from !== null && to !== null ? "idle" : state.mode,
           dirty: true,
           lastError: null,
         };

@@ -20,7 +20,7 @@ export type DetourSaveOutcome =
       /** RA-10: ranges on this detour that the loop move invalidated. */
       restrictionWarnings?: string[];
     }
-  | { ok: false };
+  | { ok: false; conflictVersion?: number };
 
 /**
  * The universal save's detour half. The right rail no longer owns a Save
@@ -49,13 +49,26 @@ export function useDetourSave() {
     useDetourStore.getState().setSaving(saving);
   }, [saving]);
 
-  const closeAfterSave = () => {
-    const direction = target?.directionId;
-    const detourId = editDetourId;
-    useDetourStore.getState().close();
-    if (!direction || !userId) return;
-    if (detourId) clearDetourDraftFor(userId, direction, detourId);
-    else clearDetourDraft(userId, direction);
+  const closeAfterSave = (expected: {
+    directionId: string;
+    detourId: string | null;
+  }) => {
+    const live = useDetourStore.getState();
+    // M18: the save may resolve after the operator opened another detour.
+    // Clear the saved draft, but never close the newer editor.
+    if (userId) {
+      if (expected.detourId) {
+        clearDetourDraftFor(userId, expected.directionId, expected.detourId);
+      } else {
+        clearDetourDraft(userId, expected.directionId);
+      }
+    }
+    if (
+      live.target?.directionId === expected.directionId &&
+      live.editDetourId === expected.detourId
+    ) {
+      live.close();
+    }
   };
 
   const buildEditPatch = (
@@ -147,7 +160,10 @@ export function useDetourSave() {
         await queryClient.invalidateQueries({
           queryKey: routeKeys.detours(target.directionId),
         });
-        closeAfterSave();
+        closeAfterSave({
+          directionId: target.directionId,
+          detourId: editDetourId,
+        });
         return {
           ok: true,
           directionVersion: saved.direction_version ?? baseVersion,
@@ -160,6 +176,13 @@ export function useDetourSave() {
           useDetourStore.getState().setDeleted(true);
           useDetourStore.getState().setLastError(null);
           return { ok: false };
+        }
+        if (
+          error instanceof ApiError &&
+          error.code === "VERSION_CONFLICT" &&
+          error.currentVersion != null
+        ) {
+          return { ok: false, conflictVersion: error.currentVersion };
         }
         setLastError(error instanceof Error ? error.message : "Save failed.");
         return { ok: false };
@@ -179,13 +202,20 @@ export function useDetourSave() {
       await queryClient.invalidateQueries({
         queryKey: routeKeys.detours(target.directionId),
       });
-      closeAfterSave();
+      closeAfterSave({ directionId: target.directionId, detourId: null });
       return {
         ok: true,
         directionVersion: saved.direction_version ?? baseVersion,
         restrictionWarnings: saved.restriction_warnings ?? [],
       };
     } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.code === "VERSION_CONFLICT" &&
+        error.currentVersion != null
+      ) {
+        return { ok: false, conflictVersion: error.currentVersion };
+      }
       setLastError(error instanceof Error ? error.message : "Save failed.");
       return { ok: false };
     }

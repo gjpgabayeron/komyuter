@@ -274,8 +274,8 @@ export function polylineSegmentLength(
  * fraction along its segment) to the EXIT POSITION. Unlike the vertex-sliced
  * polylineSegmentLength, this honours fractional projections, so entry/exit
  * snapped mid-segment never over-count the replaced arc (FR-011 exactness).
- * Callers guarantee travel order (exit after entry) beforehand; out-of-order
- * or same-position pairs return 0 defensively.
+ * A reversed pair describes the same arc in the opposite direction, so its
+ * length is the absolute span; leave invalid equal positions at 0.
  */
 export function replacedArcLengthMeters(
   line: GeoLineString,
@@ -290,21 +290,27 @@ export function replacedArcLengthMeters(
     index + 1 < coords.length
       ? coordsDistanceMeters(coords[index], coords[index + 1])
       : 0;
+  let start = entry;
+  let end = exit;
   if (
-    exit.index < entry.index ||
-    (exit.index === entry.index && exit.fraction <= entry.fraction)
+    end.index < start.index ||
+    (end.index === start.index && end.fraction <= start.fraction)
   ) {
-    return 0;
+    // M17: reversed endpoints (a drag can produce them) still span the same
+    // base arc; returning 0 understated the replaced distance.
+    start = exit;
+    end = entry;
   }
-  if (exit.index === entry.index) {
-    return (exit.fraction - entry.fraction) * segmentLength(exit.index);
+  if (end.index === start.index && end.fraction === start.fraction) return 0;
+  if (end.index === start.index) {
+    return (end.fraction - start.fraction) * segmentLength(end.index);
   }
   let meters = 0;
   // The tail of the entry's segment, the full middle segments, and the head
   // of the exit's segment.
-  meters += (1 - entry.fraction) * segmentLength(entry.index);
-  meters += polylineSegmentLength(line, entry.index + 1, exit.index);
-  meters += exit.fraction * segmentLength(exit.index);
+  meters += (1 - start.fraction) * segmentLength(start.index);
+  meters += polylineSegmentLength(line, start.index + 1, end.index);
+  meters += end.fraction * segmentLength(end.index);
   return meters;
 }
 

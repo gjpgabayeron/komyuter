@@ -144,7 +144,11 @@ export function PoiSearchBar({
     // Mapbox answered with hits, but none of them survived the scope.
     const status: PoiSearchStatus =
       warning ??
-      (scoped.length === 0 && hits.length > 0 ? "out_of_area" : null);
+      (hits.length === 0
+        ? "no_results"
+        : scoped.length === 0
+          ? "out_of_area"
+          : null);
     return { hits: scoped, status, viewport };
   };
 

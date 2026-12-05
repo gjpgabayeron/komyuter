@@ -73,7 +73,11 @@ describe("Restriction save identity (RA-18)", () => {
       is_active: true,
       direction_version: 4,
     });
-    await expect(saving).resolves.toEqual({ ok: true, directionVersion: 4 });
+    await expect(saving).resolves.toEqual({
+      ok: true,
+      directionVersion: 4,
+      restrictionId: "r-created",
+    });
 
     const after = useRestrictionStore.getState();
     expect(after.selectedId).toBeNull();

@@ -13,7 +13,6 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { AccountStatusDialog } from "./AccountStatusDialog";
-import { ResetPasswordDialog } from "./ResetPasswordDialog";
 import { useRolesQuery, useSetAccountRole } from "./queries";
 import { canResetPassword } from "./reset";
 import { assignableRoleChanges, type RoleActor } from "./roles";
@@ -29,6 +28,9 @@ interface AccountTableProps {
   accounts: AccountSummary[];
   /** The acting Account — its own row offers neither a Role change nor a status. */
   actor: RoleActor;
+  /** H8: the Reset dialog is owned by the page, not this table, so a query
+   *  error that unmounts the table cannot destroy the issued password. */
+  onResetPassword: (account: AccountSummary) => void;
 }
 
 /** Sticky header styling: keeps column labels in view while the table scrolls. */
@@ -44,17 +46,34 @@ const thClass = "bg-muted sticky top-0 z-10";
  * server would refuse. Self, the Super Admin and out-of-reach targets read as
  * inactionable rather than disappearing, so the hierarchy stays legible.
  */
-export function AccountTable({ accounts, actor }: AccountTableProps) {
+export function AccountTable({
+  accounts,
+  actor,
+  onResetPassword,
+}: AccountTableProps) {
   const [pending, setPending] = useState<{
     account: AccountSummary;
     action: AccountLifecycleAction;
   } | null>(null);
-  const [resetAccount, setResetAccount] = useState<AccountSummary | null>(null);
   const roles = useRolesQuery();
   const setRole = useSetAccountRole();
 
   return (
     <>
+      {roles.isError && (
+        <div className="border-border bg-muted mb-2 flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
+          <span>
+            Role changes are unavailable — the Role catalogue failed to load.
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void roles.refetch()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
       <Table containerClassName="max-h-[65vh] rounded-md border">
         <TableHeader>
           <TableRow>
@@ -149,7 +168,7 @@ export function AccountTable({ accounts, actor }: AccountTableProps) {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => setResetAccount(account)}
+                        onClick={() => onResetPassword(account)}
                         aria-label={`Reset password for ${account.email}`}
                       >
                         Reset password
@@ -184,14 +203,6 @@ export function AccountTable({ accounts, actor }: AccountTableProps) {
         onOpenChange={(open) => {
           if (!open) {
             setPending(null);
-          }
-        }}
-      />
-      <ResetPasswordDialog
-        account={resetAccount}
-        onOpenChange={(open) => {
-          if (!open) {
-            setResetAccount(null);
           }
         }}
       />

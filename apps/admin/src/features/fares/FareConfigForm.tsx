@@ -227,10 +227,40 @@ export function FareConfigForm({
     };
     try {
       if (config) {
-        await update.mutateAsync({
-          fareConfigId: config.fare_config_id,
-          patch: { ...shared, is_active: values.is_active },
-        });
+        // M27: send only fields the operator actually changed. Re-sending the
+        // open-time snapshot would re-steal the default (or reactivate a config
+        // another admin just deactivated) with no version precondition.
+        const patch = {
+          ...(shared.label !== config.label ? { label: shared.label } : {}),
+          ...(shared.base_fare !== Number(config.base_fare)
+            ? { base_fare: shared.base_fare }
+            : {}),
+          ...(shared.base_distance_km !== Number(config.base_distance_km)
+            ? { base_distance_km: shared.base_distance_km }
+            : {}),
+          ...(shared.rate_per_km !== Number(config.rate_per_km)
+            ? { rate_per_km: shared.rate_per_km }
+            : {}),
+          ...(shared.student_discount_pct !==
+          Number(config.student_discount_pct)
+            ? { student_discount_pct: shared.student_discount_pct }
+            : {}),
+          ...(shared.senior_discount_pct !== Number(config.senior_discount_pct)
+            ? { senior_discount_pct: shared.senior_discount_pct }
+            : {}),
+          ...(shared.is_default !== config.is_default
+            ? { is_default: shared.is_default }
+            : {}),
+          ...(values.is_active !== config.is_active
+            ? { is_active: values.is_active }
+            : {}),
+        };
+        if (Object.keys(patch).length > 0) {
+          await update.mutateAsync({
+            fareConfigId: config.fare_config_id,
+            patch,
+          });
+        }
       } else {
         const created = await create.mutateAsync(shared);
         onCreated?.(created);

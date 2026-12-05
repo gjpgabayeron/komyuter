@@ -126,6 +126,9 @@ export interface DetourDraftSnapshot extends DetourSnapshot {
   target: DetourTarget;
   /** Kept so a restored draft edits the same saved detour (not a new one). */
   editDetourId: string | null;
+  /** H6: the saved row being edited. Without it a restored edit falls into the
+   *  create path and collides with its own label. */
+  editBaseline: DetourEntity | null;
   baselineDetourCount: number;
 }
 
@@ -450,8 +453,12 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
 
       openNew: (target) => {
         snapSeq += 1;
+        // M13: coalescing belongs to one editing session; a new detour's first
+        // keystroke must create its own undo entry.
+        textHistory = null;
         set({
           ...IDLE_STATE,
+          hiddenDetourIds: get().hiddenDetourIds,
           open: true,
           target,
           baselineDetourCount: target.existingDetourCount,
@@ -464,6 +471,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         // that owns it; a preview from another Route must never be adopted.
         if (detour.direction_id !== target.directionId) return;
         snapSeq += 1;
+        textHistory = null;
         const entry = projectPointOnPolyline(
           detour.entry.coordinates,
           target.basePolyline.coordinates,
@@ -472,10 +480,19 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           detour.exit.coordinates,
           target.basePolyline.coordinates,
         );
+        // M20: the base geometry moved since this detour was saved. Do not
+        // open a waypoint editor whose missing split/merge can never validate;
+        // ask for the drifted node(s) again instead.
+        const reentryMode = !entry ? "entry" : !exit ? "exit" : "waypoint";
         set({
           ...IDLE_STATE,
+          hiddenDetourIds: get().hiddenDetourIds,
           open: true,
-          mode: "waypoint",
+          mode: reentryMode,
+          composeError:
+            reentryMode === "waypoint"
+              ? null
+              : "The route moved; place the split and merge again.",
           target,
           editDetourId: detour.detour_id,
           editBaseline: detour,
@@ -505,7 +522,8 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
 
       close: () => {
         snapSeq += 1;
-        set({ ...IDLE_STATE });
+        textHistory = null;
+        set({ ...IDLE_STATE, hiddenDetourIds: get().hiddenDetourIds });
       },
 
       handleMapClick: (click) => {
@@ -623,7 +641,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
       // Dragging the nodes re-anchors them onto the main route (the FR-023
       // gate requires entry/exit ON the base polyline).
       moveEntry: (location) => {
-        const { target, entry } = get();
+        const { target, entry, exit } = get();
         if (!target || !entry) return;
         const projected = projectPointOnPolyline(
           location,
@@ -631,13 +649,34 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           5000,
         );
         if (!projected) return;
+        // M17: a drag is a node edit too; it must not create a pair the
+        // click path would refuse.
+        if (
+          exit &&
+          (projected.index > exit.index ||
+            (projected.index === exit.index &&
+              projected.fraction >= exit.fraction))
+        ) {
+          set({
+            composeError: "The split must stay before the merge on the route.",
+          });
+          return;
+        }
+        if (
+          exit &&
+          coordsDistanceMeters(projected.coordinate, exit.coordinate) <
+            NODE_TOO_CLOSE_METERS
+        ) {
+          set({ refusal: { kind: "degenerate" }, composeError: null });
+          return;
+        }
         recordHistory();
-        set({ entry: projected, snap: projected });
+        set({ entry: projected, snap: projected, composeError: null });
         void rebuildLoop(set, get, snapFn);
       },
 
       moveExit: (location) => {
-        const { target, exit } = get();
+        const { target, entry, exit } = get();
         if (!target || !exit) return;
         const projected = projectPointOnPolyline(
           location,
@@ -645,8 +684,27 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           5000,
         );
         if (!projected) return;
+        if (
+          entry &&
+          (projected.index < entry.index ||
+            (projected.index === entry.index &&
+              projected.fraction <= entry.fraction))
+        ) {
+          set({
+            composeError: "The merge must stay after the split on the route.",
+          });
+          return;
+        }
+        if (
+          entry &&
+          coordsDistanceMeters(entry.coordinate, projected.coordinate) <
+            NODE_TOO_CLOSE_METERS
+        ) {
+          set({ refusal: { kind: "degenerate" }, composeError: null });
+          return;
+        }
         recordHistory();
-        set({ exit: projected, snap: projected });
+        set({ exit: projected, snap: projected, composeError: null });
         void rebuildLoop(set, get, snapFn);
       },
 
@@ -768,6 +826,9 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         const previous = past[past.length - 1];
         if (!previous) return;
         snapSeq += 1;
+        // M13: an undo/redo boundary ends the keystroke burst; the next edit
+        // must record its own entry rather than coalesce across the boundary.
+        textHistory = null;
         const merged = { ...get(), ...previous };
         set({
           past: past.slice(0, -1),
@@ -786,6 +847,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         const next = future[future.length - 1];
         if (!next) return;
         snapSeq += 1;
+        textHistory = null;
         const merged = { ...get(), ...next };
         set({
           past: [...past, toSnapshot(get())],
@@ -799,11 +861,18 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
       canRedo: () => get().future.length > 0,
 
       serializeDraft: () => {
-        const { target, open, editDetourId, baselineDetourCount } = get();
+        const {
+          target,
+          open,
+          editDetourId,
+          editBaseline,
+          baselineDetourCount,
+        } = get();
         if (!target || !open) return null;
         return {
           target,
           editDetourId,
+          editBaseline,
           baselineDetourCount,
           ...toSnapshot(get()),
         };
@@ -826,6 +895,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           isActive: draft.isActive ?? true,
           additionalDistanceMeters: draft.additionalDistanceMeters,
           editDetourId: draft.editDetourId,
+          editBaseline: draft.editBaseline ?? null,
           baselineDetourCount: draft.baselineDetourCount,
           draftOffer: false,
           touched: true,

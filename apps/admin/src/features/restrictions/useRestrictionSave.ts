@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { usePlottingStore } from "@/lib/plottingStore";
+import { ApiError } from "@/lib/api";
 import {
   useCreateRestrictionMutation,
   useUpdateRestrictionMutation,
@@ -13,7 +14,8 @@ import { useRestrictionStore } from "./restrictionStore";
  * row and clears the dirty flag.
  */
 export type RestrictionSaveOutcome =
-  { ok: true; directionVersion: number } | { ok: false };
+  | { ok: true; directionVersion: number; restrictionId?: string }
+  | { ok: false; conflictVersion?: number };
 
 export function useRestrictionSave() {
   const directionId = usePlottingStore((s) => s.directionId);
@@ -61,6 +63,8 @@ export function useRestrictionSave() {
       kind,
       detour_id: detourId,
       note: note.trim() === "" ? null : note.trim(),
+      // M11: the create path must carry the switch too, not only update.
+      is_active: isActive,
     };
     // R5 / RA-18: a save that lands after the operator moved on must not
     // overwrite the newer draft. Compare the whole draft identity, not just the
@@ -73,6 +77,7 @@ export function useRestrictionSave() {
       kind,
       detourId,
       note,
+      isActive,
     };
     const stillSameDraft = () => {
       const live = useRestrictionStore.getState();
@@ -83,7 +88,8 @@ export function useRestrictionSave() {
         live.toIndex === savingDraft.toIndex &&
         live.kind === savingDraft.kind &&
         live.detourId === savingDraft.detourId &&
-        live.note === savingDraft.note
+        live.note === savingDraft.note &&
+        live.isActive === savingDraft.isActive
       );
     };
     setLastError(null);
@@ -91,7 +97,7 @@ export function useRestrictionSave() {
       const saved = selectedId
         ? await updateMutation.mutateAsync({
             restrictionId: selectedId,
-            patch: { ...payload, is_active: isActive },
+            patch: payload,
           })
         : await createMutation.mutateAsync(payload);
       if (stillSameDraft()) {
@@ -100,11 +106,21 @@ export function useRestrictionSave() {
       return {
         ok: true,
         directionVersion: saved.direction_version ?? baseVersion,
+        restrictionId: saved.restriction_id,
       };
     } catch (error) {
-      setLastError(
-        error instanceof Error ? error.message : "Restriction save failed.",
-      );
+      if (
+        error instanceof ApiError &&
+        error.code === "VERSION_CONFLICT" &&
+        error.currentVersion != null
+      ) {
+        return { ok: false, conflictVersion: error.currentVersion };
+      }
+      if (stillSameDraft()) {
+        setLastError(
+          error instanceof Error ? error.message : "Restriction save failed.",
+        );
+      }
       return { ok: false };
     }
   };

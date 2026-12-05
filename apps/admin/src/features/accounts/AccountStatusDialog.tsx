@@ -44,14 +44,22 @@ export function AccountStatusDialog({
         userId: account.userId,
         isActive: !deactivating,
       });
+      onOpenChange(false);
     } catch {
-      // Error toast is handled by the mutation's onError.
+      // M31: keep the dialog open on a refusal; the mutation toast explains
+      // why, and the operator can cancel deliberately.
     }
-    onOpenChange(false);
+  };
+
+  // M29: a pending destructive request must not be dismissible — the write
+  // still lands, and a late resolution would close a newer dialog.
+  const handleOpenChange = (next: boolean) => {
+    if (!next && pending) return;
+    onOpenChange(next);
   };
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
@@ -65,7 +73,7 @@ export function AccountStatusDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
           <Button

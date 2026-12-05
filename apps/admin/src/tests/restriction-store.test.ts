@@ -130,6 +130,20 @@ describe("restriction editor — M2d hardening (R1, R2, R3)", () => {
     expect(store.getState().toIndex).toBe(5);
   });
 
+  it("keeps picking after the first draft endpoint is dragged (M15)", () => {
+    const store = useRestrictionStore;
+    store.getState().enter();
+    store.getState().startNew();
+    store.getState().pick(3);
+    expect(store.getState().mode).toBe("picking");
+
+    store.getState().moveEndpoint("start", 4);
+
+    expect(store.getState().mode).toBe("picking");
+    expect(store.getState().fromIndex).toBe(4);
+    expect(store.getState().toIndex).toBeNull();
+  });
+
   it("never begins a new range from a map pick after completion (R2)", () => {
     const store = useRestrictionStore;
     store.getState().enter();

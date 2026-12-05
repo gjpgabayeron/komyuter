@@ -87,7 +87,11 @@ describe("restriction save selection ownership (R5)", () => {
       await pending;
     });
 
-    expect(await pending).toEqual({ ok: true, directionVersion: 7 });
+    expect(await pending).toEqual({
+      ok: true,
+      directionVersion: 7,
+      restrictionId: "r1",
+    });
     expect(useRestrictionStore.getState().selectedId).toBe("r2");
     expect(useRestrictionStore.getState().note).toBe("");
     expect(mocks.update).toHaveBeenCalledTimes(1);
