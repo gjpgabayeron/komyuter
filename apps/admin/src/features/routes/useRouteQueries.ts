@@ -210,6 +210,11 @@ export function useSaveDirectionMutation(routeId: string) {
       patchRouteFromSave(queryClient, result);
       // A direction write changes the polyline the overview draws.
       refreshOverviewCache(queryClient, routeKeys.overview);
+      // RA-02: the branch switcher and the restriction picker read this list
+      // (geometry + version). A save that left it cached showed the old path.
+      void queryClient.invalidateQueries({
+        queryKey: routeKeys.directions(result.route_id),
+      });
     },
     // X2: the workspace save owns every failure (conflict plate or one toast).
   });
@@ -226,6 +231,10 @@ export function useReplaceDirectionMutation(directionId: string) {
       patchRouteFromSave(queryClient, result);
       // A direction write changes the polyline the overview draws.
       refreshOverviewCache(queryClient, routeKeys.overview);
+      // RA-02: same list, same staleness — see useSaveDirectionMutation.
+      void queryClient.invalidateQueries({
+        queryKey: routeKeys.directions(result.route_id),
+      });
     },
   });
 }

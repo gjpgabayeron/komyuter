@@ -161,7 +161,8 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
         store.setStops(toDraftStops(base.stops), base.base_polyline);
         store.setPolyline(base.base_polyline);
         // The loaded route is the saved baseline — undo back to it hides Save.
-        store.captureSavedBaseline();
+        // RA-01: the version travels with the content, never from a later fetch.
+        store.captureSavedBaseline(base.version);
         store.requestFit();
         usePlottingStore.setState({ seedSource: "detail" });
       }

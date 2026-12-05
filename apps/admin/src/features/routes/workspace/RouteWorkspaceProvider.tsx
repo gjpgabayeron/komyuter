@@ -377,10 +377,9 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         if (state.savedBaseline && baseSeedKeyRef.current !== seedKey) {
           baseSeedKeyRef.current = seedKey;
           baseRef.current = {
-            version:
-              routeQuery.data?.directions.find(
-                (d) => d.direction_id === state.directionId,
-              )?.version ?? 0,
+            // RA-01: the baseline carries its own version. Reading the live
+            // query here could pair a refetched version with older content.
+            version: state.savedBaseline.version ?? 0,
             stops: state.savedBaseline.stops,
             polyline: state.savedBaseline.polyline,
             routeMeta: baseMetaRef.current,
@@ -425,7 +424,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       writer.flush();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canWriteDraft, userId, routeQuery.data]);
+  }, [canWriteDraft, userId]);
 
   // Offer this Account's Drafts once the route and capabilities are known.
   useEffect(() => {
@@ -851,7 +850,9 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.restrictions(result.direction_id),
       });
-      store.captureSavedBaseline();
+      // RA-01: the version and the content are captured together, so a later
+      // refetch cannot pair one with the other.
+      store.captureSavedBaseline(result.version);
       store.setSnap({
         status: "idle",
         polyline: null,
@@ -945,6 +946,10 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     baseMetaRef.current = routeMeta;
     baseSeedKeyRef.current = `${routeId}/${base.direction_id}`;
     queryClient.setQueryData(routeKeys.detail(routeId), detail);
+    // RA-02: the loaded Direction's geometry/version changed for every reader.
+    void queryClient.invalidateQueries({
+      queryKey: routeKeys.directions(routeId),
+    });
     if (userId) clearDraft(userId, routeId, base.direction_id);
     draftWriterRef.current?.cancel();
 
@@ -952,7 +957,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     store.setDirectionId(base.direction_id);
     store.setStops(toDraftStops(base.stops), base.base_polyline);
     store.setPolyline(base.base_polyline);
-    store.captureSavedBaseline();
+    store.captureSavedBaseline(base.version);
     store.clearHistory();
     store.setRouteMeta(routeMeta);
     store.setConflictPreview(null);

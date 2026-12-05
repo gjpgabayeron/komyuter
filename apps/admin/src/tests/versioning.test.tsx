@@ -168,6 +168,53 @@ describe("Direction Version threading (WP7)", () => {
     });
   });
 
+  // RA-01: the seed and the version must be one tuple. A refetch that lands
+  // after the seed but before the first edit must not pair its new version
+  // with the old content (which would CAS over the other admin's work).
+  it("keeps the seeded version when a refetch lands before the first edit (RA-01)", async () => {
+    workspaceMocks().routeQuery.data = routeDetailFixture(5);
+    renderWorkspaceHarness({ path: ROUTE_PATH });
+    act(() => {
+      const store = usePlottingStore.getState();
+      store.openRoute(ROUTE_ID);
+      store.setDirectionId(DIRECTION_ID);
+      store.setStops(
+        [
+          { id: "s1", name: "One", type: "waiting_area", location: [121, 14] },
+          {
+            id: "s2",
+            name: "Two",
+            type: "waiting_area",
+            location: [121.01, 14.01],
+          },
+        ],
+        {
+          type: "LineString",
+          coordinates: [
+            [121, 14],
+            [121.005, 14.005],
+            [121.01, 14.01],
+          ],
+        },
+      );
+      store.captureSavedBaseline(5);
+    });
+    // The background refetch lands with a much newer version...
+    workspaceMocks().routeQuery.data = routeDetailFixture(99);
+    // ...and only then does the first edit happen.
+    act(() => usePlottingStore.getState().updateStop("s2", { name: "edited" }));
+    workspaceMocks().replaceDirection.mockResolvedValue(
+      savedDirectionFixture(6),
+    );
+
+    fireEvent.click(screen.getByTestId("save"));
+    await flush();
+
+    expect(workspaceMocks().replaceDirection.mock.calls[0][0]).toMatchObject({
+      base_version: 5,
+    });
+  });
+
   it("continues the batch after a clean auto-merge (W8)", async () => {
     workspaceMocks().getRoute.mockResolvedValue(
       detailWithStops(5, baselineStops()),

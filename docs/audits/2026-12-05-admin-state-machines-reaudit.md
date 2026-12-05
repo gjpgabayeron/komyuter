@@ -149,7 +149,7 @@ API; none is style.
 
 ### High
 
-#### RA-01 · The first save base mixes a fresh version with an old baseline — High · Open
+#### RA-01 · The first save base mixes a fresh version with an old baseline — High · Fixed
 
 - **Where:** `RouteWorkspaceProvider.tsx:377-388`; `RouteList.tsx:143-168`
 - **Trigger:** open a route from a stale cached detail (v3), leave, another admin saves (v9), return
@@ -162,8 +162,14 @@ API; none is style.
   `baseRef` only from that tuple; never read the live query in the seed.
 - **Done when:** a refetch landing between seed and first edit cannot change the pair, proven by a
   provider test.
+- **Resolved (M2d re-audit, 2026-12-05):** `savedBaseline` is now `{version, stops, polyline}` and
+  `captureSavedBaseline(version)` sets all three together — `RouteList` passes `base.version`, save
+  success passes `result.version`, Load Latest passes `base.version`. The Draft subscription seeds
+  `baseRef` only from that tuple and no longer reads the live detail query (its dependency was also
+  removed). `versioning.test.tsx` “keeps the seeded version when a refetch lands before the first
+  edit (RA-01)” fails on the old subscription (sends 99) and passes now (sends 5).
 
-#### RA-02 · `routeKeys.directions` is never updated after a save — High · Open
+#### RA-02 · `routeKeys.directions` is never updated after a save — High · Fixed
 
 - **Where:** `routeCache.ts:56-87` (patches `detail` + `overview` only); `useRouteQueries.ts:125-132`
 - **Trigger:** save a re-plotted Direction, then delete/open a detour or start a restriction range.
@@ -173,6 +179,10 @@ API; none is style.
 - **Fix:** patch or invalidate `routeKeys.directions(routeId)` from `patchRouteFromSave`/`loadLatest`;
   compute picks from the plotting store's committed polyline.
 - **Done when:** after a save, no consumer can read the previous geometry/version.
+- **Resolved (M2d re-audit, 2026-12-05):** both save mutations (`useSaveDirectionMutation`,
+  `useReplaceDirectionMutation`) and `loadLatest` invalidate `routeKeys.directions(result.route_id)`
+  after patching the detail/overview caches. `directionCache.test.tsx` asserts the invalidation for
+  both mutations (red on the previous hooks).
 
 #### RA-03 · `beginResolution` writes the live store after an unguarded fetch — High · Open
 
@@ -533,6 +543,7 @@ Each work package is independently green, carries its tests, and updates this do
 
 ## 8. Changelog
 
-| Date       | Change                                                                                                                       |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-05 | Created after the M2d verification pass at `af6c890`: 36 verified, 23 partial, 38 new findings (10 High, 15 Medium, 13 Low). |
+| Date       | Change                                                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-05 | Created after the M2d verification pass at `af6c890`: 36 verified, 23 partial, 38 new findings (10 High, 15 Medium, 13 Low).                |
+| 2026-12-05 | RA-WP1 (part): RA-01 and RA-02 fixed — the seed baseline is a `{version, stops, polyline}` tuple, and a save refreshes the directions list. |

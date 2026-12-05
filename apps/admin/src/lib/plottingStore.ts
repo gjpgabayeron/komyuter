@@ -398,7 +398,14 @@ export interface PlottingState {
   /** Snapshot of the last-saved draft (stops + path). Null until a route is
    *  loaded or saved â€” with no baseline the draft can never be confirmed clean
    *  (the save button stays visible). */
-  savedBaseline: { stops: DraftStop[]; polyline: GeoLineString | null } | null;
+  savedBaseline: {
+    stops: DraftStop[];
+    polyline: GeoLineString | null;
+    /** RA-01: the Direction Version the baseline content was read at. It is
+     *  part of the tuple, so a refetch cannot pair new content with an old
+     *  version or the reverse. */
+    version: number | null;
+  } | null;
   /** Ordered stop ids the committed `polyline` was derived for (the snap
    *  request's waypoints). Save requires this to match the current stops â€”
    *  a partial undo or a stale snap can otherwise leave a path that routes
@@ -511,8 +518,10 @@ export interface PlottingState {
   redo: () => void;
   /** Empties both stacks (called after a successful save). */
   clearHistory: () => void;
-  /** Records the current draft as the saved baseline (after load/save). */
-  captureSavedBaseline: () => void;
+  /** Records the current draft as the saved baseline (after load/save).
+   *  `version` is the Direction Version that content was read at; pass it
+   *  whenever it is known so the baseline stays one coherent tuple (RA-01). */
+  captureSavedBaseline: (version?: number | null) => void;
   /** Seeds an empty draft from the cached overview payload (Phase 2: instant
    *  paint on edit â€” no network round-trip). Marks seedSource = "cache" so
    *  the detail fetch can upgrade it; only acts on a still-empty draft. */
@@ -1472,10 +1481,11 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     },
     clearHistory: () => set({ history: emptyHistory() }),
 
-    captureSavedBaseline: () => {
+    captureSavedBaseline: (version = null) => {
       const { stops, polyline } = get();
       set({
         savedBaseline: {
+          version,
           stops: stops.map((stop) => ({
             ...stop,
             location: [stop.location[0], stop.location[1]] as [number, number],

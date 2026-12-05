@@ -374,7 +374,11 @@ export function seedDirtyDirection(): void {
       ],
     },
   );
-  store.captureSavedBaseline();
+  // RA-01: the baseline is one tuple — content plus the version the fixture
+  // says that content came from.
+  const seedVersion =
+    workspaceMocks().routeQuery.data?.directions[0]?.version ?? 3;
+  store.captureSavedBaseline(seedVersion);
   store.updateStop("s2", { name: "Two edited" });
 }
 
