@@ -469,17 +469,19 @@ API; none is style.
 - **Impact:** both plates collapse and reopen on each keystroke during an in-flight query.
 - **Fix:** keep a pending-query flag in the layout input.
 
-#### RA-33 · A create-direction save orphans its `directionId === null` draft — Low · Open
+#### RA-33 · A create-direction save orphans its `directionId === null` draft — Low · Fixed
 
 - **Where:** `Provider:834-867`; `draft.ts:92`
 - **Impact:** the 24 h "new direction" draft is still offered; restoring it can only be refused.
 - **Fix:** clear the `…/new` slot after a successful create.
+- **Resolved (M2d re-audit, 2026-12-05):** a successful create now clears the `routeId/null` slot next to the existing clear of the created Direction's slot, so no "new direction" draft survives a save that produced a Direction. `draftAdoption.test.tsx` asserts the post-condition (`loadDraft(user, route, null) === null`); the debounced writer's clean-transition clear already removed the slot in the old timing, so the test guards the invariant rather than reproducing the old flake.
 
-#### RA-34 · W1's refusal strands a cache-seeded draft — Low · Open
+#### RA-34 · W1's refusal strands a cache-seeded draft — Low · Fixed
 
 - **Where:** `Provider:702-722`; `RouteList.tsx:153-168`
 - **Impact:** the copy implies recoverability but no path adopts the draft onto the real Direction.
 - **Fix:** offer to adopt the stops, or say the draft must be discarded.
+- **Resolved (M2d re-audit, 2026-12-05):** the create-refusal branch is now an adoption: when an active Direction exists it sets that `directionId`, seeds `baseRef`/`baseMetaRef`/`baseSeedKeyRef` from the loaded Direction, clears the `…/new` slot and tells the Administrator the draft is attached to it — no silent write, and the next Save is a replace with the adopted version. `draftAdoption.test.tsx` covers adoption then a `base_version`-carrying replace.
 
 #### RA-35 · Restriction warnings survive a successful re-range — Low · Open
 
@@ -560,3 +562,4 @@ Each work package is independently green, carries its tests, and updates this do
 | 2026-12-05 | RA-WP1 complete: RA-10 fixed — a detour loop move reports the detour-scoped ranges it invalidated, and the workspace keeps those warnings through the rest of the save. |
 
 | 2026-12-05 | RA-WP2 | RA-03, RA-04, RA-05 fixed: every post-await write in the save/load paths is now owned by the Route and Direction that started it. |
+| 2026-12-05 | RA-WP2 | RA-33 and RA-34 fixed: a successful create clears its `…/new` slot, and a cache-seeded draft adopts the active Direction instead of being refused. |

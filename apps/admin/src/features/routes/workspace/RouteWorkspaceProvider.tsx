@@ -726,11 +726,34 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         );
         return false;
       }
-      const hasActiveDirection =
-        routeQuery.data?.directions.some((d) => d.is_active) ?? false;
-      if (hasActiveDirection) {
-        toast.error(
-          "This route already has a direction. Reload the route and edit that direction instead.",
+      const activeDirection =
+        routeQuery.data?.directions.find((d) => d.is_active) ?? null;
+      if (activeDirection) {
+        // RA-34: the cached seed plotted before the detail landed. Adopt the
+        // work onto the Direction that already exists instead of stranding it:
+        // the draft becomes a replace against that Direction's version.
+        const routeMeta = routeQuery.data
+          ? {
+              name: routeQuery.data.name,
+              shortName: routeQuery.data.short_name,
+              color: routeQuery.data.color ?? ROUTE_COLORS[0],
+              isActive: routeQuery.data.is_active,
+              fareConfigId: routeQuery.data.fare_config_id ?? null,
+            }
+          : null;
+        const live = usePlottingStore.getState();
+        live.setDirectionId(activeDirection.direction_id);
+        baseRef.current = {
+          version: activeDirection.version,
+          stops: toDraftStops(activeDirection.stops),
+          polyline: activeDirection.base_polyline,
+          routeMeta,
+        };
+        baseMetaRef.current = routeMeta;
+        baseSeedKeyRef.current = `${routeId}/${activeDirection.direction_id}`;
+        if (userId && routeId) clearDraft(userId, routeId, null);
+        toast.message(
+          "This route already has a direction. Your draft is now attached to it — review and save again.",
         );
         if (routeId) {
           void queryClient.invalidateQueries({
@@ -884,7 +907,11 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       store.setSelection(clearSelection);
       // A saved route is the new baseline — the undo history no longer applies.
       store.clearHistory();
-      // The persisted state is the draft's content too — stop offering/keeping it.
+      // RA-33: the create slot (`directionId === null`) is superseded by the
+      // Direction this save created; leaving it lets the 24 h offer restore
+      // work that can only be refused.
+      if (userId) clearDraft(userId, store.routeId, null);
+      // The persisted state is the draft's content too - stop offering/keeping it.
       if (userId) clearDraft(userId, store.routeId, store.directionId);
       draftWriterRef.current?.cancel();
       refreshDrafts();
