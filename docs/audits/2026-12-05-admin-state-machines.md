@@ -132,14 +132,14 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | F2  | Medium   | Open   | Inactive fare configs are offered                             | Fares         |
 | F3  | Medium   | Open   | "No fare config" becomes the server default                   | Fares         |
 | F4  | Low      | Open   | Stale `active_route_count`; ungated create; aria-only disable | Fares         |
-| A1  | High     | Open   | Temporary password can be discarded mid-mutation              | Accounts      |
+| A1  | High     | Done   | Temporary password can be discarded mid-mutation              | Accounts      |
 | A2  | High     | Done   | Same-password change is accepted server-side                  | Accounts      |
 | A3  | High     | Done   | Inactive Account can be promoted to owner                     | Accounts      |
-| A4  | High     | Open   | Status/Role/Reset are read-check-write                        | Accounts      |
-| A5  | Medium   | Open   | Reset writes the credential before the flag                   | Accounts      |
-| A6  | Medium   | Open   | Invited/pending states are not represented                    | Accounts      |
-| A7  | Medium   | Open   | Deactivated Accounts remain mutable                           | Accounts      |
-| A8  | Medium   | Open   | Orphan identity; least-privilege invite default               | Accounts      |
+| A4  | High     | Done   | Status/Role/Reset are read-check-write                        | Accounts      |
+| A5  | Medium   | Done   | Reset writes the credential before the flag                   | Accounts      |
+| A6  | Medium   | Done   | Invited/pending states are not represented                    | Accounts      |
+| A7  | Medium   | Done   | Deactivated Accounts remain mutable                           | Accounts      |
+| A8  | Medium   | Done   | Orphan identity; least-privilege invite default               | Accounts      |
 | P1  | High     | Open   | Read-only Account can create a phantom stop                   | Search/map    |
 | P2  | Medium   | Open   | Search loading can stick; area search has no ownership        | Search/map    |
 | P3  | Medium   | Open   | Search/selection/session coupling                             | Search/map    |
@@ -654,7 +654,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 ### 4.7 Accounts (A)
 
-#### A1 — Temporary password can be discarded mid-mutation · High · Open
+#### A1 — Temporary password can be discarded mid-mutation · High ·· Done
 
 - **Where:** `InviteAccountDialog.tsx:54-89`; `ResetPasswordDialog.tsx:42-74`.
 - **Trigger:** press Invite/Reset, then Escape or overlay-click before the response.
@@ -662,6 +662,8 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the only copy of the temporary password is lost; the target is locked out until another reset. A password can be shown for the wrong account.
 - **Fix sketch:** block dismissal while pending; keep the temp visible until an explicit "I have saved it" acknowledgement; tag the response with the account id and discard late responses for a different account.
 - **Done when:** no dismissal path can destroy an unacknowledged temp, and a late response cannot render for another target.
+
+- **Resolved (M2d, 2026-12-05):** both dialogs refuse dismissal while the mutation is pending (`close()` returns early, Cancel is disabled, and the Dialog's `onOpenChange` routes through `close()`), so the Temporary Password stays until the explicit Done. `ResetPasswordDialog` tracks the Account it reset and only accepts/renders a response whose `account.userId` still matches, so a late response cannot paint another Account's password. `account-dialogs.test.tsx` proves the pending lock and the late-response guard.
 
 #### A2 — Same-password change is accepted server-side · High · Done
 
@@ -683,7 +685,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** the promotion of an inactive account fails with a clear message, and a test covers it.
 - **Resolved (M2d, 2026-12-05):** `promoteOwner` reads `is_active` and returns `"inactive-account"` before writing; `promote-owner.ts` turns that into "Reactivate the Account before promoting it to Super Admin." `0020_super_admin_must_be_active.sql` states the invariant on `NEW` and fires the trigger on `INSERT` too, so a direct SQL path cannot create an inactive owner either. `account-status.test.ts` deactivates an Account, proves the helper refuses it without setting the flag, and proves the trigger rejects an inserted inactive owner row.
 
-#### A4 — Status/Role/Reset are read-check-write · High · Open
+#### A4 — Status/Role/Reset are read-check-write · High ·· Done
 
 - **Where:** `accounts.ts:171-203` (role), `:264-286` (status), `:344-385` (reset).
 - **Trigger:** two admins act on the same Account concurrently, or the target's Role changes between the reach check and the write.
@@ -692,7 +694,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** add a row version/`updated_at` precondition to the update and re-evaluate reach inside the same statement/transaction.
 - **Done when:** a concurrent role change causes one request to fail with a conflict, not an out-of-reach write.
 
-#### A5 — Reset writes the credential before the flag · Medium · Open
+- **Resolved (M2d, 2026-12-05):** the Role and Status writes are conditional on the values the reach check observed (`WHERE user_id AND role_id AND is_active ... RETURNING`), and zero rows is a `409 CONFLICT` ("This Account changed while you were editing it"). `account-status.test.ts` holds the row in a concurrent transaction, issues the Role change, and proves the request conflicts instead of writing.
+
+#### A5 — Reset writes the credential before the flag · Medium ·· Done
 
 - **Where:** `accounts.ts:370-385`.
 - **Trigger:** the DB update fails after the identity password was replaced.
@@ -701,7 +705,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** write the flag first (or in a transaction with a compensating credential reset); surface a retry.
 - **Done when:** a failed flag write leaves the old credential valid, or the temp is recoverable.
 
-#### A6 — Invited/pending states are not represented · Medium · Open
+- **Resolved (M2d, 2026-12-05):** the reset now writes `must_change_password` first and replaces the identity credential second; if Supabase fails, the flag is restored to its observed value and the request answers 500. A failed flag write therefore never leaves an unknown credential in place, and a failed credential write leaves the Account on its old password.
+
+#### A6 — Invited/pending states are not represented · Medium ·· Done
 
 - **Where:** `shared/src/authorization.ts:203-213`; `AccountTable.tsx`; `features/accounts/status.ts:54-81`.
 - **Trigger:** invite an account that has never signed in.
@@ -710,7 +716,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** expose the flag (and, if useful, last sign-in) and render three distinct labels.
 - **Done when:** an invited account is visually distinguishable from an active one.
 
-#### A7 — Deactivated Accounts remain mutable · Medium · Open
+- **Resolved (M2d, 2026-12-05):** `AccountSummary` carries `mustChangePassword`, `accountSummaryOf` projects it, and `accountStateLabel` distinguishes Invited (flag, never signed in), Pending password (flag, signed in), Active and Deactivated; the table renders it. `account-status.test.ts` covers the labels and the server test proves the list projects the flag.
+
+#### A7 — Deactivated Accounts remain mutable · Medium ·· Done
 
 - **Where:** `accounts.ts` role/status/reset handlers.
 - **Behaviour:** a deactivated account can still have its Role changed and its password reset.
@@ -718,7 +726,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** define which mutations are legal while inactive; refuse the rest with a specific code.
 - **Done when:** the allowed mutation set for an inactive account is explicit and enforced.
 
-#### A8 — Orphan identity; least-privilege invite default · Medium · Open
+- **Resolved (M2d, 2026-12-05):** while an Account is deactivated, Role change and password reset are refused with `403 ACCOUNT_INACTIVE`; reactivation remains the only legal mutation, and a repeat deactivation is refused the same way. `account-status.test.ts` proves both refusals and that reactivation still succeeds.
+
+#### A8 — Orphan identity; least-privilege invite default · Medium ·· Done
 
 - **Where:** `accounts.ts` invite compensation; `InviteAccountDialog.tsx:64-71`.
 - **Trigger:** the account-row insert fails after the identity was created.
@@ -728,6 +738,8 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** a failed invite either leaves no identity or is repairable, and the default is least privilege.
 
 ### 4.8 Place search, map, overview (P)
+
+- **Resolved (M2d, 2026-12-05):** the invite requires an explicit Role (no preselected option, a `Select a Role` placeholder, Invite disabled until chosen). When the compensating identity delete fails, the error names the new remediation command, and `src/scripts/repair-orphan-identities.ts` (`pnpm --filter server repair:orphans [--delete] [email]`) lists or removes auth identities that have no Account.
 
 #### P1 — Read-only Account can create a phantom stop · High · Open
 
@@ -844,7 +856,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 | Invariant                                             | Stated where         | Enforced?                                                                                                             |
 | ----------------------------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | Exactly one Super Admin, permanent                    | ADR-0019, DB trigger | Demotion and inactive promotion yes (A3); inserted rows covered by 0020                                               |
-| A Temporary Password must be replaced on first change | ADR-0019 §4/§14      | **No** — same password accepted (A2); handover can be discarded (A1)                                                  |
+| A Temporary Password must be replaced on first change | ADR-0019 §4/§14      | Yes (A2 refuses the same password; A1 protects the handover)                                                          |
 | Stale writes are refused, never last-write-wins       | ADR-0020             | Yes for route/direction, direction create and detour/restriction writes (W1, D1, R4); one aggregate Direction Version |
 | The polyline is never merged                          | ADR-0020 §6          | Yes in the resolver; re-derived edits can still move it silently (W3)                                                 |
 | Unsaved work is never lost on navigation              | `docs/ADMIN.md` §5.4 | **Yes** — guarded New Route, draft restore and leave navigation; the URL mirrors the open Route                       |
@@ -862,10 +874,10 @@ The 601 admin tests at audit time sat almost entirely at the pure-helper layer (
 | Gap                                                                                                                                                      | Finding    |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
 | Closed in M2d: the harness mounts `RouteWorkspaceProvider`; saveAll, `beginResolution`, `baseRef`, `VERSION_CONFLICT` and the draft writer are exercised | W1-W6      |
-| No test covers route switch, New Route, leave confirmation, foreign draft, or the double-pushState path                                                  | N1-N3      |
-| No test covers cross-store re-scope or save ordering                                                                                                     | D5, R3     |
-| No test for dialog dismissal during pending, same-password API, inactive promotion, reset failure, orphan identity, or concurrent reach                  | A1-A5      |
-| No test for the stale-401 token race, unreachable exit, or cross-account cache bleed                                                                     | S1, S3, S5 |
+| Closed in M2d: `navigationGuards.test.tsx` covers route switch, New Route, leave confirmation, foreign draft and the double-pushState path               | N1-N3      |
+| Closed in M2d for the cross-store re-scope (`navigationGuards`); restriction save ordering remains pure-helper                                           | D5, R3     |
+| Closed in M2d: `account-dialogs`, `account-status` and the server suites cover dismissal, concurrent reach, inactive mutation and flag projection        | A1-A7      |
+| Closed in M2d: `auth-transport` and `auth-hardening` cover the stale-401 race, unreachable exit and cross-account cache bleed                            | S1, S3, S5 |
 | Closed in M2d for the save machine; the other machines remain pure-helper only                                                                           | All        |
 
 A single provider-level harness with fake timers and a fake server would cover the four highest-severity findings (W1-W5) at a fraction of the effort of unit-testing each callback.
@@ -907,6 +919,7 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | W1 Done: one active base Direction enforced by API, preflight and partial unique index                                                                                                                                 |
 | 2026-12-05 | A2 Done: server refuses an unchanged password; the flag stays set                                                                                                                                                      |
 | 2026-12-05 | A3 Done: inactive Accounts cannot be promoted; the trigger covers INSERT and UPDATE                                                                                                                                    |
+| 2026-12-05 | A1, A4-A8 Done: temporary-password handover locked, conditional Account writes, flag-first reset, Invited/Pending labels, inactive Accounts frozen, explicit Role choice and an orphan repair script                   |
 | 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                                                                                                                                                |
 | 2026-12-05 | W2, W7, W10, W11 Done: save is a freeze, serialized and timed out; copy names the failed half; a clean save is silent                                                                                                  |
 | 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact                                                                                                             |
