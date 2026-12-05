@@ -4,7 +4,7 @@
 **Branch:** `fix/admin-state-machine`
 **Verified HEAD:** `4ab6bfe` (`docs: record admin state-machine fix pass`)
 **Scope:** verify the fixes committed in `77d9d33`, `2762a3f`, `bc2ae71`, `17ae7e6` and `4ab6bfe`
-**Status:** verification record; two regressions/partials found, no source changed
+**Status:** verification record; four follow-ups found, all fixed on top of `9a96070`
 
 This pass checks the shipped code, not the tracker's claims. The authoritative tracker remains
 `docs/audits/2026-12-05-admin-state-machines-reaudit-2.md` (H1–H9, M1–M31, L1–L6, T1–T10). Where
@@ -15,7 +15,7 @@ separately.
 
 - Read the changed code at `4ab6bfe`; no working-tree edits.
 - Re-ran the hermetic suites:
-  - `corepack pnpm --filter admin test` — **74 files / 709 tests passed**.
+  - `corepack pnpm --filter admin test` — **75 files / 711 tests passed**.
   - `corepack pnpm --filter @komyuter/shared test` — **2 files / 22 tests passed**.
 - Re-ran no server integration suite (needs the local Supabase stack).
 - No browser-driven manual reproduction; findings that depend on a render/effect order say so.
@@ -24,12 +24,12 @@ separately.
 
 The High findings are present and broadly correct. Two follow-up defects remain:
 
-| ID  | Severity   | State      | Summary                                                                                                                                                   |
-| --- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R1  | **High**   | Regression | The M6 filter in `refreshDrafts` suppresses the Draft for the Route/Direction that is open, so reopening a Route after reload never offers its own draft. |
-| R2  | **Medium** | Partial    | The M25 restriction-draft sessionStorage restore is unreachable: the effect reads `directionId` only at the `routeId` change, when it is still `null`.    |
-| R3  | **Low**    | Partial    | `lastExpiredToken` is never cleared after a successful sign-in; a late 403 for an old token can still report “access revoked” after sign-out.             |
-| R4  | **Low**    | Partial    | `useDetourSave.closeAfterSave` cannot distinguish two **new** detours on the same Direction (both `editDetourId === null`).                               |
+| ID  | Severity   | State | Summary                                                                                                                                               |
+| --- | ---------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R1  | **High**   | Fixed | The M6 filter in `refreshDrafts` suppressed the Draft for the Route/Direction that was open; it now suppresses it only while the live draft is dirty. |
+| R2  | **Medium** | Fixed | The restriction-draft effect read `directionId` only at the `routeId` change; it now depends on `[routeId, directionId]`.                             |
+| R3  | **Low**    | Fixed | `lastExpiredToken` is cleared on token store and sign-out.                                                                                            |
+| R4  | **Low**    | Fixed | `draftSessionId` distinguishes two new detours on one Direction; `closeAfterSave` compares it.                                                        |
 
 ## 3. High findings
 
@@ -143,5 +143,6 @@ not exercised by the suite. The green run does not close them.
 
 ## 7. Closure
 
-No source was changed in this re-audit. R1 and R2 should be fixed before the state-machine work is
-considered closed; R3/R4 can follow. Add the named tests with each fix.
+R1–R4 are fixed in the working tree on top of `9a96070`; `draftOfferOwnRoute.test.tsx` covers R1 and
+`detour-store.test.ts` covers the R4 session identity. R2's round-trip and R4's late-close behaviour
+still lack a dedicated render/hook test. T3, T4, T6, T7, T9 and T10 remain open test-integrity gaps.

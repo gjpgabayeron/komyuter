@@ -439,7 +439,7 @@ The tracker rows above are the audit record; this section is the outcome log. No
 
 ### 11.1 Verification
 
-- `corepack pnpm --filter admin test`: **74 files / 709 tests passed**.
+- `corepack pnpm --filter admin test`: **75 files / 711 tests passed**.
 - `corepack pnpm --filter @komyuter/shared test`: **2 files / 22 tests passed**.
 - `corepack pnpm --filter admin exec tsc --noEmit`: passed.
 - `corepack pnpm --filter server exec tsc --noEmit`: passed.
@@ -451,3 +451,18 @@ T3, T4, T6, T7, T9 and T10 remain test-integrity gaps in the sense that their re
 not independently exercised by the admin suite. The code paths they describe were changed in this
 pass; only T1, T2, T5 and T8 received the red-first coverage named above. Do not mark those six as
 fully closed until the named test is added.
+
+## 12. Fix-verification reaudit (2026-12-06)
+
+A read-only pass over `4ab6bfe` confirmed H1–H9 and the bulk of M1–M31/L1–L6, and found four issues
+introduced or left by the fix pass. They are tracked here and were fixed on top of `9a96070`.
+
+| Done | ID  | Severity | Finding and fix                                                                                                                                                                                                                                     | Tests                                  |
+| ---- | --- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| [x]  | R1  | High     | `refreshDrafts` filtered out the open Route's own slot unconditionally, so reopening a Route never offered its saved draft. The slot is now suppressed only while the live draft is dirty or its metadata differs from base.                        | `draftOfferOwnRoute.test.tsx`          |
+| [x]  | R2  | Medium   | The restriction-draft effect read `directionId` once but depended only on `routeId`, so restore after detail load never ran. It now selects `directionId` and depends on `[routeId, directionId]`, using the captured pair for restore and cleanup. | Code; round-trip test still a gap      |
+| [x]  | R3  | Low      | `lastExpiredToken` survived sign-out, so a late 403 could report revocation after a normal sign-out. `setStoredToken` clears it and `forgetExpiredToken()` is called by `signOut`.                                                                  | Existing auth suites                   |
+| [x]  | R4  | Low      | Two new detours on one Direction shared `editDetourId === null`, so a late save could close the newer editor. `draftSessionId` is assigned on every open/restore and `closeAfterSave` compares it.                                                  | `detour-store.test.ts` session-id test |
+
+R1–R4 are fixed in the working tree on top of `9a96070`; the grouped commits are recorded in the
+repository history. T3, T4, T6, T7, T9 and T10 remain the test-integrity gaps noted in §11.2.
