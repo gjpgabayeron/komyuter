@@ -106,7 +106,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | W1  | Critical | Done   | Direction create silently re-kinds an existing Direction      | Save          |
 | W2  | High     | Done   | Save is not a freeze; the map stays live                      | Save          |
 | W3  | High     | Done   | Post-save stop hydration is lossy                             | Save          |
-| W4  | High     | Open   | Async continuation writes across a Route switch               | Save          |
+| W4  | High     | Done   | Async continuation writes across a Route switch               | Save          |
 | W5  | High     | Open   | Base version is re-derived from the cache                     | Save          |
 | W6  | High     | Open   | Load Latest leaves the base stale                             | Save          |
 | W7  | Medium   | Done   | Failure attribution always says "direction"                   | Save          |
@@ -387,7 +387,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** save → edit → save preserves all stop fields byte-for-byte (a round-trip test).
 - **Resolved (M2d, 2026-12-05):** one mapper pair in `apps/admin/src/features/routes/stopPayload.ts` now owns both directions of the conversion. `toDraftStop`/`toDraftStops` hydrate from `StopEntity` with the guarantee flag, landmark hint, notes and attribution; `toStopInput` builds the save payload from a draft stop. The save-response hydration, the saved baseline, the detail seed, Load Latest and the cached overview seed all use the mapper, so the second save sends back exactly what the first persisted. `stopPayload.test.ts` round-trips a fully populated stop, including null hints and notes, and fails before the mapper existed.
 
-#### W4 — Async continuation writes across a Route switch · High · Open
+#### W4 — Async continuation writes across a Route switch · High · Done
 
 - **Where:** `Provider:703-748` (plot), `:943-952` (metadata), `:930-988`.
 - **Trigger:** start a save; before it resolves, confirm leaving and switch to Route B.
@@ -395,6 +395,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** B displays A's stops and points at A's Direction; a subsequent save can write B's metadata with A's Direction base. Wrong-entity write.
 - **Fix sketch:** capture a session/route token at save start; after every await, abort if the open route/direction changed. Never write to the global store from a stale continuation.
 - **Done when:** switching routes mid-save leaves Route B's store and server state untouched.
+- **Resolved (M2d, 2026-12-05):** `savePlot` captures `routeId` + `directionId` at entry (`saveRouteId`, `stillOwned()`); after the request resolves, a stale continuation only clears the departed Route's own Draft and returns, and every conflict branch (VERSION_CONFLICT, CONFLICT) is skipped so the resolver and banner cannot appear over B. `saveAll` captures `routeId`, `routeMeta` and the detail record at entry, and both the metadata write and the success tail (`setDraftDirty(false)`, `requestFit`, `justSaved`) run only while that Route is still open. `saveOwnership.test.tsx` (jsdom, deferred write) reproduces both holes: before the guard, B's `directionId` became A's and A's "no base to merge" notice appeared on B; after it, B keeps its stops, polyline, metadata and draft state, and `updateRoute` is never called.
 
 #### W5 — Base version is re-derived from the cache · High · Open
 
@@ -823,7 +824,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 | A Temporary Password must be replaced on first change | ADR-0019 §4/§14      | **No** — same password accepted (A2); handover can be discarded (A1)          |
 | Stale writes are refused, never last-write-wins       | ADR-0020             | Directions/routes only; **no** for create, detours, restrictions (W1, D1, R4) |
 | The polyline is never merged                          | ADR-0020 §6          | Yes in the resolver; re-derived edits can still move it silently (W3)         |
-| Unsaved work is never lost on navigation              | `docs/ADMIN.md` §5.4 | **No** — N1, N2, N3, W4                                                       |
+| Unsaved work is never lost on navigation              | `docs/ADMIN.md` §5.4 | **No** — N1, N2, N3                                                           |
 | Read-only Accounts cannot write                       | ADR-0019 M2b         | **No** — P1 phantom stop                                                      |
 | A Direction save is atomic                            | `docs/ADMIN.md` §5.4 | Batch aborts on first failure; a save in flight freezes the draft (W2)        |
 | URL reflects the open route                           | UI convention        | **No** — one-way sync only (N4)                                               |
@@ -885,3 +886,4 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | A3 Done: inactive Accounts cannot be promoted; the trigger covers INSERT and UPDATE                                   |
 | 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                                               |
 | 2026-12-05 | W2, W7, W10, W11 Done: save is a freeze, serialized and timed out; copy names the failed half; a clean save is silent |
+| 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact            |

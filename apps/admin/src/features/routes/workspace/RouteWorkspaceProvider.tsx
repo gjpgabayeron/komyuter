@@ -599,6 +599,13 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     // the road-following path — never straight lines (FR-009).
     const store = usePlottingStore.getState();
     const { stops, connections, polyline, directionId: editingId } = store;
+    // W4: the workspace can switch Route while this write is in flight. Every
+    // post-await write is the saved Route's, never whatever is open by then.
+    const saveRouteId = store.routeId;
+    const stillOwned = (): boolean => {
+      const live = usePlottingStore.getState();
+      return live.routeId === saveRouteId && live.directionId === editingId;
+    };
 
     // Creating is not a save (W1, ADR-0020 §amendment). A null directionId is
     // only legal when the Route has no active Direction: the overview-cache
@@ -710,6 +717,15 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
             base_version: baseRef.current?.version ?? currentDirection!.version,
           })
         : await createSave.mutateAsync(payload);
+      // The write belongs to the Route/Direction it started on (W4). If the
+      // admin left meanwhile, the server still has the new state and the draft
+      // still belongs to the departed Route; the live workspace does not.
+      if (!stillOwned()) {
+        if (userId && saveRouteId) {
+          clearDraft(userId, saveRouteId, result.direction_id);
+        }
+        return true;
+      }
       toast.success("Route plotted and saved.");
       const restrictionWarnings = result.restriction_warnings ?? [];
       if (restrictionWarnings.length > 0) {
@@ -755,6 +771,9 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       return true;
     } catch (error) {
       if (error instanceof ApiError && error.code === "VERSION_CONFLICT") {
+        // W4: a conflict for a Route the admin already left must not open the
+        // resolver (or the banner) over the Route that is open now.
+        if (!stillOwned()) return false;
         const resolved = await beginResolution();
         if (!resolved) {
           setConflict(true);
@@ -777,6 +796,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         return false;
       }
       if (error instanceof ApiError && error.code === "CONFLICT") {
+        if (!stillOwned()) return false;
         setConflict(true);
         toast.error(
           "Another Administrator edited this route. Your work is still here — reload to see the latest, or adjust and save again.",
@@ -941,6 +961,14 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     saveInFlightRef.current = true;
     // W7: only a completed Direction save may be reported as one.
     let directionSaved = false;
+    // W4: capture which Route (and which of its metadata) this batch owns.
+    // Every post-await write compares against these, never the live store.
+    const startStore = usePlottingStore.getState();
+    const startRouteId = startStore.routeId;
+    const startMeta = startStore.routeMeta;
+    const startRoute = routeQuery.data;
+    const stillOwned = (): boolean =>
+      usePlottingStore.getState().routeId === startRouteId;
     setSaveHalf(null);
     usePlottingStore.getState().setSaving(true);
     try {
@@ -953,32 +981,40 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         if (!(await savePlot())) return;
         directionSaved = true;
       }
-      const meta = usePlottingStore.getState().routeMeta;
-      const current = routeQuery.data;
-      if (current && meta && isRouteMetaDirty(meta, current)) {
-        const updated = await updateMeta.mutateAsync({
-          name: meta.name.trim() || current.name,
-          short_name: meta.shortName.trim() || current.short_name,
-          color: meta.color,
-          is_active: meta.isActive,
-          fare_config_id: meta.fareConfigId,
-          base_version: current.version,
-        });
-        usePlottingStore.getState().setRouteMeta({
-          name: updated.name,
-          shortName: updated.short_name,
-          color: updated.color ?? ROUTE_COLORS[0],
-          isActive: updated.is_active,
-          fareConfigId: updated.fare_config_id ?? null,
-        });
+      // W4: after the awaits, only the Route this batch started on may be
+      // hydrated or asked to save metadata.
+      if (stillOwned()) {
+        const meta = startMeta;
+        const current = startRoute;
+        if (current && meta && isRouteMetaDirty(meta, current)) {
+          const updated = await updateMeta.mutateAsync({
+            name: meta.name.trim() || current.name,
+            short_name: meta.shortName.trim() || current.short_name,
+            color: meta.color,
+            is_active: meta.isActive,
+            fare_config_id: meta.fareConfigId,
+            base_version: current.version,
+          });
+          if (usePlottingStore.getState().routeId === startRouteId) {
+            usePlottingStore.getState().setRouteMeta({
+              name: updated.name,
+              shortName: updated.short_name,
+              color: updated.color ?? ROUTE_COLORS[0],
+              isActive: updated.is_active,
+              fareConfigId: updated.fare_config_id ?? null,
+            });
+          }
+        }
+        if (usePlottingStore.getState().routeId === startRouteId) {
+          usePlottingStore.getState().setDraftDirty(false);
+          // US4 scenario 2: a completed save frames the route on the map (the
+          // left column already shows the open route as the active one) and shows
+          // a transient "Saved just now" confirmation (auto-dismisses).
+          usePlottingStore.getState().requestFit();
+          setJustSaved(true);
+          setSaveHalf(null);
+        }
       }
-      usePlottingStore.getState().setDraftDirty(false);
-      // US4 scenario 2: a completed save frames the route on the map (the
-      // left column already shows the open route as the active one) and shows
-      // a transient "Saved just now" confirmation (auto-dismisses).
-      usePlottingStore.getState().requestFit();
-      setJustSaved(true);
-      setSaveHalf(null);
     } catch (error) {
       // The metadata save can conflict just like the plotting save — surface
       // the same conflict notice in the status slot (never an unhandled
@@ -987,6 +1023,9 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         error instanceof ApiError &&
         (error.code === "CONFLICT" || error.code === "VERSION_CONFLICT")
       ) {
+        // W4: a batch that outlived its Route must not raise a conflict plate
+        // over the Route that is open now.
+        if (!stillOwned()) return;
         // W7: name the half that was refused. Only a completed Direction save
         // lets the notice say so; otherwise the generic conflict copy stands.
         setSaveHalf(directionSaved ? "metadata" : null);
