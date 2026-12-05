@@ -276,6 +276,53 @@ describe("Account status and deactivation (M2b)", () => {
     expect(owner.json().data.isActive).toBe(true);
   });
 
+  /**
+   * A3: promotion is the one write that can create a second owner or revive
+   * ownership, so it must refuse a Deactivated target. An inactive owner could
+   * never sign in to fix it, and nobody can reach it to reactivate it.
+   */
+  it("refuses promoting an inactive Account to Super Admin (A3)", async () => {
+    const account = await createTestAdmin("status-promote");
+
+    const deactivated = await app.inject({
+      method: "PUT",
+      url: `/api/admin/accounts/${account.userId}/status`,
+      headers: auth(ownerToken),
+      payload: { isActive: false },
+    });
+    expect(deactivated.statusCode).toBe(200);
+
+    const pool = createTestPool();
+    try {
+      const result = await promoteOwner({
+        pool,
+        supabase: createTestSupabase(),
+        email: account.email,
+      });
+      expect(result).toBe("inactive-account");
+
+      const row = await pool.query<{ is_super_admin: boolean }>(
+        "select is_super_admin from admin_users where user_id = $1",
+        [account.userId],
+      );
+      expect(row.rows[0]?.is_super_admin).toBe(false);
+
+      // The database states the invariant too, so a path that bypasses the
+      // helper (an operator SQL insert, a future script) cannot create an
+      // inactive owner. The trigger fires before the foreign key, so the
+      // message arrives even for a user_id that does not exist.
+      await expect(
+        pool.query(
+          `insert into admin_users (user_id, role_id, is_super_admin, is_active)
+           values ('00000000-0000-0000-0000-0000000000aa', (select role_id from admin_users where user_id = $1), true, false)`,
+          [account.userId],
+        ),
+      ).rejects.toThrow(/inactive Account cannot be the Super Admin/i);
+    } finally {
+      await pool.end();
+    }
+  });
+
   it("requires ADMIN_MANAGE, a known Account and a boolean body", async () => {
     const viewer = await createTestAdmin("status-viewer", "viewer");
     const viewerToken = await signInAs(viewer.email, viewer.password);

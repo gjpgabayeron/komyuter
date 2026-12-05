@@ -134,7 +134,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | F4  | Low      | Open   | Stale `active_route_count`; ungated create; aria-only disable | Fares         |
 | A1  | High     | Open   | Temporary password can be discarded mid-mutation              | Accounts      |
 | A2  | High     | Done   | Same-password change is accepted server-side                  | Accounts      |
-| A3  | High     | Open   | Inactive Account can be promoted to owner                     | Accounts      |
+| A3  | High     | Done   | Inactive Account can be promoted to owner                     | Accounts      |
 | A4  | High     | Open   | Status/Role/Reset are read-check-write                        | Accounts      |
 | A5  | Medium   | Open   | Reset writes the credential before the flag                   | Accounts      |
 | A6  | Medium   | Open   | Invited/pending states are not represented                    | Accounts      |
@@ -644,7 +644,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** the server refuses an unchanged password with a validation error and the flag stays set.
 - **Resolved (M2d, 2026-12-05):** `POST /api/auth/password` re-authenticates, then refuses `newPassword === currentPassword` with `422 VALIDATION_ERROR` before touching Supabase or the flag. The SPA's check is now a courtesy, not the invariant. `password-gate.test.ts` proves the flag, the gate and the credential all stay as they were.
 
-#### A3 — Inactive Account can be promoted to owner · High · Open
+#### A3 — Inactive Account can be promoted to owner · High · Done
 
 - **Where:** `owner-promotion.ts:31-46`; the protection trigger checks only the old owner.
 - **Trigger:** run the promotion script for an inactive Account.
@@ -652,6 +652,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** the single, permanent owner is an account that cannot sign in. It cannot self-reactivate, no other admin can manage it (owner is protected), and it cannot be deleted — an unrecoverable state.
 - **Fix sketch:** refuse promotion when `is_active` is false (and, ideally, require a successful sign-in first).
 - **Done when:** the promotion of an inactive account fails with a clear message, and a test covers it.
+- **Resolved (M2d, 2026-12-05):** `promoteOwner` reads `is_active` and returns `"inactive-account"` before writing; `promote-owner.ts` turns that into "Reactivate the Account before promoting it to Super Admin." `0020_super_admin_must_be_active.sql` states the invariant on `NEW` and fires the trigger on `INSERT` too, so a direct SQL path cannot create an inactive owner either. `account-status.test.ts` deactivates an Account, proves the helper refuses it without setting the flag, and proves the trigger rejects an inserted inactive owner row.
 
 #### A4 — Status/Role/Reset are read-check-write · High · Open
 
@@ -813,7 +814,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 | Invariant                                             | Stated where         | Enforced?                                                                     |
 | ----------------------------------------------------- | -------------------- | ----------------------------------------------------------------------------- |
-| Exactly one Super Admin, permanent                    | ADR-0019, DB trigger | Demotion yes; **promotion of an inactive Account no** (A3)                    |
+| Exactly one Super Admin, permanent                    | ADR-0019, DB trigger | Demotion and inactive promotion yes (A3); inserted rows covered by 0020       |
 | A Temporary Password must be replaced on first change | ADR-0019 §4/§14      | **No** — same password accepted (A2); handover can be discarded (A1)          |
 | Stale writes are refused, never last-write-wins       | ADR-0020             | Directions/routes only; **no** for create, detours, restrictions (W1, D1, R4) |
 | The polyline is never merged                          | ADR-0020 §6          | Yes in the resolver; re-derived edits can still move it silently (W3)         |
@@ -876,3 +877,4 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | Initial audit at `fc1a5a1`; 59 findings recorded, all Open                             |
 | 2026-12-05 | W1 Done: one active base Direction enforced by API, preflight and partial unique index |
 | 2026-12-05 | A2 Done: server refuses an unchanged password; the flag stays set                      |
+| 2026-12-05 | A3 Done: inactive Accounts cannot be promoted; the trigger covers INSERT and UPDATE    |

@@ -42,6 +42,10 @@ async function main(): Promise<void> {
         throw new Error(
           `${email} has no Account row. Run bootstrap:owner first.`,
         );
+      case "inactive-account":
+        throw new Error(
+          `${email} is deactivated. Reactivate the Account before promoting it to Super Admin.`,
+        );
       case "already":
         console.log(`${email} is already the Super Admin.`);
         break;
