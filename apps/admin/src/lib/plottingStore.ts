@@ -432,6 +432,11 @@ export interface PlottingState {
   /** Ends the session and everything it published â€” the panel's Esc. */
   clearSearchSession: () => void;
   /**
+   * Ends the browsing session but keeps the chosen place and its popup: a
+   * confident hit is the answer, so the results plate has nothing to add.
+   */
+  settleSearchOnPlace: () => void;
+  /**
    * Turns the selected POI into a stop: after the current selection when there
    * is one, otherwise appended. Ends the search session and frames the result.
    */
@@ -785,6 +790,19 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         poiHoverId: null,
         poiSelection: null,
         poiHit: null,
+        poiQuery: "",
+        poiStatus: null,
+        poiLoading: false,
+        searchActive: false,
+      }),
+    // P3: a confident hit is the answer, not a browsing session. Ending the
+    // session here (rather than clearing it) keeps the place, its marker and its
+    // popup, so Properties comes back and the chrome cannot disagree with what
+    // the map is showing.
+    settleSearchOnPlace: () =>
+      set({
+        poiCandidates: [],
+        poiHoverId: null,
         poiQuery: "",
         poiStatus: null,
         poiLoading: false,

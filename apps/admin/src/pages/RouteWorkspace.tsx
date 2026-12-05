@@ -142,6 +142,16 @@ function RouteWorkspaceInner() {
       store.requestEnter(null);
     }
   }, [detourOpen, editDetourId]);
+
+  // P3: restriction mode is a different editing session, so a place search
+  // cannot outlive it. Left open, the session hid the search plate for the
+  // whole range-picking flow and replayed a stale answer when the editor
+  // closed. Entering the editor abandons both the search and its popup.
+  useEffect(() => {
+    if (!restrictionEditing) return;
+    usePlottingStore.getState().clearSearchSession();
+    usePlottingStore.getState().setPoi(null);
+  }, [restrictionEditing]);
   // A search session owns the right column while it lasts: results when the
   // answer is ambiguous, nothing when a single hit is being shown on the map.
   const searchActive = usePlottingStore((s) => s.searchActive);

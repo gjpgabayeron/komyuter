@@ -58,6 +58,15 @@ function panelStateOf(s: SearchSnapshot) {
   });
 }
 
+/** The reason a search came back empty, or a general line for an unknown one. */
+function unavailableCopy(status: PoiSearchStatus): string {
+  if (status === null) return "Search is unavailable right now.";
+  const copy = UNAVAILABLE_COPY[
+    status as Exclude<PoiSearchStatus, "out_of_area" | null>
+  ] as string | undefined;
+  return copy ?? "Search is unavailable right now.";
+}
+
 /**
  * Right-hand plate for a search session: the ambiguous results list.
  *
@@ -126,16 +135,22 @@ export function SearchResultsPanel() {
 
   /** Highlights the row's pin — no camera request. */
   const previewOn = (hit: GeocodeHit) => {
+    // P3: a closing plate is animating out, not accepting input. Without this
+    // the rows stayed clickable for REVEAL_DURATION_MS and a click could select
+    // a place after the session had already ended.
+    if (!searchActive) return;
     setPoiHoverId(hit.id);
   };
 
   /** Drops the highlight — and still no camera request. */
   const previewOff = () => {
+    if (!searchActive) return;
     setPoiHoverId(null);
   };
 
   /** Marks the place, flies to it and opens its popup — the surface that can add a stop. */
   const select = (hit: GeocodeHit) => {
+    if (!searchActive) return;
     setPoi(hit.location, hit.name);
     requestPoiFocus({ kind: "point", location: hit.location });
     setPoiSelection(hit);
@@ -162,7 +177,11 @@ export function SearchResultsPanel() {
     <aside
       aria-label="Search results"
       aria-busy={state === "loading"}
-      className="flex h-full min-h-0 w-full flex-col overflow-hidden"
+      className={cn(
+        "flex h-full min-h-0 w-full flex-col overflow-hidden",
+        closing && "pointer-events-none",
+      )}
+      aria-hidden={closing || undefined}
     >
       <Plate
         padded="md"
@@ -285,7 +304,7 @@ export function SearchResultsPanel() {
           view.status !== null &&
           view.status !== "out_of_area" && (
             <p className="text-muted-foreground mt-2 px-1 text-xs">
-              {UNAVAILABLE_COPY[view.status]}
+              {unavailableCopy(view.status)}
             </p>
           )
         )}

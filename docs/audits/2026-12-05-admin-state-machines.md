@@ -142,7 +142,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | A8  | Medium   | Done   | Orphan identity; least-privilege invite default               | Accounts      |
 | P1  | High     | Done   | Read-only Account can create a phantom stop                   | Search/map    |
 | P2  | Medium   | Done   | Search loading can stick; area search has no ownership        | Search/map    |
-| P3  | Medium   | Open   | Search/selection/session coupling                             | Search/map    |
+| P3  | Medium   | Done   | Search/selection/session coupling                             | Search/map    |
 | P4  | Low      | Open   | Camera producers are unarbitrated                             | Search/map    |
 | P5  | Low      | Open   | Overview cache and gate edge cases                            | Search/map    |
 | X1  | Medium   | Open   | Query failures have no surface                                | Cross-cutting |
@@ -787,7 +787,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 - **Resolved (M2d, 2026-12-05):** the search effect's cleanup now clears the loading state along with aborting the request, so a superseded keystroke or an unmount cannot leave the plate spinning; the in-flight controller already aborts the older request before a newer answer is applied.
 
-#### P3 — Search/selection/session coupling · Medium · Open
+#### P3 - Search/selection/session coupling · Medium · Done
 
 - **Where:** `plottingStore` POI actions; `RouteWorkspace.tsx:149-169`.
 - **Trigger:** a confident hit; entering restriction mode; closing the search window.
@@ -795,6 +795,14 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** inconsistent chrome and stale click targets.
 - **Fix sketch:** make the session state own these transitions; close on mode change; disable rows immediately.
 - **Done when:** search state and visible columns never disagree.
+- **Resolved (M2d, 2026-12-05):** a confident hit now settles the session
+  (`settleSearchOnPlace`) instead of leaving `searchActive` true with nothing to
+  show, so the place, its marker and its popup survive while Properties returns;
+  entering restriction mode abandons the session and the popup
+  (`RouteWorkspace` effect); the closing plate is `pointer-events-none`,
+  `aria-hidden` and its row handlers refuse input once the session ended; and an
+  unknown empty-answer status renders a general line instead of an empty plate.
+  Covered by `searchSession.test.tsx`.
 
 #### P4 — Camera producers are unarbitrated · Low · Open
 
@@ -961,3 +969,4 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | W5, W6, W8, W9, W12, D1, D2, R4, R5 Done: one Direction Version governs base, detours and restrictions; base frozen at seed/restore; clean merge continues; undo cannot cross it; stale ranges stay visible            |
 | 2026-12-05 | N1, N2, N3, N4, N5, D5 Done: New Route and foreign-draft restore are guarded; one confirm navigates once; the URL mirrors the open Route with guarded Back; focus is restored; a Route switch closes the detour editor |
 | 2026-12-05 | S1-S8 Done: token-stamped endings, session epoch, recoverable unreachable state, cleared identities, server logout with cache/store reset, focus and 403 identity refresh, one end reason, request-failure notice      |
+| 2026-12-05 | P3 Done: a confident hit settles the session instead of leaving the chrome blank; restriction mode abandons the search; a closing plate refuses clicks                                                                 |

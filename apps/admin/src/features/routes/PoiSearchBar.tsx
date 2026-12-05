@@ -68,6 +68,7 @@ export function PoiSearchBar({
   const setPoiSearch = usePlottingStore((s) => s.setPoiSearch);
   const setSearchActive = usePlottingStore((s) => s.setSearchActive);
   const clearSearchSession = usePlottingStore((s) => s.clearSearchSession);
+  const settleSearchOnPlace = usePlottingStore((s) => s.settleSearchOnPlace);
   const searchActive = usePlottingStore((s) => s.searchActive);
   const mapViewport = usePlottingStore((s) => s.mapViewport);
   const candidates = usePlottingStore((s) => s.poiCandidates);
@@ -196,6 +197,11 @@ export function PoiSearchBar({
           setPoiHoverId(null);
           setPoi(hits[0].location, hits[0].name);
           setPoiSelection(hits[0]);
+          // P3: the search is answered, not still running. Keeping
+          // `searchActive` here left the workspace with neither plate — the
+          // properties column was hidden for a session that had nothing left
+          // to show.
+          settleSearchOnPlace();
           requestPoiFocus({ kind: "point", location: hits[0].location });
         } else {
           // A real choice: pins for the map, rows for the plate, framed together.
