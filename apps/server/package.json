@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "bootstrap:owner": "tsx src/scripts/bootstrap-owner.ts",
     "promote:owner": "tsx src/scripts/promote-owner.ts",
+    "repair:orphans": "tsx src/scripts/repair-orphan-identities.ts",
     "import:dataset": "tsx src/scripts/import-dataset.ts",
     "export:dataset": "tsx src/scripts/export-dataset.ts"
   },

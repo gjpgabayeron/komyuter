@@ -69,6 +69,22 @@ export function passwordChangeRequired(
   });
 }
 
+/**
+ * A deactivated Account keeps its Role and identity but is not a legal target
+ * for a Role change or a password reset: the handover would be unusable until
+ * someone reactivates it (audit A7). Its own code so the SPA can say what to
+ * do instead of showing a bare permissions refusal.
+ */
+export function accountInactive(
+  message = "This Account is deactivated. Reactivate it first.",
+): ApiError {
+  return new ApiError({
+    statusCode: 403,
+    code: ERROR_CODE.ACCOUNT_INACTIVE,
+    message,
+  });
+}
+
 export function notFound(message = "Not found"): ApiError {
   return new ApiError({ statusCode: 404, code: ERROR_CODE.NOT_FOUND, message });
 }

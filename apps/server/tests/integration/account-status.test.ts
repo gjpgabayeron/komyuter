@@ -355,4 +355,125 @@ describe("Account status and deactivation (M2b)", () => {
     expect(ownerDeactivate.statusCode).toBe(422);
     expect(ownerDeactivate.json().error.code).toBe("VALIDATION_ERROR");
   });
+
+  it("refuses a Role change that would overwrite a concurrent one (A4)", async () => {
+    const target = await createTestAdmin("status-race", "administrator");
+    const rolesResponse = await app.inject({
+      method: "GET",
+      url: "/api/admin/roles",
+      headers: auth(ownerToken),
+    });
+    expect(rolesResponse.statusCode).toBe(200);
+    const otherRole = rolesResponse
+      .json()
+      .data.find(
+        (role: { roleId: string; name: string }) =>
+          role.roleId !== "administrator" && role.roleId !== "super-admin",
+      );
+    expect(otherRole).toBeDefined();
+
+    const pool = createTestPool();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "update admin_users set role_id = $1 where user_id = $2",
+        [otherRole.roleId, target.userId],
+      );
+
+      // The route reads the pre-transaction row, then blocks on the row lock.
+      const pending = app.inject({
+        method: "PUT",
+        url: `/api/admin/accounts/${target.userId}/role`,
+        headers: auth(ownerToken),
+        payload: { roleId: "administrator" },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await client.query("COMMIT");
+
+      const refused = await pending;
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error.code).toBe("CONFLICT");
+    } finally {
+      client.release();
+      await pool.end();
+    }
+  });
+
+  it("allows only reactivation while the Account is deactivated (A7)", async () => {
+    const target = await createTestAdmin("status-inactive", "administrator");
+    const deactivated = await app.inject({
+      method: "PUT",
+      url: `/api/admin/accounts/${target.userId}/status`,
+      headers: auth(ownerToken),
+      payload: { isActive: false },
+    });
+    expect(deactivated.statusCode).toBe(200);
+
+    const roleChange = await app.inject({
+      method: "PUT",
+      url: `/api/admin/accounts/${target.userId}/role`,
+      headers: auth(ownerToken),
+      payload: { roleId: "viewer" },
+    });
+    expect(roleChange.statusCode).toBe(403);
+    expect(roleChange.json().error.code).toBe("ACCOUNT_INACTIVE");
+    expect(roleChange.json().error.message).toMatch(/reactivate/i);
+
+    const reset = await app.inject({
+      method: "POST",
+      url: `/api/admin/accounts/${target.userId}/password-reset`,
+      headers: auth(ownerToken),
+    });
+    expect(reset.statusCode).toBe(403);
+    expect(reset.json().error.code).toBe("ACCOUNT_INACTIVE");
+
+    const reactivated = await app.inject({
+      method: "PUT",
+      url: `/api/admin/accounts/${target.userId}/status`,
+      headers: auth(ownerToken),
+      payload: { isActive: true },
+    });
+    expect(reactivated.statusCode).toBe(200);
+    expect(reactivated.json().data.isActive).toBe(true);
+  });
+
+  it("projects mustChangePassword so Invited and Pending differ from Active (A6)", async () => {
+    const invited = await app.inject({
+      method: "POST",
+      url: "/api/admin/accounts",
+      headers: auth(ownerToken),
+      payload: {
+        email: `status-invited-${Date.now()}@komyuter.test`,
+        roleId: "administrator",
+      },
+    });
+    expect(invited.statusCode).toBe(201);
+    const { account, temporaryPassword } = invited.json().data;
+    expect(account.mustChangePassword).toBe(true);
+
+    const before = await app.inject({
+      method: "GET",
+      url: "/api/admin/accounts",
+      headers: auth(ownerToken),
+    });
+    const beforeRow = before
+      .json()
+      .data.find((row: { userId: string }) => row.userId === account.userId);
+    expect(beforeRow.mustChangePassword).toBe(true);
+    expect(beforeRow.lastSignInAt).toBeNull();
+
+    await signInAs(account.email, temporaryPassword);
+
+    const after = await app.inject({
+      method: "GET",
+      url: "/api/admin/accounts",
+      headers: auth(ownerToken),
+    });
+    const afterRow = after
+      .json()
+      .data.find((row: { userId: string }) => row.userId === account.userId);
+    expect(afterRow.mustChangePassword).toBe(true);
+    expect(afterRow.lastSignInAt).toBeTruthy();
+  });
 });
