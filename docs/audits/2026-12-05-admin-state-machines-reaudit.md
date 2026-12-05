@@ -251,7 +251,7 @@ API; none is style.
 - **Fix:** refuse dismissal while `issued !== null`, or require an explicit discard confirmation.
 - **Done when:** no dismissal path destroys an unacknowledged Temporary Password.
 
-#### RA-09 · "Leave anyway" from the history guard is undone by the URL effect — High · Open
+#### RA-09 · "Leave anyway" from the history guard is undone by the URL effect — High · Fixed
 
 - **Where:** `Provider:1080-1092, 1000-1035`; `router.tsx:30-31`
 - **Trigger:** dirty edit at `/routes/A`; accept the nav-confirm for the rail's Routes entry.
@@ -261,6 +261,8 @@ API; none is style.
 - **Impact:** "Leave anyway" is not honoured and the overview is unreachable until the draft is cleared.
 - **Fix:** run the same leave action as `confirmLeaveEdit` before replaying the history call.
 - **Done when:** one confirmation reaches `/routes` without a second prompt.
+
+- **Resolved (M2d re-audit, 2026-12-05):** `confirmLeaveNav` now clears `dirtyRef`, suppresses the guard for the replayed navigation and closes the edit (`openRoute(null)`) before re-issuing the queued history call, so one confirmation produces one navigation. Proven by `leaveNav.test.tsx` mounted with a real `BrowserRouter` so the patched `pushState` is exercised.
 
 #### RA-10 · Detour-scoped restriction ranges are never revalidated when the detour changes — High · Fixed
 
@@ -576,3 +578,4 @@ Each work package is independently green, carries its tests, and updates this do
 | 2026-12-05 | RA-WP2 | RA-03, RA-04, RA-05 fixed: every post-await write in the save/load paths is now owned by the Route and Direction that started it. |
 | 2026-12-05 | RA-WP2 | RA-33 and RA-34 fixed: a successful create clears its `…/new` slot, and a cache-seeded draft adopts the active Direction instead of being refused. |
 | 2026-12-05 | RA-WP3: RA-07, RA-22, RA-26, RA-36, RA-37 and RA-38 fixed — token-aware identity reads, a repeating backoff, expiry clearing client state, the password-change token bound to its epoch, tokenless 401s ignored, and revocation winning over expiry. |
+| 2026-12-05 | RA-WP4: RA-09 fixed — accepting the leave confirmation ends the edit before the queued navigation is replayed, so it is never intercepted a second time. |

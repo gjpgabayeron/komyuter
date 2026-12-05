@@ -1151,6 +1151,12 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     pendingNavRef.current = null;
     const original = originalNavRef.current;
     if (!pending || !original) return;
+    // Accepting the leave ends the edit the guard was protecting: otherwise the
+    // workspace stays dirty and its URL projection re-opens the edit and asks
+    // again (RA-09).
+    dirtyRef.current = false;
+    bypassGuardRef.current = true;
+    usePlottingStore.getState().openRoute(null);
     (pending.push ? original.push : original.replace).call(
       window.history,
       pending.data,

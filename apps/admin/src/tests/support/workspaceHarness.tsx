@@ -2,6 +2,7 @@
 import type { ReactNode } from "react";
 import { render, type RenderResult } from "@testing-library/react";
 import {
+  BrowserRouter,
   MemoryRouter,
   Route,
   Routes,
@@ -211,9 +212,11 @@ export interface HarnessOptions {
   /** The route address to mount at; `null` mounts the overview. */
   path?: string | null;
   children?: ReactNode;
+  /** Use the real History API so the patched pushState is exercised (RA-09). */
+  browser?: boolean;
 }
 
-function Probe(): ReactNode {
+export function Probe(): ReactNode {
   const {
     uiState,
     hasRoute,
@@ -420,15 +423,15 @@ export function renderWorkspaceHarness(
   const workspace = (children?: ReactNode) => (
     <RouteWorkspaceProvider>{children ?? <Probe />}</RouteWorkspaceProvider>
   );
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/routes" element={workspace(options.children)} />
-        <Route
-          path="/routes/:routeId/*"
-          element={workspace(options.children)}
-        />
-      </Routes>
-    </MemoryRouter>,
+  const routes = (
+    <Routes>
+      <Route path="/routes" element={workspace(options.children)} />
+      <Route path="/routes/:routeId/*" element={workspace(options.children)} />
+    </Routes>
   );
+  if (options.browser) {
+    window.history.replaceState(null, "", path);
+    return render(<BrowserRouter>{routes}</BrowserRouter>);
+  }
+  return render(<MemoryRouter initialEntries={[path]}>{routes}</MemoryRouter>);
 }
