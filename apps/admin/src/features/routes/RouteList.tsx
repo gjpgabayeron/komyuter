@@ -44,6 +44,7 @@ import {
   useRoutesQuery,
 } from "./useRouteQueries";
 import type { RouteSummary } from "./routesApi";
+import { toDraftStops } from "./stopPayload";
 import { STOP_TYPE_LABELS } from "./stopLabels";
 import { useRouteFilter, type RouteStatusFilter } from "./useRouteFilter";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
@@ -157,20 +158,7 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
         state.stops.every((stop, i) => stop.id === base.stops[i]?.stop_id);
       if (state.stops.length === 0 || pristineCacheSeed) {
         store.setDirectionId(base.direction_id);
-        store.setStops(
-          base.stops.map((stop) => ({
-            id: stop.stop_id,
-            name: stop.name,
-            type: stop.type,
-            location: stop.location.coordinates,
-            is_guaranteed_service: stop.is_guaranteed_service,
-            landmark_hint: stop.landmark_hint,
-            notes: stop.notes,
-            created_by: stop.created_by,
-            updated_by: stop.updated_by,
-          })),
-          base.base_polyline, // closes the chain when the route is a loop (FR-004)
-        );
+        store.setStops(toDraftStops(base.stops), base.base_polyline);
         store.setPolyline(base.base_polyline);
         // The loaded route is the saved baseline — undo back to it hides Save.
         store.captureSavedBaseline();

@@ -105,7 +105,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | N5  | Low      | Open   | Focus is not addressable; Back skips it                       | Navigation    |
 | W1  | Critical | Done   | Direction create silently re-kinds an existing Direction      | Save          |
 | W2  | High     | Open   | Save is not a freeze; the map stays live                      | Save          |
-| W3  | High     | Open   | Post-save stop hydration is lossy                             | Save          |
+| W3  | High     | Done   | Post-save stop hydration is lossy                             | Save          |
 | W4  | High     | Open   | Async continuation writes across a Route switch               | Save          |
 | W5  | High     | Open   | Base version is re-derived from the cache                     | Save          |
 | W6  | High     | Open   | Load Latest leaves the base stale                             | Save          |
@@ -376,7 +376,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** derive an `interactionLocked` state from `saving` and gate map/tool/drag handlers; or diff and re-apply post-save edits.
 - **Done when:** an edit attempted during a save is either rejected visibly or preserved after the response.
 
-#### W3 — Post-save stop hydration is lossy · High · Open
+#### W3 — Post-save stop hydration is lossy · High · Done
 
 - **Where:** `Provider:708-718`; server defaults at `directions.ts:166` and `:186`.
 - **Trigger:** save once, then edit and save again.
@@ -384,6 +384,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** stops that were not guaranteed become guaranteed, and landmark hints/notes are erased, on the second save of a session. Silent data loss in the seed dataset.
 - **Fix sketch:** keep the full stop shape when calling `setStops`, or re-seed from the detail query after save.
 - **Done when:** save → edit → save preserves all stop fields byte-for-byte (a round-trip test).
+- **Resolved (M2d, 2026-12-05):** one mapper pair in `apps/admin/src/features/routes/stopPayload.ts` now owns both directions of the conversion. `toDraftStop`/`toDraftStops` hydrate from `StopEntity` with the guarantee flag, landmark hint, notes and attribution; `toStopInput` builds the save payload from a draft stop. The save-response hydration, the saved baseline, the detail seed, Load Latest and the cached overview seed all use the mapper, so the second save sends back exactly what the first persisted. `stopPayload.test.ts` round-trips a fully populated stop, including null hints and notes, and fails before the mapper existed.
 
 #### W4 — Async continuation writes across a Route switch · High · Open
 
@@ -878,3 +879,4 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | W1 Done: one active base Direction enforced by API, preflight and partial unique index |
 | 2026-12-05 | A2 Done: server refuses an unchanged password; the flag stays set                      |
 | 2026-12-05 | A3 Done: inactive Accounts cannot be promoted; the trigger covers INSERT and UPDATE    |
+| 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                |

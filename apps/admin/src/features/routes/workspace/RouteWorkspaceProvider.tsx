@@ -45,6 +45,7 @@ import type {
   RouteDetail,
 } from "@/features/routes/routesApi";
 import { getRoute, snapPreview } from "@/features/routes/routesApi";
+import { toDraftStops, toStopInput } from "@/features/routes/stopPayload";
 import {
   mergeSnapshots,
   carryChoices,
@@ -694,17 +695,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       // Auto-default base label; the server derives the return label (FR-012).
       label: `To ${saveStops[saveStops.length - 1].name}`,
       base_polyline: polyline,
-      stops: saveStops.map((stop) => ({
-        stop_id: stop.id,
-        name: stop.name,
-        type: stop.type,
-        location: { type: "Point", coordinates: stop.location },
-        // Send the full row back: the server compares every field, so omitting
-        // these would look like an edit on every save and move `updated_by`.
-        is_guaranteed_service: stop.is_guaranteed_service,
-        landmark_hint: stop.landmark_hint ?? null,
-        notes: stop.notes ?? null,
-      })),
+      stops: saveStops.map(toStopInput),
     };
 
     try {
@@ -733,29 +724,11 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       // Passing the polyline here re-derives pathStopIds from the SERVER's
       // stop ids (new routes get fresh ids) — without it, a later name/type
       // edit would false-block save on the path↔stop equality guard.
-      store.setStops(
-        result.stops.map((stop) => ({
-          id: stop.stop_id,
-          name: stop.name,
-          type: stop.type,
-          location: stop.location.coordinates,
-          created_by: stop.created_by,
-          updated_by: stop.updated_by,
-        })),
-        result.base_polyline,
-      );
+      store.setStops(toDraftStops(result.stops), result.base_polyline);
       // The persisted state is the new baseline — the draft matches it exactly.
       baseRef.current = {
         version: result.version,
-        stops: result.stops.map((stop) => ({
-          id: stop.stop_id,
-          name: stop.name,
-          type: stop.type,
-          location: stop.location.coordinates,
-          is_guaranteed_service: stop.is_guaranteed_service,
-          landmark_hint: stop.landmark_hint,
-          notes: stop.notes,
-        })),
+        stops: toDraftStops(result.stops),
         routeMeta: baseMetaRef.current,
         polyline: result.base_polyline,
       };
@@ -831,20 +804,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     const base = detail.directions[0];
     const store = usePlottingStore.getState();
     store.setDirectionId(base.direction_id);
-    store.setStops(
-      base.stops.map((stop) => ({
-        id: stop.stop_id,
-        name: stop.name,
-        type: stop.type,
-        location: stop.location.coordinates,
-        is_guaranteed_service: stop.is_guaranteed_service,
-        landmark_hint: stop.landmark_hint,
-        notes: stop.notes,
-        created_by: stop.created_by,
-        updated_by: stop.updated_by,
-      })),
-      base.base_polyline,
-    );
+    store.setStops(toDraftStops(base.stops), base.base_polyline);
     store.setPolyline(base.base_polyline);
     store.captureSavedBaseline();
     store.clearHistory();
