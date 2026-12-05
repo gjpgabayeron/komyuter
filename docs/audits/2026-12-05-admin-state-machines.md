@@ -147,7 +147,7 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | P5  | Low      | Done   | Overview cache and gate edge cases                            | Search/map    |
 | X1  | Medium   | Done   | Query failures have no surface                                | Cross-cutting |
 | X2  | Low      | Done   | Duplicate error toasts                                        | Cross-cutting |
-| X3  | Low      | Open   | No error boundary                                             | Cross-cutting |
+| X3  | Low      | Done   | No error boundary                                             | Cross-cutting |
 | X4  | Low      | Done   | `ADMIN.md` §11 item 10 contradicts the code                   | Documentation |
 
 ---
@@ -858,7 +858,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Done when:** one failure yields one message.
 - **Resolved (M2d, 2026-12-05):** one owner per surface. The route metadata, direction save/replace, detour create/update and restriction create/update mutations no longer toast on error — the workspace save (conflict plate or one toast), the detour editor (`lastError`) and the restriction editor (`lastError`) report instead. The direct detour activation toggle in the Route header now owns its message explicitly, because its mutation is quiet. Destructive and standalone mutations (create/delete route, delete detour, deactivate restriction, fares, accounts) keep their hook toast, since no editor is on screen. `tests/errorSurface.test.tsx` pins both halves: the save-owned mutation stays silent, the direct delete still toasts once.
 
-#### X3 — No error boundary · Low · Open
+#### X3 — No error boundary · Low · Done
 
 - **Where:** `App.tsx`/`main.tsx`.
 - **Trigger:** a render error in the workspace.
@@ -866,6 +866,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Impact:** an unrecoverable blank screen with a live Draft in localStorage but no UI to restore it.
 - **Fix sketch:** a route-level error boundary that offers reload and draft recovery.
 - **Done when:** a thrown render error leaves the shell and a recovery path.
+- **Resolved (M2d, 2026-12-05):** `app/AppErrorBoundary.tsx` wraps the router inside `App.tsx`. A thrown render error now leaves a shell that says the dashboard stopped rendering, states that unsaved work is still on the device, and offers Reload the dashboard and Back to routes — so the Draft restore path is reachable instead of a blank page. `tests/errorBoundary.test.tsx` covers the passthrough and the thrown case.
 
 #### X4 — `ADMIN.md` §11 item 10 contradicts the code · Low · Done
 
@@ -992,3 +993,4 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | P5 Done: route writes drop the overview mirror; FocusPlate follows the live query; the gate reads the width floor before first paint                                                                                   |
 | 2026-12-05 | X1 Done: one QueryError surface with Retry; failed routes, directions, detours, restrictions and fare configs no longer render as empty lists                                                                          |
 | 2026-12-05 | X2 Done: one owner per failure — the save path and editors report; save-path mutations stopped toasting over them                                                                                                      |
+| 2026-12-05 | X3 Done: a render error leaves a shell with Reload and Back to routes; the Draft stays on the device                                                                                                                   |
