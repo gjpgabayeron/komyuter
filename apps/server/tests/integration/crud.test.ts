@@ -1087,6 +1087,75 @@ describe("fare configuration lifecycle guards (feature 006)", () => {
     };
   }
 
+  it("refuses assigning or activating onto a deactivated fare config (RA-15)", async () => {
+    const { fare_config_id } = await createFareConfig("Refused Assign", {
+      is_default: false,
+    });
+    // Deactivating is legal: no *active* route references it yet.
+    const off = await app.inject({
+      method: "DELETE",
+      url: `/api/admin/fare-configs/${fare_config_id}`,
+      headers: auth(),
+    });
+    expect(off.statusCode).toBe(200);
+
+    const assign = await app.inject({
+      method: "POST",
+      url: "/api/admin/routes",
+      headers: auth(),
+      payload: {
+        route_id: uniqueRouteId("assign-inactive"),
+        name: "Assign inactive",
+        short_name: "AI",
+        fare_config_id,
+      },
+    });
+    expect(assign.statusCode).toBe(422);
+    expect(assign.json().error.code).toBe("VALIDATION_ERROR");
+    expect(assign.json().error.message).toMatch(/deactivated/i);
+
+    // A draft created while the config was live cannot be taken live once the
+    // config has been deactivated underneath it.
+    const live = await createFareConfig("Activated Later", {
+      is_default: false,
+    });
+    const routeId = uniqueRouteId("activate-later");
+    const draft = await createRoute(routeId, live.fare_config_id, false);
+    const deactivate = await app.inject({
+      method: "DELETE",
+      url: `/api/admin/fare-configs/${live.fare_config_id}`,
+      headers: auth(),
+    });
+    expect(deactivate.statusCode).toBe(200);
+
+    const activate = await app.inject({
+      method: "PUT",
+      url: `/api/admin/routes/${routeId}`,
+      headers: auth(),
+      payload: { is_active: true, base_version: 1 },
+    });
+    expect(activate.statusCode).toBe(422);
+    expect(activate.json().error.message).toMatch(/deactivated/i);
+    expect(draft.is_active).toBe(false);
+  });
+
+  it("reports an unknown fare config as validation, not a 500 (RA-28)", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/admin/routes",
+      headers: auth(),
+      payload: {
+        route_id: uniqueRouteId("unknown-fare"),
+        name: "Unknown fare",
+        short_name: "UF",
+        fare_config_id: "fare-does-not-exist",
+      },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    expect(res.json().error.message).toMatch(/does not exist/i);
+  });
+
   it("rejects deactivating a fare config referenced by an active route with 409", async () => {
     const { fare_config_id } = await createFareConfig("Guard Active Ref");
     const routeId = uniqueRouteId("ref-active");

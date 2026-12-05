@@ -329,7 +329,7 @@ API; none is style.
 
 - **Resolved (M2d re-audit, 2026-12-05):** a deactivated row now offers reactivation only. `RoleTarget` carries `isActive`, so `assignableRoleChanges` returns `[]` and `canResetPassword` returns false for an inactive target; the transport no longer treats `ACCOUNT_INACTIVE` as a stale-Permissions signal, so the target's refusal cannot trigger a spurious `/me` read. Proven by `account-roles.test.ts` (deactivated row offers nothing), `account-reset.test.ts` (no reset while inactive) and `auth-transport.test.ts` (ACCOUNT_INACTIVE does not emit a permission change).
 
-#### RA-15 · An inactive fare config can still be assigned or activated onto — Medium · Open
+#### RA-15 · An inactive fare config can still be assigned or activated onto — Medium · Fixed
 
 - **Where:** `routes.ts:108,283-284`; `fare-configs.ts:264-278`
 - **Trigger:** API create/update with an inactive id, or activate a draft route after its config was
@@ -339,7 +339,9 @@ API; none is style.
 - **Fix:** load the config and refuse inactive on assignment and on activation.
 - **Done when:** no API path can produce that state.
 
-#### RA-16 · The route-side fare form is ungated and always offers the default toggle — Medium · Open
+- **Resolved (M2d re-audit, 2026-12-05):** the route write now loads the config it would point at. `assertFareConfigAssignable` refuses an inactive config on assignment and re-checks the effective reference when the Route is taken live, so a draft cannot go live on a config deactivated underneath it. Proven by `crud.test.ts` (assign refused 422, activation refused 422).
+
+#### RA-16 · The route-side fare form is ungated and always offers the default toggle — Medium · Fixed
 
 - **Where:** `FareConfigSelect.tsx:236-246,277-281`; `FareConfigForm.tsx:139`
 - **Trigger:** a `ROUTES_EDIT` Account without `FARES_EDIT` uses "New fare config".
@@ -347,6 +349,8 @@ API; none is style.
 - **Impact:** a control reserved for `FARES_EDIT` is drawn and only fails at submit.
 - **Fix:** gate on `fareAccess(...).showCreate`; pass `showDefaultToggle` through.
 - **Done when:** the picker never offers a form the Account cannot submit.
+
+- **Resolved (M2d re-audit, 2026-12-05):** the route-side picker asks the capability module (`fareAccess(capabilitiesFromPermissions(...))`). The “New fare config” entry renders only with `showCreate`, and the nested form receives `showDefaultToggle`, so a `ROUTES_EDIT`-only Account can assign but never create. Proven by `farePickerGate.test.tsx` (entry absent without `FARES_EDIT`, form with the default switch with it).
 
 #### RA-17 · Three paths discard a dirty restriction range without the prompt — Medium · Open
 
@@ -455,11 +459,13 @@ API; none is style.
 - **Impact:** X1's failure mode persists on the overview layer, fare picker, and role picker.
 - **Fix:** `QueryError` + Retry in all three.
 
-#### RA-28 · An unknown `fare_config_id` is a 500 — Low · Open
+#### RA-28 · An unknown `fare_config_id` is a 500 — Low · Fixed
 
 - **Where:** `routes.ts:101-115`
 - **Impact:** a stale/typo'd id reports a server fault instead of a validation refusal.
 - **Fix:** load the config and answer `422`/`404`.
+
+- **Resolved (M2d re-audit, 2026-12-05):** an unknown `fare_config_id` is now a 422 `VALIDATION_ERROR` naming the id, not a foreign-key 500. Proven by `crud.test.ts` (unknown config is validation).
 
 #### RA-29 · Fare form residue survives into the next session — Low · Open
 
@@ -589,3 +595,5 @@ Each work package is independently green, carries its tests, and updates this do
 | 2026-12-05 | RA-WP4: RA-09 fixed — accepting the leave confirmation ends the edit before the queued navigation is replayed, so it is never intercepted a second time. |
 | 2026-12-05 | RA-WP5 (part): RA-11, RA-12 and RA-13 fixed — the reset flag write is conditional on the observed Role/status, invite compensation reads the resolved Supabase error, and the orphan repair pages Accounts. |
 | 2026-12-05 | RA-14 fixed — inactive Account rows offer reactivation only, and `ACCOUNT_INACTIVE` no longer reads as stale Permissions. |
+| 2026-12-05 | RA-15 and RA-28 fixed — a Route may only be assigned an existing, active fare config, and activation re-checks it; an unknown id is a validation error. |
+| 2026-12-05 | RA-16 fixed — the route-side fare form is gated on `FARES_EDIT`, with the default toggle passed through. |

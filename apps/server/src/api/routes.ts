@@ -4,6 +4,7 @@ import type { AppDeps, AppInstance } from "./app";
 import {
   routes as routesTable,
   directions as directionsTable,
+  fareConfigs as fareConfigsTable,
 } from "../db/schema";
 import { conflict, notFound, validationError } from "./errors";
 import { requireBaseVersion, versionedWrite } from "./version";
@@ -18,6 +19,33 @@ import {
 
 function iso(value: unknown): string {
   return value instanceof Date ? value.toISOString() : String(value);
+}
+
+/**
+ * A Route may only point at an existing, active Fare Config (RA-15), and an
+ * unknown id is a validation error rather than a foreign-key 500 (RA-28).
+ * Clearing the reference (`null`) stays legal, and an existing reference to a
+ * since-deactivated config stays readable — it just cannot be re-assigned or
+ * taken live.
+ */
+async function assertFareConfigAssignable(
+  db: AppDeps["db"],
+  fareConfigId: string | null | undefined,
+): Promise<void> {
+  if (fareConfigId == null) return;
+  const [config] = await db
+    .select({ is_active: fareConfigsTable.is_active })
+    .from(fareConfigsTable)
+    .where(eq(fareConfigsTable.fare_config_id, fareConfigId))
+    .limit(1);
+  if (!config) {
+    throw validationError(`Fare config ${fareConfigId} does not exist`);
+  }
+  if (!config.is_active) {
+    throw validationError(
+      "That fare config is deactivated. Choose an active one.",
+    );
+  }
 }
 
 export async function registerRoutes(
@@ -97,6 +125,10 @@ export async function registerRoutes(
       if (taken.has(routeId)) {
         throw conflict(`Route ${routeId} already exists`);
       }
+
+      // A Route may only be created against a real, active Fare Config
+      // (RA-15); an unknown id is a validation error, not a FK 500 (RA-28).
+      await assertFareConfigAssignable(db, body.fare_config_id ?? null);
 
       const [inserted] = await db
         .insert(routesTable)
@@ -268,6 +300,8 @@ export async function registerRoutes(
         .select({
           route_id: routesTable.route_id,
           version: routesTable.version,
+          is_active: routesTable.is_active,
+          fare_config_id: routesTable.fare_config_id,
         })
         .from(routesTable)
         .where(eq(routesTable.route_id, routeId))
@@ -283,6 +317,24 @@ export async function registerRoutes(
       if (body.fare_config_id !== undefined)
         patch.fare_config_id = body.fare_config_id;
       if (body.is_active !== undefined) patch.is_active = body.is_active;
+
+      // RA-15: validate an assignment, and validate the reference again when
+      // the Route is being taken live — a draft may have been started against
+      // a config that has since been deactivated.
+      const nextFareConfigId =
+        patch.fare_config_id !== undefined
+          ? (patch.fare_config_id as string | null)
+          : existing.fare_config_id;
+      if (patch.fare_config_id !== undefined) {
+        await assertFareConfigAssignable(db, nextFareConfigId);
+      }
+      const nextIsActive =
+        patch.is_active !== undefined
+          ? (patch.is_active as boolean)
+          : existing.is_active;
+      if (nextIsActive) {
+        await assertFareConfigAssignable(db, nextFareConfigId);
+      }
 
       const updated = await versionedWrite(
         await db
