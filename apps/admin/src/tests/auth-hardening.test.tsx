@@ -84,6 +84,16 @@ function Probe(): ReactNode {
       <button data-testid="sign-out" onClick={auth.signOut}>
         Sign out
       </button>
+      <button
+        data-testid="change-password"
+        onClick={() => {
+          void auth
+            .changeOwnPassword("old-password", "new-password")
+            .catch(() => {});
+        }}
+      >
+        Change password
+      </button>
     </div>
   );
 }
@@ -171,6 +181,57 @@ describe("Session lifecycle hardening (S2, S4, S7)", () => {
     expect(screen.getByTestId("auth-probe").dataset.endReason).toBe("revoked");
     expect(screen.getByTestId("auth-probe").dataset.expired).toBe("false");
   });
+
+  it("lets revocation win over an expiry that arrives afterwards (RA-38)", async () => {
+    setStoredToken("token-1");
+    mocks.me.mockResolvedValue(mocks.userA);
+    renderAuth();
+    await flush();
+
+    act(() => emitAccessRevoked());
+    act(() => emitSessionExpired());
+
+    expect(screen.getByTestId("auth-probe").dataset.endReason).toBe("revoked");
+    expect(screen.getByTestId("auth-probe").dataset.expired).toBe("false");
+    expect(screen.getByTestId("auth-probe").dataset.revoked).toBe("true");
+  });
+
+  it("drops cached data when the session expires (RA-26)", async () => {
+    setStoredToken("token-1");
+    mocks.me.mockResolvedValue(mocks.userA);
+    renderAuth();
+    await flush();
+
+    queryClient.setQueryData(["private"], { secret: true });
+    act(() => emitSessionExpired());
+    await flush();
+
+    expect(queryClient.getQueryData(["private"])).toBeUndefined();
+  });
+
+  it("does not store the password-change token after a sign-out (RA-36)", async () => {
+    setStoredToken("token-1");
+    mocks.me.mockResolvedValue(mocks.userA);
+    const change = deferred<unknown>();
+    mocks.changePassword.mockReturnValue(change.promise);
+
+    renderAuth();
+    await flush();
+
+    fireEvent.click(screen.getByTestId("change-password"));
+    await flush();
+    fireEvent.click(screen.getByTestId("sign-out"));
+    await flush();
+
+    change.resolve(mocks.userB);
+    await flush();
+
+    expect(localStorage.getItem("komyuter.admin.token")).toBeNull();
+    expect(screen.getByTestId("auth-probe").dataset.status).toBe(
+      "unauthenticated",
+    );
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("");
+  });
 });
 
 describe("Unreachable recovery (S3)", () => {
@@ -196,6 +257,33 @@ describe("Unreachable recovery (S3)", () => {
     expect(screen.getByTestId("auth-probe").dataset.status).toBe(
       "authenticated",
     );
+  });
+
+  it("keeps backing off after a failed retry instead of stopping (RA-22)", async () => {
+    vi.useFakeTimers();
+    setStoredToken("token-1");
+    mocks.me.mockRejectedValue(
+      new ApiError("NETWORK", "Cannot reach the server."),
+    );
+
+    renderAuth();
+    await flush();
+    expect(mocks.me).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.me).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("auth-probe").dataset.status).toBe("unreachable");
+
+    await act(async () => {
+      vi.advanceTimersByTime(20_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.me).toHaveBeenCalledTimes(3);
   });
 });
 

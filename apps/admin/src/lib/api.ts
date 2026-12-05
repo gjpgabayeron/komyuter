@@ -21,18 +21,22 @@ export class ApiError extends Error {
   readonly status?: number;
   /** On VERSION_CONFLICT: the version the server now holds (ADR-0020). */
   readonly currentVersion?: number;
+  /** The token the failing request actually carried (S1, RA-07). */
+  readonly token?: string | null;
 
   constructor(
     code: string,
     message: string,
     status?: number,
     currentVersion?: number,
+    token?: string | null,
   ) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
     this.currentVersion = currentVersion;
+    this.token = token;
   }
 }
 
@@ -92,6 +96,8 @@ api.interceptors.response.use(
             body.error?.code ?? "INTERNAL",
             body.error?.message ?? "Request failed.",
             response.status,
+            undefined,
+            (response.config as TokenStampedConfig).authToken,
           ),
         );
       }
@@ -123,7 +129,8 @@ api.interceptors.response.use(
     // failures are none of them: they render the ordinary "invalid credentials"
     // message.
     const stamped = (error.config as TokenStampedConfig | undefined)?.authToken;
-    const tokenMatches = stamped === getStoredToken();
+    // A tokenless request must never be treated as a match (RA-37).
+    const tokenMatches = stamped != null && stamped === getStoredToken();
     if (!isLoginRequest(error.config?.url)) {
       const failure = classifyAuthFailure(status, envelopeCode);
       if (failure === "access-revoked" && tokenMatches) {
@@ -154,6 +161,7 @@ api.interceptors.response.use(
           body.error?.message ?? "Request failed.",
           status,
           body.error?.current_version,
+          stamped,
         ),
       );
     }
@@ -161,11 +169,23 @@ api.interceptors.response.use(
       // Raw 401 without an envelope (defensive — the API always envelopes,
       // but a proxy or mock may not): classify it like the envelope case.
       return Promise.reject(
-        new ApiError("UNAUTHORIZED", "Invalid or expired token", status),
+        new ApiError(
+          "UNAUTHORIZED",
+          "Invalid or expired token",
+          status,
+          undefined,
+          stamped,
+        ),
       );
     }
     return Promise.reject(
-      new ApiError("NETWORK", "Cannot reach the server.", status),
+      new ApiError(
+        "NETWORK",
+        "Cannot reach the server.",
+        status,
+        undefined,
+        stamped,
+      ),
     );
   },
 );

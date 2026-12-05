@@ -4,7 +4,13 @@ import type {
   Permission,
   RoleSummary,
 } from "@komyuter/shared";
-import { api, ApiError, clearStoredToken, setStoredToken } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  clearStoredToken,
+  getStoredToken,
+  setStoredToken,
+} from "@/lib/api";
 
 export interface AuthUser {
   id: string;
@@ -76,7 +82,12 @@ export async function me(): Promise<AuthUser | null> {
     };
   } catch (error) {
     if (error instanceof ApiError && error.code === "UNAUTHORIZED") {
-      clearStoredToken();
+      // Only the token that actually failed may be discarded; a late 401 for a
+      // token that has since been replaced must not end the newer session
+      // (RA-07).
+      if (error.token != null && error.token === getStoredToken()) {
+        clearStoredToken();
+      }
       return null;
     }
     throw error;
@@ -94,11 +105,15 @@ export async function me(): Promise<AuthUser | null> {
 export async function changePassword(
   currentPassword: string,
   newPassword: string,
-): Promise<AuthUser> {
+  isCurrent?: () => boolean,
+): Promise<AuthUser | null> {
   const { data } = await api.post<ChangePasswordResponse>(
     "/api/auth/password",
     { currentPassword, newPassword },
   );
+  // The session may have ended while the request was in flight; storing the
+  // fresh token after that would resurrect a dead session (RA-36).
+  if (isCurrent && !isCurrent()) return null;
   setStoredToken(data.access_token);
   const currentUser = await me();
   if (!currentUser) {

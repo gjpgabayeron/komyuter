@@ -79,7 +79,12 @@ export async function restoreSession(): Promise<RestoreResult> {
       : { status: "unauthenticated", user: null };
   } catch (error) {
     if (error instanceof ApiError && error.code === "UNAUTHORIZED") {
-      clearStoredToken();
+      // `me()` clears the stored token only when the failing token is still the
+      // current one; keep the same rule here so a late 401 for a replaced token
+      // cannot sign the newer session out (RA-07).
+      if (error.token != null && error.token === getStoredToken()) {
+        clearStoredToken();
+      }
       return { status: "unauthenticated", user: null };
     }
     if (isUnreachable(error)) {
@@ -103,6 +108,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [endReason, setEndReason] = useState<EndReason>("none");
   const [retrying, setRetrying] = useState(false);
+  // Re-arms the unreachable backoff after each failed attempt (RA-22).
+  const [retryTick, setRetryTick] = useState(0);
 
   /**
    * Every asynchronous restore or identity read carries the epoch it started
@@ -110,6 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * late response from the previous session cannot overwrite the new one (S2).
    */
   const epochRef = useRef(0);
+  const endReasonRef = useRef<EndReason>("none");
   const retryingRef = useRef(false);
   const retryAttemptRef = useRef(0);
   const lastFocusRefreshRef = useRef(0);
@@ -126,10 +134,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // token the request actually used (S1).
   useEffect(() => {
     return onSessionExpired(() => {
+      // Revocation is the stronger ending: once access is gone, a later expiry
+      // must not relabel it (RA-38).
+      if (endReasonRef.current === "revoked") return;
       epochRef.current += 1;
+      endReasonRef.current = "expired";
       setEndReason("expired");
       setUser(null);
       setStatus("unauthenticated");
+      // The cached data belonged to the session that just ended (RA-26).
+      clearClientState();
     });
   }, []);
 
@@ -141,6 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     return onAccessRevoked(() => {
       epochRef.current += 1;
+      endReasonRef.current = "revoked";
       setEndReason("revoked");
       setUser(null);
       setStatus("unauthenticated");
@@ -163,6 +178,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Any earlier restore or refresh is stale from this moment on (S2), and the
     // previous identity must not survive a failed attempt (S4).
     epochRef.current += 1;
+    endReasonRef.current = "none";
     setStatus("authenticating");
     setEndReason("none");
     setUser(null);
@@ -191,6 +207,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearStoredToken();
     clearClientState();
     setUser(null);
+    endReasonRef.current = "none";
     setEndReason("none");
     setStatus("unauthenticated");
   }, []);
@@ -207,10 +224,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const changeOwnPassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
       // The action stores the session it answers with before this resolves, so
-      // the identity read here is made with a live token.
+      // the identity read here is made with a live token. If the session ended
+      // while the request was in flight the token is not stored at all (RA-36).
       const epoch = epochRef.current;
-      const next = await changePassword(currentPassword, newPassword);
-      if (epoch === epochRef.current) setUser(next);
+      const next = await changePassword(currentPassword, newPassword, () => {
+        return epoch === epochRef.current;
+      });
+      if (next && epoch === epochRef.current) setUser(next);
     },
     [],
   );
@@ -262,6 +282,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const delay = retryDelayMs(retryAttemptRef.current);
     const timer = window.setTimeout(() => {
       retryAttemptRef.current += 1;
+      // Re-run this effect after the attempt so a still-unreachable backend
+      // schedules the next, longer delay instead of stopping at one (RA-22).
+      setRetryTick((tick) => tick + 1);
       void retry();
     }, delay);
     const wake = () => {
@@ -278,7 +301,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("online", wake);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [status, retry]);
+  }, [status, retry, retryTick]);
 
   // Capabilities freeze until reload otherwise (S6). Re-read `/me` when the
   // window regains focus, at most once per 30 seconds.

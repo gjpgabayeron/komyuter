@@ -228,7 +228,7 @@ API; none is style.
 - **Fix:** clear the preview on route/direction change; assert direction identity in `openEdit`.
 - **Done when:** a detour from another Direction cannot enter the editor.
 
-#### RA-07 · `me()` clears a rotated token on a stale 401 — High · Open
+#### RA-07 · `me()` clears a rotated token on a stale 401 — High · Fixed
 
 - **Where:** `features/auth/api.ts:77-80`; `auth.tsx:80-83`
 - **Trigger:** `/me` in flight with T1, token rotates to T2 (password change or second tab), response 401.
@@ -238,6 +238,8 @@ API; none is style.
 - **Fix:** carry the stamped token on the error and clear only when it still equals the stored token;
   use a captured token in `restoreSession`.
 - **Done when:** a stale `/me` 401 cannot clear a newer token, proven without mocking `me`.
+
+- **Resolved (M2d re-audit, 2026-12-05):** `me()` and `restoreSession` clear the stored token only when the failing `ApiError` carries a token equal to the current one; the interceptor stamps every failure with the token its request used. Proven by `auth-transport.test.ts` “keeps a rotated token when a stale /me answers 401”.
 
 #### RA-08 · An issued Temporary Password is destroyed by Escape, backdrop or X — High · Open
 
@@ -386,7 +388,7 @@ API; none is style.
 - **Fix:** clear the search (or force the right column) when a detour opens.
 - **Done when:** the detour panel is always reachable while open.
 
-#### RA-22 · The unreachable backoff fires exactly one retry — Medium · Open
+#### RA-22 · The unreachable backoff fires exactly one retry — Medium · Fixed
 
 - **Where:** `auth.tsx:257-281`
 - **Trigger:** backend down; stay visible and online.
@@ -395,6 +397,8 @@ API; none is style.
 - **Impact:** no 10 s→30 s loop; only the button, `online`, or visibility retries.
 - **Fix:** schedule from an attempt counter (or return the outcome and schedule the next).
 - **Done when:** repeated failures keep backing off to the cap, tested with two failures.
+
+- **Resolved (M2d re-audit, 2026-12-05):** the unreachable effect gained a `retryTick` dependency, so a failed attempt re-arms the next delay (10 s → 20 s → 30 s cap) instead of stopping after one. Proven by `auth-hardening.test.tsx` “keeps backing off after a failed retry”.
 
 #### RA-23 · No cross-tab token/identity synchronisation — Medium · Open
 
@@ -427,11 +431,13 @@ API; none is style.
 
 ### Low
 
-#### RA-26 · A 401 expiry does not clear client state — Low · Open
+#### RA-26 · A 401 expiry does not clear client state — Low · Fixed
 
 - **Where:** `auth.tsx:127-134` vs `:141-148`
 - **Impact:** the next Account can read the previous cache for the stale window.
 - **Fix:** `clearClientState()` in the expiry handler.
+
+- **Resolved (M2d re-audit, 2026-12-05):** the expiry subscription now calls `clearClientState()` after signing out, matching revocation. Proven by “drops cached data when the session expires”.
 
 #### RA-27 · Three query failures still render as empty content — Low · Open
 
@@ -489,24 +495,30 @@ API; none is style.
 - **Impact:** the plate keeps claiming a fixed range is out of date.
 - **Fix:** drop that restriction's warning on a successful save, or recompute.
 
-#### RA-36 · A password-change response stores its token outside the epoch — Low · Open
+#### RA-36 · A password-change response stores its token outside the epoch — Low · Fixed
 
 - **Where:** `auth.tsx:207-216`; `features/auth/api.ts:94-103`
 - **Impact:** signing out during the request leaves a live token in storage.
 - **Fix:** capture the epoch and store the token only if it still matches.
 
-#### RA-37 · A tokenless 401 counts as a matching token — Low · Open
+- **Resolved (M2d re-audit, 2026-12-05):** `changePassword` accepts an `isCurrent` guard and skips storing the fresh token when the epoch moved; `changeOwnPassword` passes it and ignores a null answer. Proven by “does not store the password-change token after a sign-out”.
+
+#### RA-37 · A tokenless 401 counts as a matching token — Low · Fixed
 
 - **Where:** `lib/api.ts:126`
 - **Impact:** `null === null`, so an unauthenticated 401 is classified as session expiry.
 - **Fix:** treat `stamped === null` as non-matching.
 
-#### RA-38 · Session-end precedence is still arrival order — Low · Open
+- **Resolved (M2d re-audit, 2026-12-05):** the interceptor's `tokenMatches` now requires a non-null stamped token, so an unauthenticated 401 is never treated as a match. Proven by “does not treat a tokenless 401 as a match”.
+
+#### RA-38 · Session-end precedence is still arrival order — Low · Fixed
 
 - **Where:** `auth.tsx` ending subscriptions; `auth-hardening.test.tsx:160-173`
 - **Impact:** simultaneous expiry and revocation resolve nondeterministically; the test pins the
   last-writer-wins behaviour the finding asked to replace.
 - **Fix:** define precedence (revocation wins) and test it.
+
+- **Resolved (M2d re-audit, 2026-12-05):** `endReasonRef` makes revocation the winning ending; an expiry arriving afterwards is ignored. Proven by “lets revocation win over an expiry that arrives afterwards”.
 
 ## 5. Test-integrity gaps
 
@@ -563,3 +575,4 @@ Each work package is independently green, carries its tests, and updates this do
 
 | 2026-12-05 | RA-WP2 | RA-03, RA-04, RA-05 fixed: every post-await write in the save/load paths is now owned by the Route and Direction that started it. |
 | 2026-12-05 | RA-WP2 | RA-33 and RA-34 fixed: a successful create clears its `…/new` slot, and a cache-seeded draft adopts the active Direction instead of being refused. |
+| 2026-12-05 | RA-WP3: RA-07, RA-22, RA-26, RA-36, RA-37 and RA-38 fixed — token-aware identity reads, a repeating backoff, expiry clearing client state, the password-change token bound to its epoch, tokenless 401s ignored, and revocation winning over expiry. |

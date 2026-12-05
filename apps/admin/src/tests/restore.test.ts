@@ -81,7 +81,13 @@ describe("restoreSession", () => {
   it("flips to unauthenticated and clears the token on a 401", async () => {
     setStoredToken("expired-token");
     mockedMe.mockRejectedValue(
-      new ApiError("UNAUTHORIZED", "Invalid or expired token"),
+      new ApiError(
+        "UNAUTHORIZED",
+        "Invalid or expired token",
+        401,
+        undefined,
+        "expired-token",
+      ),
     );
 
     const result = await restoreSession();

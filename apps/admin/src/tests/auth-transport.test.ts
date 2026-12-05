@@ -104,6 +104,27 @@ describe("Token-stamped session endings (S1)", () => {
     off();
   });
 
+  it("does not treat a tokenless 401 as a match (RA-37)", async () => {
+    const expired = vi.fn();
+    const off = onSessionExpired(expired);
+    rejectWith(401, unauthorized);
+
+    await expect(api.get("/api/admin/routes")).rejects.toBeInstanceOf(ApiError);
+
+    expect(expired).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("keeps a rotated token when a stale /me answers 401 (RA-07)", async () => {
+    setStoredToken("token-1");
+    rejectWith(401, unauthorized, () => setStoredToken("token-2"));
+
+    const { me } = await import("@/features/auth/api");
+    await expect(me()).resolves.toBeNull();
+
+    expect(getStoredToken()).toBe("token-2");
+  });
+
   it("does not revoke a newer session from a stale deactivation response", async () => {
     const revoked = vi.fn();
     const off = onAccessRevoked(revoked);
