@@ -389,6 +389,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
                           name: s.name,
                           location: s.location.coordinates,
                         })),
+                        (savedDetours ?? []).map((d) => d.label),
                       ),
                     );
                   }}

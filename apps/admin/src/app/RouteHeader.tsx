@@ -295,6 +295,7 @@ function BranchSwitcher({
               name: stop.name,
               location: stop.location.coordinates,
             })),
+            detours.map((detour) => detour.label),
           ),
         );
         break;
@@ -310,6 +311,7 @@ function BranchSwitcher({
               name: stop.name,
               location: stop.location.coordinates,
             })),
+            detours.map((detour) => detour.label),
           ),
         );
         break;

@@ -6,6 +6,7 @@ import {
   useUpdateDetourMutation,
 } from "@/features/routes/useRouteQueries";
 import { useAuth } from "@/features/auth/auth";
+import { ApiError } from "@/lib/api";
 import { clearDetourDraft, clearDetourDraftFor } from "@/lib/draft";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { routeKeys } from "@/lib/queryKeys";
@@ -146,6 +147,13 @@ export function useDetourSave() {
           directionVersion: saved.direction_version ?? baseVersion,
         };
       } catch (error) {
+        // D6: the detour was deleted by another Administrator. Surface an
+        // actionable state instead of repeating the 404 on every save.
+        if (error instanceof ApiError && error.code === "NOT_FOUND") {
+          useDetourStore.getState().setDeleted(true);
+          useDetourStore.getState().setLastError(null);
+          return { ok: false };
+        }
         setLastError(error instanceof Error ? error.message : "Save failed.");
         return { ok: false };
       }

@@ -5,6 +5,7 @@ import {
   type DetourTarget,
   type LoopSnapper,
 } from "@/features/detours/detourStore";
+import { detourDraftSignature } from "@/features/detours/target";
 
 const BASE: GeoLineString = {
   type: "LineString",
@@ -218,23 +219,22 @@ describe("detour store — undo/redo (US4, FR-019)", () => {
     expect(get().canRedo()).toBe(false);
   });
 
-  it("tracks label edits step by step", () => {
+  it("coalesces a label edit into one step (D4)", () => {
     const store = openNewStore();
     const get = () => store.getState();
 
     get().setLabel("Detour 9");
     get().setLabel("Detour 8");
     expect(get().label).toBe("Detour 8");
-    get().undo();
-    expect(get().label).toBe("Detour 9");
+    expect(get().past).toHaveLength(1);
     get().undo();
     expect(get().label).toBe("Detour 3"); // the seeded default
     get().redo();
-    expect(get().label).toBe("Detour 9");
+    expect(get().label).toBe("Detour 8");
 
     // Identity writes never create history noise.
     const futureBefore = get().future.length;
-    get().setLabel("Detour 9");
+    get().setLabel("Detour 8");
     expect(get().future.length).toBe(futureBefore);
   });
 });
@@ -362,5 +362,146 @@ describe("detour store — draft persistence (US4, T031)", () => {
     expect(state.exit?.index).toBe(2);
     expect(state.detourStops).toHaveLength(1);
     expect(state.draftOffer).toBe(false);
+  });
+});
+
+describe("detour store — M2d detour hardening (D3, D4, D6, D7)", () => {
+  it("coalesces a label burst into one undo step and clears touched at the opened state (D4)", () => {
+    const store = openNewStore();
+    const get = () => store.getState();
+    expect(get().label).toBe("Detour 3");
+
+    get().setLabel("Detour 3 A");
+    get().setLabel("Detour 3 AB");
+    get().setLabel("Detour 3 ABC");
+    expect(get().past).toHaveLength(1);
+
+    get().undo();
+    expect(get().label).toBe("Detour 3");
+    // Back at the composition the editor opened with: nothing to save.
+    expect(get().touched).toBe(false);
+  });
+
+  it("surfaces a deleted saved detour and can keep the work as a new one (D6)", () => {
+    const store = createDetourStore(stubSnap);
+    const get = () => store.getState();
+    get().openNew(TARGET);
+    placeNodes(store);
+    get().setDeleted(true);
+    expect(get().deleted).toBe(true);
+
+    get().keepAsNew();
+    expect(get().deleted).toBe(false);
+    expect(get().editDetourId).toBeNull();
+    expect(get().editBaseline).toBeNull();
+    expect(get().touched).toBe(true);
+    expect(get().detourStops).toHaveLength(1);
+  });
+
+  it("refuses a split point that is no longer on the base polyline (D7)", () => {
+    const store = openNewStore();
+    const get = () => store.getState();
+    store.setState({
+      entry: { coordinate: [122.7, 10.8], index: 0 } as never,
+      exit: { coordinate: MERGE, index: 2 } as never,
+      detourStops: [
+        {
+          id: "stop-a",
+          name: "Detour stop",
+          location: WAYPOINT,
+          type: "waiting_area",
+          is_guaranteed_service: false,
+          landmark_hint: null,
+          notes: null,
+        },
+      ],
+      loop: {
+        type: "LineString",
+        coordinates: [WAYPOINT, MERGE],
+      },
+      label: "Flood bypass",
+    });
+
+    const result = get().validateSave();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toMatch(/SPLIT node is no longer on the main route/i);
+  });
+
+  it("refuses a label another detour on the Direction already uses (D7)", () => {
+    const store = createDetourStore(stubSnap);
+    store
+      .getState()
+      .openNew({ ...TARGET, existingDetourLabels: ["Flood bypass"] });
+    const get = () => store.getState();
+    store.setState({
+      entry: { coordinate: SPLIT, index: 0 } as never,
+      exit: { coordinate: MERGE, index: 2 } as never,
+      detourStops: [
+        {
+          id: "stop-a",
+          name: "Detour stop",
+          location: WAYPOINT,
+          type: "waiting_area",
+          is_guaranteed_service: false,
+          landmark_hint: null,
+          notes: null,
+        },
+      ],
+      loop: { type: "LineString", coordinates: [SPLIT, WAYPOINT, MERGE] },
+      label: "Flood bypass",
+      commuterInstruction: "Take the bypass.",
+    });
+
+    const result = get().validateSave();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toMatch(/already uses that label/i);
+  });
+});
+
+describe("detour draft signature (D3)", () => {
+  const base = {
+    directionId: "dir-1",
+    editDetourId: null,
+    entry: null,
+    exit: null,
+    loop: null,
+    label: "Detour 3",
+    commuterInstruction: "",
+    driverInstruction: "",
+    isActive: true,
+    additionalDistanceMeters: null,
+    detourStops: [
+      {
+        id: "stop-a",
+        name: "Waiting area",
+        location: [122.5, 10.6] as const,
+        type: "waiting_area",
+        is_guaranteed_service: false,
+        landmark_hint: null,
+        notes: null,
+      },
+    ],
+  };
+
+  it("changes when a detour stop is renamed or annotated", () => {
+    const original = detourDraftSignature(base);
+    expect(
+      detourDraftSignature({
+        ...base,
+        detourStops: [{ ...base.detourStops[0]!, name: "Corner" }],
+      }),
+    ).not.toBe(original);
+    expect(
+      detourDraftSignature({
+        ...base,
+        detourStops: [{ ...base.detourStops[0]!, notes: "Under the tree" }],
+      }),
+    ).not.toBe(original);
+  });
+
+  it("does not change for a render-only difference", () => {
+    expect(detourDraftSignature(base)).toBe(detourDraftSignature({ ...base }));
   });
 });
