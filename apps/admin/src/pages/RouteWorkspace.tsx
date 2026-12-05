@@ -132,20 +132,23 @@ function RouteWorkspaceInner() {
   const restrictionEditing = useRestrictionStore((s) => s.editing);
   const restrictionSaving = useRestrictionStore((s) => s.saving);
   const routeId = usePlottingStore((s) => s.routeId);
+  const directionId = usePlottingStore((s) => s.directionId);
 
   useEffect(() => {
     const route = routeId;
-    const directionId = usePlottingStore.getState().directionId;
-    // M25: a restriction range survives a Back/unmount for this tab.
-    if (route && directionId) {
+    const direction = directionId;
+    // M25/R2: the detail load fills the Direction after the Route opens, so
+    // this effect must react to it; reading once on route change left the
+    // saved range stranded in sessionStorage.
+    if (route && direction) {
       try {
         const raw = window.sessionStorage.getItem(
-          restrictionDraftKey(route, directionId),
+          restrictionDraftKey(route, direction),
         );
         if (raw) {
           const saved = JSON.parse(raw) as SavedRestrictionDraft;
           window.sessionStorage.removeItem(
-            restrictionDraftKey(route, directionId),
+            restrictionDraftKey(route, direction),
           );
           useRestrictionStore.getState().enter();
           useRestrictionStore.setState({
@@ -169,12 +172,11 @@ function RouteWorkspaceInner() {
     }
     return () => {
       const state = useRestrictionStore.getState();
-      const liveDirection = usePlottingStore.getState().directionId;
-      if (route && liveDirection && state.editing && state.dirty) {
+      if (route && direction && state.editing && state.dirty) {
         try {
           const saved: SavedRestrictionDraft = {
             routeId: route,
-            directionId: liveDirection,
+            directionId: direction,
             fromIndex: state.fromIndex,
             toIndex: state.toIndex,
             mode: state.mode,
@@ -184,7 +186,7 @@ function RouteWorkspaceInner() {
             isActive: state.isActive,
           };
           window.sessionStorage.setItem(
-            restrictionDraftKey(route, liveDirection),
+            restrictionDraftKey(route, direction),
             JSON.stringify(saved),
           );
         } catch {
@@ -194,7 +196,7 @@ function RouteWorkspaceInner() {
       }
       useRestrictionStore.getState().exit();
     };
-  }, [routeId]);
+  }, [routeId, directionId]);
 
   // Restriction editing follows the focused path. Switching alternatives or
   // returning to Main must re-scope the editor instead of leaving markers and

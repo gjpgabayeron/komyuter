@@ -392,13 +392,20 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       setDraftOffers([]);
       return;
     }
-    // M6: never offer the slot for the Route/Direction that is open — it is
-    // already on screen, and restoring it would clobber the live draft.
+    // M6: suppress the live slot only while the live draft is actually dirty.
+    // R1: an open-but-clean Route must still be offered its own saved draft,
+    // or reopening after a reload silently strands the work until the TTL.
     const live = usePlottingStore.getState();
+    const liveMeta =
+      live.routeMeta !== null &&
+      baseMetaRef.current !== null &&
+      !sameRouteMeta(live.routeMeta, baseMetaRef.current);
+    const liveDirty = live.draftDirty || liveMeta;
     setDraftOffers(
       listDrafts(userId).filter(
         (draft) =>
           !(
+            liveDirty &&
             draft.routeId === live.routeId &&
             draft.directionId === live.directionId
           ),
