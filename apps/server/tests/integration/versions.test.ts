@@ -477,4 +477,55 @@ describe("Route and Direction versions (ADR-0020)", () => {
     });
     expect([400, 422]).toContain(restrictionDelete.statusCode);
   });
+
+  it("warns when a detour loop move invalidates a detour-scoped range (RA-10)", async () => {
+    const { routeId } = await createRoute();
+    const direction = await createPlottedDirection(routeId);
+
+    const loop = (mid: [number, number]): GeoLineString => ({
+      type: "LineString",
+      coordinates: [A, mid, B],
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/admin/directions/${direction.direction_id}/detours`,
+      headers: auth(),
+      payload: {
+        ...detourBody("Scoped"),
+        detour_polyline: loop([122.51, 10.61]),
+        base_version: direction.version,
+      },
+    });
+    expect(created.statusCode).toBe(201);
+
+    // The range indexes into the detour loop, not the base polyline.
+    const restriction = await app.inject({
+      method: "POST",
+      url: `/api/admin/directions/${direction.direction_id}/restrictions`,
+      headers: auth(),
+      payload: {
+        from_coord_index: 0,
+        to_coord_index: 1,
+        kind: "no_loading",
+        detour_id: created.json().data.detour_id,
+        base_version: created.json().data.direction_version,
+      },
+    });
+    expect(restriction.statusCode).toBe(201);
+
+    const movedResponse = await app.inject({
+      method: "PUT",
+      url: `/api/admin/detours/${created.json().data.detour_id}`,
+      headers: auth(),
+      payload: {
+        detour_polyline: loop([122.505, 10.605]),
+        base_version: restriction.json().data.direction_version,
+      },
+    });
+    expect(movedResponse.statusCode).toBe(200);
+    expect(movedResponse.json().data.restriction_warnings).toHaveLength(1);
+    expect(movedResponse.json().data.restriction_warnings[0]).toMatch(
+      /Re-range/,
+    );
+  });
 });

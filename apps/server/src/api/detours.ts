@@ -1,18 +1,24 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createDetourSchema, updateDetourSchema } from "@komyuter/shared";
-import type { GeoPoint, StopType } from "@komyuter/shared";
+import type { GeoLineString, GeoPoint, StopType } from "@komyuter/shared";
 import type { AppDeps, AppInstance } from "./app";
 import {
   directions as directionsTable,
   detours as detoursTable,
   detourStops as detourStopsTable,
+  restrictions as restrictionsTable,
 } from "../db/schema";
-import { asLineStringFromGeoJSON, asPointFromGeoJSON } from "../db/queries";
+import {
+  asLineStringFromGeoJSON,
+  asPointFromGeoJSON,
+  asGeoJSON,
+} from "../db/queries";
 import { notFound, validationError } from "./errors";
 import { uuidId } from "../domain/ids";
 import {
   assertDetourLoopEndpoints,
   assertPointOnLine,
+  findStaleRestrictionWarnings,
   loadBasePolyline,
 } from "../domain/validation";
 import { loadDetours, loadDetourStopsByDetour } from "../domain/entities";
@@ -330,6 +336,40 @@ export async function registerDetours(
           detourId,
         );
 
+      // RA-10: a restriction scoped to this detour indexes into the detour
+      // loop, not the base polyline. Replacing the loop can move the stretch a
+      // range covers, so the same stale-range check the base save performs is
+      // applied here and returned to the editor (W12's plate then shows it).
+      let restrictionWarnings: string[] = [];
+      if (body.detour_polyline !== undefined) {
+        const detourRestrictions = await db
+          .select({
+            restriction_id: restrictionsTable.restriction_id,
+            from_coord_index: restrictionsTable.from_coord_index,
+            to_coord_index: restrictionsTable.to_coord_index,
+          })
+          .from(restrictionsTable)
+          .where(
+            and(
+              eq(restrictionsTable.detour_id, detourId),
+              eq(restrictionsTable.is_active, true),
+            ),
+          );
+        // The row's geometry is stored as geometry, not JSON; ask PostGIS for
+        // the GeoJSON the comparison needs.
+        const [loopRow] = await db
+          .select({ polyline: asGeoJSON(detoursTable.detour_polyline) })
+          .from(detoursTable)
+          .where(eq(detoursTable.detour_id, detourId))
+          .limit(1);
+        restrictionWarnings = findStaleRestrictionWarnings(
+          existing.direction_id,
+          (loopRow?.polyline as GeoLineString | undefined) ?? null,
+          body.detour_polyline,
+          detourRestrictions,
+        );
+      }
+
       const patch: Record<string, unknown> = {};
       if (body.label !== undefined) patch.label = body.label.trim();
       if (body.entry !== undefined)
@@ -384,7 +424,11 @@ export async function registerDetours(
       const updated = detours.find((d) => d.detour_id === detourId);
       return {
         success: true,
-        data: { ...updated, direction_version: directionVersion },
+        data: {
+          ...updated,
+          direction_version: directionVersion,
+          restriction_warnings: restrictionWarnings,
+        },
       };
     },
   );
