@@ -1,0 +1,874 @@
+# Admin dashboard — state-machine audit findings
+
+| Field      | Value                                                                                                                                                              |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Audit date | 2026-12-05                                                                                                                                                         |
+| Baseline   | `fc1a5a1` (`fix/admin-state-machine`)                                                                                                                              |
+| Scope      | `apps/admin` and the server routes it drives (`apps/server/src/api`)                                                                                               |
+| Status     | Open — tracker                                                                                                                                                     |
+| Method     | Static read of every feature module; four parallel read-throughs of server transitions; first-hand verification of every High finding; no runtime, no code changes |
+| Author     | Agent audit (OpenCode)                                                                                                                                             |
+
+> **Provenance.** This is a dated audit record and work tracker, not a design document. It describes what the code did at the baseline above and what should change. Where it disagrees with the code, the code wins; where it disagrees with an ADR, the ADR wins. It must not grow into a second specification — findings close, the document shrinks.
+
+> **Execution plan.** Work packages, order, migrations and tests live in
+> `docs/audits/2026-12-05-admin-state-machines-plan.md` under milestone **M2d**. This file owns what
+> is wrong and each finding's acceptance criterion; that file owns how it is fixed.
+
+---
+
+## 1. How to use this tracker
+
+- **IDs are stable.** `S` session, `N` navigation/workspace view, `W` save/conflict, `D` detour, `R` restriction, `F` fares, `A` accounts, `P` place search/map, `X` cross-cutting. Do not renumber; close with a status instead.
+- **Status values:** `Open`, `In progress`, `Blocked`, `Done`, `Won't fix`. Add the issue/PR link and owner in the finding header.
+- **Severity** is impact if the state is reached × likelihood in normal multi-admin use. It is not a code-quality score.
+  - `Critical` — silent, unrecoverable corruption of the seed dataset or identity state.
+  - `High` — work loss, wrong-entity write, session/credential invariant broken.
+  - `Medium` — stranded UI state, stale data, a guard that exists on one path but not another.
+  - `Low` — misleading copy, dead state, polish with no write consequence.
+- **"Done when"** is the acceptance criterion. Prefer a failing test first; several findings are only reproducible with fake timers or a concurrent request.
+- Every finding is a **state-transition defect**: either a transition is missing, a guard is attached to a call site rather than the transition, or an asynchronous completion writes into state that has moved on.
+
+### Reading the workspace machine
+
+The audit uses these terms throughout:
+
+| Term                  | Meaning                                                                                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Machine**           | A named set of states, events, guards, and side effects owned by one module                                                                                        |
+| **Dirty source**      | One of `draftDirty` (plotting), `metaDirty` (route details), `detour.open && touched`, `restriction.editing && dirty`                                              |
+| **`showSave`**        | The union of the four dirty sources; drives the Save button, the navigation guard, and the unload prompt                                                           |
+| **Draft**             | Per-Account, per-route/direction localStorage payload with a 24 h TTL and schema v2 (`lib/draft.ts`)                                                               |
+| **Direction Version** | Integer column on `directions`; writes carry `base_version` and are compare-and-swapped server-side                                                                |
+| **Capability**        | One of five permissions projected for the SPA (`lib/capabilities.ts`)                                                                                              |
+| **Refusal contract**  | `401` ends the session; `403 ACCOUNT_DEACTIVATED` ends it with a distinct message; `403 PASSWORD_CHANGE_REQUIRED` keeps it; a bare `403 FORBIDDEN` is a toast only |
+
+**Path aliases**
+
+| Alias           | Path                                                                  |
+| --------------- | --------------------------------------------------------------------- |
+| `Provider`      | `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx` |
+| `plotting`      | `apps/admin/src/lib/plottingStore.ts`                                 |
+| `detourStore`   | `apps/admin/src/features/detours/detourStore.ts`                      |
+| `auth`          | `apps/admin/src/features/auth/auth.tsx`                               |
+| `api`           | `apps/admin/src/lib/api.ts`                                           |
+| `accounts.ts`   | `apps/server/src/api/accounts.ts`                                     |
+| `directions.ts` | `apps/server/src/api/directions.ts`                                   |
+
+Domain vocabulary (Route, Direction, Draft, Alternative Route, Restriction, Account) is defined in `CONTEXT.md`; this document does not redefine it.
+
+---
+
+## 2. Summary
+
+**59 findings:** 1 Critical, 21 High, 25 Medium, 12 Low.
+
+The dashboard is eight overlapping machines sharing five mutable stores and a query cache. Three systemic properties explain most findings:
+
+1. **"Dirty" is computed, not owned.** Four sources are unioned into `showSave` (`Provider:821-824`); no machine can consume another's state safely and none resets atomically.
+2. **The version protocol is half-enforced.** Directions and routes use compare-and-swap; direction creation, detours, and restrictions do not. The UI claims a guarantee the server does not provide on those paths.
+3. **Guards live at call sites, not transitions.** Route switching and Back are guarded; New Route, foreign-draft restore, browser Back/Forward, and mid-save navigation are not.
+
+### Top risks (triage order)
+
+| Rank | ID  | Finding                                                                                                | Severity |
+| ---- | --- | ------------------------------------------------------------------------------------------------------ | -------- |
+| 1    | W1  | A save with `directionId === null` converts an existing active Direction into the derived return       | Critical |
+| 2    | W3  | A successful save strips stop metadata; the next save flips guaranteed-service to true and nulls hints | High     |
+| 3    | W2  | The map stays interactive during a save; in-flight edits are overwritten and the draft is cleared      | High     |
+| 4    | W4  | Leaving mid-save lets the continuation write the old Route's state into the new one                    | High     |
+| 5    | S1  | A stale `401` clears a freshly issued token                                                            | High     |
+| 6    | A2  | Forced password change accepts the current password as the new one                                     | High     |
+| 7    | A1  | The only copy of a temporary password can be discarded mid-mutation                                    | High     |
+| 8    | A3  | An inactive Account can become the permanent owner                                                     | High     |
+| 9    | D1  | Detour edit is unconditional last-write-wins                                                           | High     |
+| 10   | N3  | Confirming leave fires the patched history and asks a second time                                      | High     |
+| 11   | N1  | New Route bypasses the leave guard                                                                     | High     |
+| 12   | P1  | A read-only Account can add a phantom stop                                                             | High     |
+
+### Register
+
+| ID  | Sev      | Status | Finding                                                       | Machine       |
+| --- | -------- | ------ | ------------------------------------------------------------- | ------------- |
+| S1  | High     | Open   | Stale `401` clears a fresh token                              | Session       |
+| S2  | High     | Open   | Restore has no epoch; late response overwrites sign-in        | Session       |
+| S3  | High     | Open   | `unreachable` is a terminal trap                              | Session       |
+| S4  | Medium   | Open   | Failed sign-in leaves the previous user and token             | Session       |
+| S5  | Medium   | Open   | Sign-out is local; caches and stores survive                  | Session       |
+| S6  | Medium   | Open   | Capabilities freeze until reload                              | Session       |
+| S7  | Medium   | Open   | Session flags overwrite each other                            | Session       |
+| S8  | Low      | Open   | Mid-session backend failure is invisible                      | Session       |
+| N1  | High     | Open   | New Route bypasses the leave guard                            | Navigation    |
+| N2  | High     | Open   | Foreign-draft restore bypasses the guard                      | Navigation    |
+| N3  | High     | Open   | Leave confirm double-fires on navigation                      | Navigation    |
+| N4  | Medium   | Open   | URL and store diverge by design                               | Navigation    |
+| N5  | Low      | Open   | Focus is not addressable; Back skips it                       | Navigation    |
+| W1  | Critical | Open   | Direction create silently re-kinds an existing Direction      | Save          |
+| W2  | High     | Open   | Save is not a freeze; the map stays live                      | Save          |
+| W3  | High     | Open   | Post-save stop hydration is lossy                             | Save          |
+| W4  | High     | Open   | Async continuation writes across a Route switch               | Save          |
+| W5  | High     | Open   | Base version is re-derived from the cache                     | Save          |
+| W6  | High     | Open   | Load Latest leaves the base stale                             | Save          |
+| W7  | Medium   | Open   | Failure attribution always says "direction"                   | Save          |
+| W8  | Medium   | Open   | Clean auto-merge aborts the batch                             | Save          |
+| W9  | Medium   | Open   | Undo after merge can overwrite the other side                 | Save          |
+| W10 | Medium   | Open   | No re-entrancy guard or transport timeout                     | Save          |
+| W11 | Low      | Open   | Clean Ctrl+S reports "Saved just now"                         | Save          |
+| W12 | Low      | Open   | Restriction warnings are toast-only; no invalidation          | Save          |
+| D1  | High     | Open   | Detour edit is unconditional last-write-wins                  | Detour        |
+| D2  | Medium   | Open   | Create conflict check is a cached count                       | Detour        |
+| D3  | High     | Open   | Detour draft omits its stops                                  | Detour        |
+| D4  | Medium   | Open   | `touched` survives undo; text history is per keystroke        | Detour        |
+| D5  | High     | Open   | Detour survives a Route switch                                | Detour        |
+| D6  | Medium   | Open   | A deleted detour strands the editor                           | Detour        |
+| D7  | Low      | Open   | Client validation trusts the server for placement and labels  | Detour        |
+| R1  | High     | Open   | Same-vertex double pick strands the editor                    | Restriction   |
+| R2  | High     | Open   | The next Add click wipes a completed range                    | Restriction   |
+| R3  | Medium   | Open   | Dirty ranges are dropped without confirmation                 | Restriction   |
+| R4  | Medium   | Open   | Index ranges can be saved against a changed path              | Restriction   |
+| R5  | Medium   | Open   | `markSaved` can overwrite a newer draft                       | Restriction   |
+| R6  | Low      | Open   | Inherited rows are inert; dead save path exists               | Restriction   |
+| F1  | Medium   | Open   | Fare dialog lifecycle gaps                                    | Fares         |
+| F2  | Medium   | Open   | Inactive fare configs are offered                             | Fares         |
+| F3  | Medium   | Open   | "No fare config" becomes the server default                   | Fares         |
+| F4  | Low      | Open   | Stale `active_route_count`; ungated create; aria-only disable | Fares         |
+| A1  | High     | Open   | Temporary password can be discarded mid-mutation              | Accounts      |
+| A2  | High     | Open   | Same-password change is accepted server-side                  | Accounts      |
+| A3  | High     | Open   | Inactive Account can be promoted to owner                     | Accounts      |
+| A4  | High     | Open   | Status/Role/Reset are read-check-write                        | Accounts      |
+| A5  | Medium   | Open   | Reset writes the credential before the flag                   | Accounts      |
+| A6  | Medium   | Open   | Invited/pending states are not represented                    | Accounts      |
+| A7  | Medium   | Open   | Deactivated Accounts remain mutable                           | Accounts      |
+| A8  | Medium   | Open   | Orphan identity; least-privilege invite default               | Accounts      |
+| P1  | High     | Open   | Read-only Account can create a phantom stop                   | Search/map    |
+| P2  | Medium   | Open   | Search loading can stick; area search has no ownership        | Search/map    |
+| P3  | Medium   | Open   | Search/selection/session coupling                             | Search/map    |
+| P4  | Low      | Open   | Camera producers are unarbitrated                             | Search/map    |
+| P5  | Low      | Open   | Overview cache and gate edge cases                            | Search/map    |
+| X1  | Medium   | Open   | Query failures have no surface                                | Cross-cutting |
+| X2  | Low      | Open   | Duplicate error toasts                                        | Cross-cutting |
+| X3  | Low      | Open   | No error boundary                                             | Cross-cutting |
+| X4  | Low      | Open   | `ADMIN.md` §11 item 10 contradicts the code                   | Documentation |
+
+---
+
+## 3. Machine reference (context for the findings)
+
+### M1 — Session, auth, guard
+
+```
+loading ──me ok──────────────► authenticated ──401──────────────► unauthenticated(sessionExpired)
+   │                                │  └────ACCOUNT_DEACTIVATED──► unauthenticated(accessRevoked)
+   │  └──5xx / network──► unreachable│
+   │        └──retry────► loading    └──PASSWORD_CHANGE_REQUIRED──► authenticated; flag drives /change-password
+   └──no token / bad token──► unauthenticated
+
+unauthenticated ──signIn──► authenticating ──ok──► authenticated
+                                       └──fail──► unauthenticated   (old user + token retained)
+```
+
+Files: `features/auth/*`, `lib/api.ts`, `lib/capabilities.ts`, `lib/sections.ts`, `RequireAuth`, `SectionGuard`, `router.tsx`.
+Server contract: `apps/server/src/api/auth.ts` guard order is `401` → non-admin `403` → deactivated `403` → password-flag `403` → permission `403`; only `/api/admin/me` and `POST /api/auth/password` are admitted while the flag is set.
+
+### M2 — Workspace view
+
+| State      | Entered when             | Main exits                                |
+| ---------- | ------------------------ | ----------------------------------------- |
+| `empty`    | loaded, zero routes      | route created                             |
+| `overview` | no open route, no focus  | row click → edit; line click → focus      |
+| `focus`    | `focusedRouteId != null` | Edit → edit; X / empty map → overview     |
+| `edit`     | `routeId != null`        | Back/Esc → overview; switch → edit(other) |
+
+Read-only is a parallel variant: `workspaceAccess` removes mutating affordances but does not change the graph. `empty` never flashes before load (`deriveUiState`).
+
+### M3 — Save / conflict
+
+```
+clean ──edit──► dirty ──Save──► saving ──ok──► clean (baseline replaced, history cleared)
+                                   │
+                                   ├─409 VERSION_CONFLICT──► beginResolution()
+                                   │        ├─ no conflicts ──► applyMerged()  (returns false)
+                                   │        └─ conflicts ─────► resolver ──Apply──► dirty
+                                   │
+                                   ├─409 CONFLICT ───────────► conflict banner
+                                   └─404 Direction ──────────► deleted-direction dialog
+```
+
+`saveAll` is a batch: detour → restriction → plot → metadata, aborting on the first failure. `saving` is one global flag; the four dirty sources remain independent.
+
+### M4 — Detour composition
+
+`openNew` / `openEdit` → `entry` (click projected onto the base) → `exit` (order and 30 m guards) → `waypoint` (append stops) → `saving` → `closed`.
+Refusals: `order` (with swap) and `degenerate`. Loop rebuild is latest-wins by sequence; failure falls back to a straight line plus a warning.
+
+### M5 — Restriction range
+
+`detached → editing(idle) → picking(from) → picking(to) → complete(idle)`; plus `select`, `re-range`, `moveEndpoint`, `inherited`.
+Inheritance keeps only ranges wholly inside the preserved prefix (`to <= entry`) or suffix (`from >= exit`).
+
+### M6 — Fare configurations
+
+List: `loading / error / empty / table`. Dialog is modelled by two booleans (`createOpen`, `editingConfig`) rather than one mode enum. Server guards: one default, in-use guard, validation via shared zod.
+
+### M7 — Account lifecycle
+
+```
+invite ──► invited (active + must_change_password, never signed in)
+               │ first sign-in with temp
+               ▼
+            pending (active + flag) ──own change──► active
+active ──deactivate──► deactivated ──reset──► deactivated + temp (still mutable)
+active ──promoteOwner──► super admin (single, permanent)
+identity deleted ──► orphan Account row
+```
+
+No lifecycle enum, no timestamps, no audit trail. State is derived from `is_active` × `must_change_password` × `is_super_admin` × `role_id`.
+
+### M8 — Place search
+
+`idle → loading → results | empty | unavailable | absent`, then `preview → committed`, with a session that can be cleared or dismissed. `searchActive` is an overlay on the workspace, not a fifth view state.
+
+---
+
+## 4. Findings
+
+Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, and a completion test. Findings are grouped by machine; cross-machine defects are in §5.
+
+### 4.1 Session (S)
+
+#### S1 — A stale `401` clears a fresh token · High · Open
+
+- **Where:** `api:100-106`; `features/auth/api.ts:79-95`.
+- **Trigger:** a request is issued with token T1; the password is changed (token T2 issued); the T1 request resolves `401`.
+- **Behaviour:** the interceptor clears whatever token is current and emits `sessionExpired`.
+- **Impact:** the user is signed out immediately after a successful password change or a concurrent tab's refresh; the fresh session is destroyed by a superseded request.
+- **Fix sketch:** stamp each request with the token it used; clear only when the failing token equals the current token; ignore `401` from superseded tokens.
+- **Done when:** a test rotates the token while a request is in flight, resolves that request `401`, and asserts the new session and token survive.
+
+#### S2 — Restore has no epoch · High · Open
+
+- **Where:** `auth.tsx:118-131`; `restoreSession` at `:58-84`.
+- **Trigger:** mount restore is slow; the user signs in, changes a password, or a session event lands before the restore resolves.
+- **Behaviour:** the cancelled flag only guards unmount; a late restore result still writes `status`.
+- **Impact:** a successful sign-in can be overwritten by a stale `unauthenticated` or `authenticated` result; StrictMode doubles the race.
+- **Fix sketch:** an incrementing epoch captured at call time and checked before every write.
+- **Done when:** a deferred restore resolving after sign-in cannot change the state.
+
+#### S3 — `unreachable` is a terminal trap · High · Open
+
+- **Where:** `auth.tsx:58-84`; `BackendUnreachable.tsx`.
+- **Trigger:** cold load while the backend is down, or a 5xx on `/me`.
+- **Behaviour:** the plate offers Retry only; no sign-out, no account switch, no online listener, no timer.
+- **Impact:** a user whose backend is briefly down is stranded with no way to reach the login form or another account; the token is retained but unusable.
+- **Fix sketch:** add a "Sign out" exit and an online/visibility retry; keep Retry.
+- **Done when:** `unreachable` can reach `unauthenticated` without a reload.
+
+#### S4 — Failed sign-in leaves the previous user and token · Medium · Open
+
+- **Where:** `auth.tsx:141-144`; `/login` is outside `RequireAuth` (`router.tsx`).
+- **Trigger:** a signed-in user opens `/login`; a sign-in attempt fails.
+- **Behaviour:** status becomes `unauthenticated` but `user` and the stored token are untouched; `/login` also renders for an authenticated user.
+- **Impact:** an inconsistent session state (unauthenticated with identity); a route guard may still see a stale user on the next render.
+- **Fix sketch:** clear the previous identity on any sign-in attempt; make `/login` terminal for authenticated users.
+- **Done when:** signing in from an existing session cannot leave a partial identity.
+
+#### S5 — Sign-out is local only · Medium · Open
+
+- **Where:** `auth.tsx` sign-out; `auth-login.ts:148-165` implements logout but the SPA never calls it; no `queryClient.clear()` anywhere.
+- **Trigger:** sign out, then sign in as another Account.
+- **Behaviour:** token is cleared; React Query cache, `overviewCache`, and zustand stores survive.
+- **Impact:** cross-account data bleed for 30 s–5 min; a deactivated Account's cached data remains visible; the server session stays alive.
+- **Fix sketch:** call `POST /api/auth/logout`, cancel in-flight queries, clear the query client and all stores on sign-out and on `ACCOUNT_DEACTIVATED`.
+- **Done when:** after sign-out, no prior Account's data can be read from a store or the cache.
+
+#### S6 — Capabilities freeze until reload · Medium · Open
+
+- **Where:** `lib/capabilities.ts`; `useCapabilities` over the cached `user`; global `refetchOnWindowFocus: false` (`lib/queryClient.ts:3-11`).
+- **Trigger:** a Role or Permission change made by another admin while the SPA is open.
+- **Behaviour:** the SPA keeps rendering the old affordances; the server refuses writes with a bare `403`; the Accounts page's error branch treats it as a connection failure.
+- **Impact:** confusing refusal loop with a futile Retry; a demoted admin can still open Accounts.
+- **Fix sketch:** refetch `/me` on focus and on a bare `403`; classify `403` separately from connectivity.
+- **Done when:** a permission change is reflected within one focus cycle, and `403` is not shown as "backend unreachable".
+
+#### S7 — Session flags overwrite each other · Medium · Open
+
+- **Where:** `auth.tsx:96-131`.
+- **Trigger:** a `401` and `ACCOUNT_DEACTIVATED` arrive close together.
+- **Behaviour:** `sessionExpired` and `accessRevoked` are separate booleans written by competing effects; the last event wins.
+- **Impact:** the login plate can give the wrong explanation (expired instead of revoked).
+- **Fix sketch:** model the cause as one enum (`none | expired | revoked`).
+- **Done when:** a simultaneous expiry and revocation has a deterministic, tested precedence.
+
+#### S8 — Mid-session backend failure is invisible · Low · Open
+
+- **Where:** `useOnline.ts`, `ConnectionBanner.tsx`; `/me` refresh failures are swallowed.
+- **Trigger:** backend 5xx while online.
+- **Behaviour:** no banner, because the banner listens to `navigator.onLine`.
+- **Impact:** actions fail with individual toasts; the user cannot tell the system is degraded.
+- **Fix sketch:** derive a degraded state from recent request failures, not just the browser flag.
+- **Done when:** a 5xx burst surfaces a persistent, dismissible notice.
+
+### 4.2 Navigation and workspace view (N)
+
+#### N1 — New Route bypasses the leave guard · High · Open
+
+- **Where:** `Provider:834` (`openNewRoute`), `:1026`; `NewRouteDialog.tsx:97-106`.
+- **Trigger:** a dirty edit → RouteSwitcher → New Route → create.
+- **Behaviour:** the dialog opens without `requestCloseEdit`; on success `openRoute(newId)` replaces the editing surface.
+- **Impact:** the current unsaved work is removed from the screen without confirmation; it survives only as a stored Draft, which the user may not know about.
+- **Fix sketch:** route `openNewRoute` through the same leave decision; open the dialog only after the user confirms.
+- **Done when:** New Route from a dirty edit produces the same confirmation as a route switch.
+
+#### N2 — Foreign-draft restore bypasses the guard · High · Open
+
+- **Where:** `Provider:387-412`; the draft subscription's clean branch at `:339-343`.
+- **Trigger:** editing Route A (dirty) while a Draft for Route B is offered; click restore.
+- **Behaviour:** `loadDraft` loads B into memory, then `openRoute(B)` resets the plotting store while A is dirty. The subscription sees `prevState.draftDirty` and calls `clearDraft(userId, B, null)`, and `writer.cancel()` drops A's last pending write.
+- **Impact:** A's most recent edits (up to the 500 ms debounce) are lost; B's "new direction" Draft slot is deleted before the restore effect applies it, so a failed apply is unrecoverable.
+- **Fix sketch:** make the writer own its slot (capture route/direction at write time and never clear a slot it did not write); guard the restore like any other leave.
+- **Done when:** restoring another route's Draft cannot clear that Draft or cancel the current route's pending write.
+
+#### N3 — Leave confirm double-fires on navigation · High · Open
+
+- **Where:** `Provider:234-252` (`confirmLeaveEdit`), `:835` (`goOverview`), `:842-843` (`dirtyRef`), `:894-927` (patched history).
+- **Trigger:** dirty edit → Routes breadcrumb/goOverview → confirm leave.
+- **Behaviour:** confirm closes the store and runs `after()`; `navigate` hits the patched `pushState` before a render updates `dirtyRef`, so the guard intercepts its own navigation and opens `NavConfirmDialog` again.
+- **Impact:** double prompt; cancelling the second leaves the URL at `/routes/:id` while the store is closed. The user can end up on the overview surface at a route URL, or fail to navigate at all.
+- **Fix sketch:** update `dirtyRef` synchronously when the store closes, or defer `after()` to after the state has committed; suppress re-entry for a navigation already confirmed.
+- **Done when:** one confirm produces exactly one navigation and no second dialog.
+
+#### N4 — URL and store diverge by design · Medium · Open
+
+- **Where:** `Provider:226-228` (URL→store only); no `navigate` to `/routes/:id` anywhere; Back/Forward comment at `:862-867`.
+- **Trigger:** row click, header switch, FocusPlate edit, New Route.
+- **Behaviour:** the store changes; the URL does not. Browser Back/Forward is the only writer of `routeParam`, and its effect calls `openRoute` without the guard.
+- **Impact:** refresh loses the open route; Back silently closes a dirty edit (Draft remains); a copied URL does not identify the editing screen.
+- **Fix sketch:** decide the contract — either URL-owned routing with guarded transitions, or an explicit "store-owned, URL advisory" note and removal of the deep-link route.
+- **Done when:** Back/refresh and the address bar have one documented, tested behaviour.
+
+#### N5 — Focus is not addressable; Back skips it · Low · Open
+
+- **Where:** `plotting:848-891` (openRoute clears focus); `FocusPlate.tsx`; `Header.tsx:42-43`.
+- **Trigger:** overview → focus a route → Edit → Back.
+- **Behaviour:** Back always returns to overview, not focus; a focused route deleted elsewhere leaves "…" in the plate; the focus state is not in the URL.
+- **Impact:** loss of context; a stale plate after a delete.
+- **Fix sketch:** make Back return to the previous view state, or drop the claim that edit → focus is reversible; clear focus on delete.
+- **Done when:** the Back target is explicit and a deleted focus target cannot render.
+
+### 4.3 Save and conflict (W)
+
+#### W1 — Direction create silently re-kinds an existing Direction · Critical · Open
+
+- **Where:** `directions.ts:251-266` (create guard is only `active.length >= 2`), `:292-305` (sibling lookup), `:427-476` (derived return rewrite); `RouteList.tsx:142-198` (detail seed refused once dirty); `plotting:1467-1477` (`seedFromOverview` never sets `directionId`).
+- **Trigger:** open a route seeded from the overview cache; edit before the detail query lands (or while it errors); Save. `directionId` is still `null`.
+- **Behaviour:** the client POSTs a create. The server sees one active Direction, treats it as the sibling, rewrites it as `return` with a derived label/polyline and replaced stops, and inserts the new base.
+- **Impact:** **silent corruption of the seed dataset.** The existing Direction is reversed and retyped; its stop list is replaced; both Directions now describe a different route than the operator intended. No conflict, no warning.
+- **Fix sketch:** derive create mode from a server-known count, not a nullable local id. Send the count/version the client believes; refuse create when any active Direction exists unless the request is explicitly "add return". Disable Save until the detail seed resolves.
+- **Done when:** a save with no loaded Direction on a route that already has one is refused with a specific error, and a test reproduces the cache-seed-then-edit sequence.
+
+#### W2 — Save is not a freeze; the map stays live · High · Open
+
+- **Where:** `RouteMap.tsx:129-194` (map click), `:207-212` (`canDrag`); `Provider:703-748`.
+- **Trigger:** press Save; while the request is pending, click Add, drag a stop, place a detour point, or pick a restriction vertex.
+- **Behaviour:** none of those handlers consult `saving`. The response then calls `setStops(...)` and `captureSavedBaseline()`, replacing the store with the saved payload and marking the draft clean.
+- **Impact:** the in-flight edit vanishes and is not in the Draft; the user believes it was saved.
+- **Fix sketch:** derive an `interactionLocked` state from `saving` and gate map/tool/drag handlers; or diff and re-apply post-save edits.
+- **Done when:** an edit attempted during a save is either rejected visibly or preserved after the response.
+
+#### W3 — Post-save stop hydration is lossy · High · Open
+
+- **Where:** `Provider:708-718`; server defaults at `directions.ts:166` and `:186`.
+- **Trigger:** save once, then edit and save again.
+- **Behaviour:** the successful response remaps each stop to `id/name/type/location/created_by/updated_by`, dropping `is_guaranteed_service`, `landmark_hint`, and `notes`. The next payload sends those as `undefined`; the server writes `is_guaranteed_service ?? true` and `landmark_hint ?? null`.
+- **Impact:** stops that were not guaranteed become guaranteed, and landmark hints/notes are erased, on the second save of a session. Silent data loss in the seed dataset.
+- **Fix sketch:** keep the full stop shape when calling `setStops`, or re-seed from the detail query after save.
+- **Done when:** save → edit → save preserves all stop fields byte-for-byte (a round-trip test).
+
+#### W4 — Async continuation writes across a Route switch · High · Open
+
+- **Where:** `Provider:703-748` (plot), `:943-952` (metadata), `:930-988`.
+- **Trigger:** start a save; before it resolves, confirm leaving and switch to Route B.
+- **Behaviour:** after the `await`, the continuation writes `setDirectionId`, `setStops`, `captureSavedBaseline`, `clearHistory`, `clearDraft`, and possibly metadata using the _current_ store, which now holds Route B.
+- **Impact:** B displays A's stops and points at A's Direction; a subsequent save can write B's metadata with A's Direction base. Wrong-entity write.
+- **Fix sketch:** capture a session/route token at save start; after every await, abort if the open route/direction changed. Never write to the global store from a stale continuation.
+- **Done when:** switching routes mid-save leaves Route B's store and server state untouched.
+
+#### W5 — Base version is re-derived from the cache · High · Open
+
+- **Where:** `Provider:307-334` (subscription), `:688` (`base_version`), `:943-951` (metadata).
+- **Trigger:** the detail query refreshes (conflict resolution, Load Latest, refetch) between draft load and save.
+- **Behaviour:** `baseRef` is reassigned from `savedBaseline` + the _live_ cached `version`, with `?? 0`; the replace falls back to `currentDirection.version` when no base exists.
+- **Impact:** the save can send a version the draft was not based on, silently overwriting unseen work, or send `0` and receive a 422 instead of a mergeable conflict. The parsed `currentVersion` is never used.
+- **Fix sketch:** set `baseRef` once at seed/restore; never update it from the cache; treat missing/0 as "no base" and block the write with an explicit message.
+- **Done when:** a refetch mid-edit cannot change the version the next save sends.
+
+#### W6 — Load Latest leaves the base stale · High · Open
+
+- **Where:** `Provider:784-819`; `clearDraft` is not called there.
+- **Trigger:** conflict banner → Load latest.
+- **Behaviour:** stops, polyline, baseline, history, and metadata are replaced, but `baseRef` and the detail query are not updated. The editor stays clean, so the debounced writer's clean branch may not fire.
+- **Impact:** the next save sends the old base and re-conflicts, or (if the query did refresh) overwrites work the user never saw. The draft the dialog promised to discard can be recreated by the pending writer.
+- **Fix sketch:** set `baseRef` to the loaded Direction, update the cached detail, clear the Draft, and cancel the writer.
+- **Done when:** Load Latest → edit → save completes once with no second conflict and no resurrected draft.
+
+#### W7 — Failure attribution always says "direction" · Medium · Open
+
+- **Where:** `Provider:939-941, 967-981`; `StatusBar.tsx:97-147`; the type allows `"metadata"` but it is never set.
+- **Trigger:** detour or restriction validation fails inside `saveAll`, or the metadata PUT conflicts.
+- **Behaviour:** any `CONFLICT`/`VERSION_CONFLICT` sets `saveHalf="direction"`.
+- **Impact:** the banner says "Your direction was saved" when nothing was saved, or when only metadata failed.
+- **Fix sketch:** track the half that actually failed; make the copy a function of that.
+- **Done when:** each failing half produces its own accurate message.
+
+#### W8 — Clean auto-merge aborts the batch · Medium · Open
+
+- **Where:** `Provider:565-568` (`applyMerged`, returns `true`), `:502-584` (`beginResolution` returns `false` after applying), `:941`.
+- **Trigger:** a save conflicts, the server has no overlapping field changes, and the merge is clean.
+- **Behaviour:** the merge is applied to the draft, but `savePlot` returns `false`, so `saveAll` stops.
+- **Impact:** the user must press Save a second time; if they navigate away, the merged state looks unsaved.
+- **Fix sketch:** distinguish "resolved and ready to retry" from "resolved but needs confirmation"; continue the batch on a clean merge.
+- **Done when:** a clean merge results in exactly one write.
+
+#### W9 — Undo after merge can overwrite the other side · Medium · Open
+
+- **Where:** `Provider:476` (history kept on merge).
+- **Trigger:** resolve a conflict, then undo.
+- **Behaviour:** undo restores the pre-merge stop list; the other side's accepted content is no longer in the draft.
+- **Impact:** a save after undo silently reverts a colleague's accepted change.
+- **Fix sketch:** clear or rebase the undo stack at the merge boundary; at minimum mark the merge as a non-undoable event.
+- **Done when:** undo cannot cross a merge without an explicit warning and a fresh base.
+
+#### W10 — No re-entrancy guard or transport timeout · Medium · Open
+
+- **Where:** `Provider:930-988`; the shared axios client has no timeout.
+- **Trigger:** double Ctrl+S, double-click Save, or a hung request.
+- **Behaviour:** `saveAll` does not test `saving`; the button/mode locks only reflect the last render. A hung request leaves `saving` true forever.
+- **Impact:** duplicate writes or a permanently locked workspace; no recovery but reload.
+- **Fix sketch:** an in-flight promise guard + abort timeout + a visible "still saving / cancel" state.
+- **Done when:** a second Save during a pending save is a no-op, and a hung request releases the lock.
+
+#### W11 — Clean Ctrl+S reports "Saved just now" · Low · Open
+
+- **Where:** `Provider:963-966`.
+- **Trigger:** Ctrl+S with nothing dirty.
+- **Behaviour:** the save path still sets `justSaved`.
+- **Impact:** misleading confirmation.
+- **Fix sketch:** short-circuit when no dirty source is set.
+- **Done when:** a clean save shows no confirmation.
+
+#### W12 — Restriction warnings are toast-only; no invalidation · Low · Open
+
+- **Where:** `Provider:692-700`; `useRouteQueries.ts` (direction save patches the route cache only).
+- **Trigger:** save a direction whose polyline moved under active restriction ranges.
+- **Behaviour:** a 12 s warning toast; the restriction query is not invalidated, so the stale band remains rendered.
+- **Impact:** the operator can miss the warning and keep an invalid range.
+- **Fix sketch:** persist a warning state on the workspace and invalidate restrictions after a direction save.
+- **Done when:** stale ranges are visibly marked until re-ranged.
+
+### 4.4 Detour (D)
+
+#### D1 — Detour edit is unconditional last-write-wins · High · Open
+
+- **Where:** `useDetourSave.ts:113-156`; `detours.ts:279-294`.
+- **Trigger:** two admins edit the same alternative route.
+- **Behaviour:** PUT re-reads and validates only its own loop/entry/exit, then updates by id with no precondition; `detour_stops` is deleted and re-inserted, re-stamping `created_by` on every stop.
+- **Impact:** the later save silently discards the earlier one; attribution history is rewritten.
+- **Fix sketch:** add a version column and a `base_version` precondition; replace stops by id, preserving attribution.
+- **Done when:** a stale detour save is refused with a conflict the UI can merge or report.
+
+#### D2 — Create conflict check is a cached count · Medium · Open
+
+- **Where:** `useDetourSave.ts:134-139`.
+- **Trigger:** another admin adds/removes a detour while this editor is open, or the list query is stale.
+- **Behaviour:** compares `detoursQuery.data.length` to `baselineDetourCount`; edits to existing detours are invisible; the list may be stale.
+- **Impact:** false negatives (silent overwrite of ordering assumptions) and false positives (blocked save with a generic message).
+- **Fix sketch:** a server-side version/generation for the direction's detour set.
+- **Done when:** concurrent create/edit is detected regardless of cache freshness.
+
+#### D3 — Detour draft omits its stops · High · Open
+
+- **Where:** `DetourGroup.tsx:134-161` (signature and deps).
+- **Trigger:** rename or annotate a detour stop, then switch detours or close the tab.
+- **Behaviour:** the autosave signature covers loop, entry/exit, label, instructions, active, distance — not `detourStops`; there is no unmount flush.
+- **Impact:** the edit is never written to the detour Draft; switching loses it silently.
+- **Fix sketch:** include stops in the signature and payload; flush on unmount/switch.
+- **Done when:** a stop rename survives a detour switch and a reload.
+
+#### D4 — `touched` survives undo; text history is per keystroke · Medium · Open
+
+- **Where:** `detourStore.ts:314-322`, `:603-627`.
+- **Trigger:** undo back to the saved composition; or type a label.
+- **Behaviour:** snapshots do not carry `touched`, and undo/redo never clear it; each keystroke calls `recordHistory`, so undo steps are characters.
+- **Impact:** the workspace claims unsaved work when the composition is pristine; undo is unusable for text.
+- **Fix sketch:** derive `touched` by comparing to a baseline; coalesce text history.
+- **Done when:** undoing to the saved composition clears Save, and one undo removes a whole label edit.
+
+#### D5 — Detour survives a Route switch · High · Open
+
+- **Where:** `plotting:848-891` resets only the plotting store; the detour store has no route coupling.
+- **Trigger:** open a detour on Route A; switch to Route B via the header; continue editing; Save.
+- **Behaviour:** the detour editor (and its `target.directionId`) remains from A. The universal Save persists it against A while the workspace shows B.
+- **Impact:** a detour is written to the wrong Route/Direction from the operator's point of view — a wrong-entity write.
+- **Fix sketch:** close the detour (with the existing confirm) on any route change; make the save target a snapshot validated against the open direction.
+- **Done when:** a route switch cannot leave a detour editor targeting the previous Direction.
+
+#### D6 — A deleted detour strands the editor · Medium · Open
+
+- **Where:** `useDetourSave.ts:116-120` (edit path returns before the count check); `detours.ts:304-331` (hard delete).
+- **Trigger:** another admin deletes the detour while it is being edited.
+- **Behaviour:** every save 404s; the count check never runs on the edit path; there is no "it was deleted" state.
+- **Impact:** the editor is stuck; the only exit that discards work is the generic close.
+- **Fix sketch:** surface 404 as a deleted-entity state with "keep as new" / "discard".
+- **Done when:** a deleted detour produces an actionable state, not a repeated error.
+
+#### D7 — Client validation trusts the server for placement and labels · Low · Open
+
+- **Where:** `detourStore.ts:669-741`.
+- **Behaviour:** the client checks presence, loop length, and non-empty text, but not that entry/exit are still on the base or that the label is unique; it relies on server refusal.
+- **Impact:** late, generic errors after a full composition.
+- **Fix sketch:** mirror the server checks client-side.
+- **Done when:** both sides reject the same invalid composition before submit.
+
+### 4.5 Restriction (R)
+
+#### R1 — Same-vertex double pick strands the editor · High · Open
+
+- **Where:** the pick transition in `restrictionStore.ts`; `RouteMap.tsx:141-157`.
+- **Trigger:** pick the same vertex twice (easy with nearest-vertex snapping).
+- **Behaviour:** `from === to` completes picking and returns mode to `idle`; the panel asks for a different point, but further clicks are ignored; a new range has no Re-range.
+- **Impact:** the operator cannot finish or repair the range without leaving the editor; the dirty flag is set.
+- **Fix sketch:** reject the second pick when it equals the first and stay in `picking(to)`; always Offer Re-range.
+- **Done when:** a same-vertex pick leaves the machine in a state where the next click is accepted.
+
+#### R2 — The next Add click wipes a completed range · High · Open
+
+- **Where:** `RouteMap.tsx:141-157`.
+- **Trigger:** complete a range, then click the map again with Add active.
+- **Behaviour:** mode is `idle`, so the handler calls `startNew()` and then `pick()`, starting a fresh range from that click.
+- **Impact:** the completed range is silently discarded; no confirmation, dirty remains true.
+- **Fix sketch:** model `both-picked` as a distinct state so an Add click is an explicit "start another range" decision.
+- **Done when:** a click after completion either extends nothing or asks before resetting.
+
+#### R3 — Dirty ranges are dropped without confirmation · Medium · Open
+
+- **Where:** `restrictionStore.ts` (`startNew`, `select`, `exit`, `enter`); `RouteWorkspace.tsx:127-139` (detour re-scope).
+- **Trigger:** select another row, leave restriction mode, open/close a detour, or switch routes.
+- **Behaviour:** the draft resets; no confirm.
+- **Impact:** a picked range is lost silently.
+- **Fix sketch:** a shared leave/discard confirmation for the restriction machine.
+- **Done when:** any transition out of a dirty range asks once.
+
+#### R4 — Index ranges can be saved against a changed path · Medium · Open
+
+- **Where:** `useRestrictionSave.ts:52-66`; `restrictions.ts:146-163`; direction save does not invalidate restrictions.
+- **Trigger:** re-plot a Direction while ranges exist, or save a range picked before a path change.
+- **Behaviour:** the server stores raw vertex indices with no validation against the current polyline; the client's only guard is `draftDirty`.
+- **Impact:** a range can refer to a different piece of road than the one drawn.
+- **Fix sketch:** validate indices server-side; invalidate restrictions after a direction save and mark stale rows.
+- **Done when:** a moved polyline yields either a refused range or a visible stale marker.
+
+#### R5 — `markSaved` can overwrite a newer draft · Medium · Open
+
+- **Where:** `useRestrictionSave.ts:60-68`; saving disables mode buttons with no timeout.
+- **Trigger:** click another restriction while a save is in flight.
+- **Behaviour:** the late `markSaved(saved)` writes over the newly selected draft.
+- **Impact:** the wrong row appears saved; the new draft's values change under the operator.
+- **Fix sketch:** apply the save result only if the selection still matches the saved id.
+- **Done when:** a save resolving after a selection change does not touch the new draft.
+
+#### R6 — Inherited rows are inert; dead save path · Low · Open
+
+- **Where:** `RestrictionsGroup.tsx:81-103` (unmounted); inheritance computation.
+- **Behaviour:** inherited ranges render but cannot be edited; degenerate/reversed ranges inherit nothing; `RestrictionsGroup` has a second save path that omits `detour_id`.
+- **Impact:** confusing read-only rows; dead code that can drift.
+- **Fix sketch:** label inherited rows as such with the reason; delete the dead path.
+- **Done when:** inherited rows explain themselves and only one save path remains.
+
+### 4.6 Fares (F)
+
+#### F1 — Fare dialog lifecycle gaps · Medium · Open
+
+- **Where:** `Fares.tsx:30-34,118-128`; `FareConfigForm.tsx`.
+- **Trigger:** save and cancel/escape; refetch while editing; server refusal.
+- **Behaviour:** two booleans allow both dialogs open; Cancel/Escape are enabled while saving; stale prefill can survive a refetch; server errors appear only as toasts.
+- **Impact:** a half-closed dialog, lost input, or an error with no inline explanation.
+- **Fix sketch:** one dialog mode enum; disable dismissal while pending; key the form to the config id/version; inline error.
+- **Done when:** the dialog cannot be open in an invalid combination, and a refusal is visible in the form.
+
+#### F2 — Inactive fare configs are offered · Medium · Open
+
+- **Where:** `FareConfigSelect.tsx`; form hint at `FareConfigForm.tsx:351-356`.
+- **Trigger:** choose a fare config for a route while an inactive config exists.
+- **Behaviour:** `is_active` is ignored; a config missing from a stale list leaves a phantom selected value.
+- **Impact:** a route points at a fare the operator cannot see; the hint contradicts the picker.
+- **Fix sketch:** filter inactive configs (or mark them), and reconcile the selected value against the list.
+- **Done when:** the picker and the form agree on which configs are selectable.
+
+#### F3 — "No fare config" becomes the server default · Medium · Open
+
+- **Where:** `NewRouteDialog.tsx:86-93`.
+- **Trigger:** create a route with "No fare config" selected.
+- **Behaviour:** the prefill distinguishes `null`, but the payload converts `fare_config_id ?? undefined`, which the server treats as "not supplied" and resolves its own default.
+- **Impact:** the route silently receives a fare the operator did not choose.
+- **Fix sketch:** send an explicit null or a sentinel, and make the server distinguish "none" from "unspecified".
+- **Done when:** "No fare config" creates a route with no fare config, and the result is asserted.
+
+#### F4 — Stale count, ungated create, aria-only disable · Low · Open
+
+- **Where:** fares feature; `active_route_count`; `Fares.tsx` create action.
+- **Trigger:** route changes after the fare list loaded; a user without `FARES_EDIT` opens the create action.
+- **Behaviour:** the deactivation guard uses a count that route mutations never invalidate; `openCreate` is not gated; the disabled control is `aria-disabled` only.
+- **Impact:** stale refusal or an action that fails late; accessibility ambiguity.
+- **Fix sketch:** invalidate fare configs on route mutations; gate create by capability; use a real disabled control.
+- **Done when:** the guard reflects current route usage and the control is genuinely disabled.
+
+### 4.7 Accounts (A)
+
+#### A1 — Temporary password can be discarded mid-mutation · High · Open
+
+- **Where:** `InviteAccountDialog.tsx:54-89`; `ResetPasswordDialog.tsx:42-74`.
+- **Trigger:** press Invite/Reset, then Escape or overlay-click before the response.
+- **Behaviour:** both dialogs close and clear `issued`; the response then sets `issued` on a closed dialog. Reopening can show the previous account's password until the reset effect runs, or after it if the promise resolves later.
+- **Impact:** the only copy of the temporary password is lost; the target is locked out until another reset. A password can be shown for the wrong account.
+- **Fix sketch:** block dismissal while pending; keep the temp visible until an explicit "I have saved it" acknowledgement; tag the response with the account id and discard late responses for a different account.
+- **Done when:** no dismissal path can destroy an unacknowledged temp, and a late response cannot render for another target.
+
+#### A2 — Same-password change is accepted server-side · High · Open
+
+- **Where:** `password.ts:47-68`; the equality check exists only in `forcedPasswordChange.ts:63-68`.
+- **Trigger:** call `POST /api/auth/password` directly (or via any future client) with `newPassword === currentPassword`.
+- **Behaviour:** re-auth succeeds, the credential is "replaced" with itself, the flag is cleared, a new session is issued.
+- **Impact:** the forced-change invariant is discharged without replacing the known temporary password; the account remains on a credential another person issued and knows.
+- **Fix sketch:** reject equality server-side; optionally reject the current password's reuse in the provider.
+- **Done when:** the server refuses an unchanged password with a validation error and the flag stays set.
+
+#### A3 — Inactive Account can be promoted to owner · High · Open
+
+- **Where:** `owner-promotion.ts:31-46`; the protection trigger checks only the old owner.
+- **Trigger:** run the promotion script for an inactive Account.
+- **Behaviour:** the update sets `is_super_admin` without checking `is_active`.
+- **Impact:** the single, permanent owner is an account that cannot sign in. It cannot self-reactivate, no other admin can manage it (owner is protected), and it cannot be deleted — an unrecoverable state.
+- **Fix sketch:** refuse promotion when `is_active` is false (and, ideally, require a successful sign-in first).
+- **Done when:** the promotion of an inactive account fails with a clear message, and a test covers it.
+
+#### A4 — Status/Role/Reset are read-check-write · High · Open
+
+- **Where:** `accounts.ts:171-203` (role), `:264-286` (status), `:344-385` (reset).
+- **Trigger:** two admins act on the same Account concurrently, or the target's Role changes between the reach check and the write.
+- **Behaviour:** a select establishes the target's position/permissions, then an unconditional update by `user_id`.
+- **Impact:** a stale reach check can permit a change the actor should no longer make (privilege escalation in a race), or a lost update.
+- **Fix sketch:** add a row version/`updated_at` precondition to the update and re-evaluate reach inside the same statement/transaction.
+- **Done when:** a concurrent role change causes one request to fail with a conflict, not an out-of-reach write.
+
+#### A5 — Reset writes the credential before the flag · Medium · Open
+
+- **Where:** `accounts.ts:370-385`.
+- **Trigger:** the DB update fails after the identity password was replaced.
+- **Behaviour:** Supabase password is changed first; `must_change_password` is written afterward.
+- **Impact:** the target holds an unknown temp with no forced-change flag — locked out, and the handover was never shown to anyone.
+- **Fix sketch:** write the flag first (or in a transaction with a compensating credential reset); surface a retry.
+- **Done when:** a failed flag write leaves the old credential valid, or the temp is recoverable.
+
+#### A6 — Invited/pending states are not represented · Medium · Open
+
+- **Where:** `shared/src/authorization.ts:203-213`; `AccountTable.tsx`; `features/accounts/status.ts:54-81`.
+- **Trigger:** invite an account that has never signed in.
+- **Behaviour:** the list DTO omits `mustChangePassword`; invited, pending, and active all render "Active".
+- **Impact:** an operator cannot tell whether a handover is still outstanding; deactivation decisions are made blind.
+- **Fix sketch:** expose the flag (and, if useful, last sign-in) and render three distinct labels.
+- **Done when:** an invited account is visually distinguishable from an active one.
+
+#### A7 — Deactivated Accounts remain mutable · Medium · Open
+
+- **Where:** `accounts.ts` role/status/reset handlers.
+- **Behaviour:** a deactivated account can still have its Role changed and its password reset.
+- **Impact:** states combine into "deactivated + temp" that the UI cannot express; a reset on a deactivated account produces a handover nobody can use.
+- **Fix sketch:** define which mutations are legal while inactive; refuse the rest with a specific code.
+- **Done when:** the allowed mutation set for an inactive account is explicit and enforced.
+
+#### A8 — Orphan identity; least-privilege invite default · Medium · Open
+
+- **Where:** `accounts.ts` invite compensation; `InviteAccountDialog.tsx:64-71`.
+- **Trigger:** the account-row insert fails after the identity was created.
+- **Behaviour:** a compensating delete is attempted; if it fails, the identity remains and blocks the email. The invite picker defaults to the first catalogued assignable Role rather than an explicit least-privilege choice.
+- **Impact:** an email can never be invited again; new accounts can start with more access than intended.
+- **Fix sketch:** make the compensation durable/retryable and expose a remediation command; default to the lowest assignable Role.
+- **Done when:** a failed invite either leaves no identity or is repairable, and the default is least privilege.
+
+### 4.8 Place search, map, overview (P)
+
+#### P1 — Read-only Account can create a phantom stop · High · Open
+
+- **Where:** `capabilities.ts:142-151` (`showPlaceSearch` is `MAPBOX_GEOSERVICES` only); `PoiPopup.tsx:90-126`.
+- **Trigger:** a read-only Account with place-search permission opens a POI result and presses Add.
+- **Behaviour:** `addPoiAsStop` has no read-only branch; it mutates the plotting store.
+- **Impact:** unsaveable local state and a violated read-only invariant; the stop disappears on reload.
+- **Fix sketch:** gate the mutation on `editRoutes` as well as search; hide the Add control.
+- **Done when:** no read-only capability combination can call a plotting mutator.
+
+#### P2 — Search loading can stick; no ownership · Medium · Open
+
+- **Where:** `PoiSearchBar.tsx:214-222`.
+- **Trigger:** unmount while a search is in flight; or type a new query while an area search is pending.
+- **Behaviour:** abort skips `setPoiLoading(false)` in `finally`; the area search has no abort/sequence check.
+- **Impact:** a remount shows a permanent spinner; a stale result can overwrite a newer query.
+- **Fix sketch:** clear loading regardless of cancellation; tag requests with a query/sequence id.
+- **Done when:** remounting after an aborted search is interactive, and only the latest query can commit.
+
+#### P3 — Search/selection/session coupling · Medium · Open
+
+- **Where:** `plottingStore` POI actions; `RouteWorkspace.tsx:149-169`.
+- **Trigger:** a confident hit; entering restriction mode; closing the search window.
+- **Behaviour:** the session stays active but the properties column is hidden; the session survives restriction mode; rows remain clickable for 180 ms after close.
+- **Impact:** inconsistent chrome and stale click targets.
+- **Fix sketch:** make the session state own these transitions; close on mode change; disable rows immediately.
+- **Done when:** search state and visible columns never disagree.
+
+#### P4 — Camera producers are unarbitrated · Low · Open
+
+- **Where:** the map feature files (`RouteFitter`, `PoiFocuser`, `SelectionPanner`, `CameraPaddingController`, overview fit).
+- **Behaviour:** several effects can fit the camera in one commit; a fit can consume its counter without points; the 3D style load has no retry.
+- **Impact:** occasional wrong camera or a style that never finishes loading.
+- **Fix sketch:** one camera controller with a priority queue; retry style load.
+- **Done when:** one event produces one camera move.
+
+#### P5 — Overview cache and gate edge cases · Low · Open
+
+- **Where:** `overviewCache.ts`, `NarrowWindowGate.tsx`, `RouteOverviewLayer.tsx`.
+- **Behaviour:** the cache is global, never cleared on delete/sign-out, and can be read once into the focus plate; the gate flashes on first paint and portalled dialogs stay interactive over it; a module-level fade flag survives HMR.
+- **Impact:** stale overview data; a flash; a dialog over a blocked viewport.
+- **Fix sketch:** clear the cache on dataset changes; derive gate state before paint; remove module-level mutable UI flags.
+- **Done when:** deleting a route cannot leave it in the overview, and the gate has no first-paint flash.
+
+### 4.9 Cross-cutting (X)
+
+#### X1 — Query failures have no surface · Medium · Open
+
+- **Where:** `useRouteQueries.ts`, `Overview.tsx`, `RouteWorkspace.tsx` query branches.
+- **Trigger:** directions/detours/overview/fare-config query fails.
+- **Behaviour:** no error UI; a failed fare list presents as an empty dataset; a failed detour list presents as "none".
+- **Impact:** an operator edits against an empty world and assumes data loss.
+- **Fix sketch:** one shared query-error surface with Retry; distinguish empty from failed.
+- **Done when:** no query failure is rendered as an empty list.
+
+#### X2 — Duplicate error toasts · Low · Open
+
+- **Where:** mutation `onError` plus the save-catch toast; restriction inline error plus toast.
+- **Trigger:** any refused save.
+- **Behaviour:** the same failure is reported twice, often with different wording.
+- **Impact:** noise; the more precise message can be the one that disappears first.
+- **Fix sketch:** one owner per error surface.
+- **Done when:** one failure yields one message.
+
+#### X3 — No error boundary · Low · Open
+
+- **Where:** `App.tsx`/`main.tsx`.
+- **Trigger:** a render error in the workspace.
+- **Behaviour:** the whole SPA unmounts.
+- **Impact:** an unrecoverable blank screen with a live Draft in localStorage but no UI to restore it.
+- **Fix sketch:** a route-level error boundary that offers reload and draft recovery.
+- **Done when:** a thrown render error leaves the shell and a recovery path.
+
+#### X4 — `ADMIN.md` §11 item 10 contradicts the code · Low · Open
+
+- **Where:** `docs/ADMIN.md:319` says detours/restrictions have no UI, while §5.10 and the code implement them.
+- **Impact:** a reader of the authority ladder gets a false limitation; a planned fix might be skipped as "not built".
+- **Fix sketch:** correct the line in a separate docs change.
+- **Done when:** §11 no longer contradicts §5.10.
+
+---
+
+## 5. Cross-machine interactions
+
+| Event                          | Machines crossed               | What happens                                                                                                                        | Related    |
+| ------------------------------ | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `401` mid-edit                 | Session → all                  | Token cleared, workspace unmounts, draft writer flushes and leaves a stored Draft; an in-flight save continues into unmounted state | S1, W4     |
+| `ACCOUNT_DEACTIVATED` mid-edit | Session → all                  | Same, but no return path is saved; the work is orphaned by URL                                                                      | S5         |
+| `PASSWORD_CHANGE_REQUIRED`     | Session → workspace            | Admin routes 403 except `/me` and password; the workspace unmounts mid-edit                                                         | S2         |
+| Role change                    | Accounts → session/workspace   | Cached capabilities stay stale; controls remain; server refuses with bare 403                                                       | S6         |
+| Route switch                   | View → save/detour/restriction | Plotting resets; detour does not; restriction re-scopes in a post-render effect; an in-flight save continues                        | D5, R3, W4 |
+| New Route                      | View → save                    | Bypasses the leave guard; `openRoute(newId)` discards the surface                                                                   | N1         |
+| Foreign-draft restore          | View → save                    | Bypasses the guard; clears the target slot; cancels the writer                                                                      | N2         |
+| Detour open/close              | Detour → restriction           | Re-scopes the restriction editor; closing can exit a dirty restriction                                                              | R3         |
+| `saveAll` batch                | Save/detour/restriction        | First failure aborts the rest; closing the detour re-scopes restrictions before the restriction step runs                           | W7, R3     |
+| Save success                   | Save → view/detour/restriction | `setStops` rebuilds connections and resets snap; restrictions index the old polyline; stop metadata is stripped                     | W3, R4     |
+| Browser Back/Forward           | View → all                     | Bypasses the guard by design; clears the open route but leaves the detour open                                                      | N4, D5     |
+| Sign out                       | Session → all                  | Token cleared; caches and stores survive for the next account                                                                       | S5         |
+| Backend 5xx/offline            | Session/save                   | No durable surface; save stays enabled; no timeout                                                                                  | S8, W10    |
+
+### Systemic patterns
+
+1. **Monotone dirty flags.** `detour.touched` and restriction `dirty` only ever go true; `draftDirty` is recomputed only in undo/redo and save. The UI claims unsaved work that is identical to the baseline.
+2. **Async continuations do not re-check ownership.** Every `await` in `savePlot`, `saveAll`, `beginResolution`, and `loadLatest` is followed by an unconditional write to whatever store is current.
+3. **Guards at call sites, not transitions.** `requestCloseEdit` is used by the header and Back, but not by New Route, foreign-draft restore, or browser navigation.
+4. **The UI stays live during mutation.** Map clicks, drags, dialog dismissal, and route switches all remain enabled while a request is pending.
+5. **Invalidation is per entity, not per consequence.** A direction save changes restriction validity, detour projections, and route metadata, but invalidates only route detail/list.
+6. **Error surfaces are duplicated or absent.** Mutation `onError` plus save-catch toast (duplicate); overview/directions/detours failures (absent).
+
+---
+
+## 6. Invariants vs enforcement
+
+| Invariant                                             | Stated where         | Enforced?                                                                     |
+| ----------------------------------------------------- | -------------------- | ----------------------------------------------------------------------------- |
+| Exactly one Super Admin, permanent                    | ADR-0019, DB trigger | Demotion yes; **promotion of an inactive Account no** (A3)                    |
+| A Temporary Password must be replaced on first change | ADR-0019 §4/§14      | **No** — same password accepted (A2); handover can be discarded (A1)          |
+| Stale writes are refused, never last-write-wins       | ADR-0020             | Directions/routes only; **no** for create, detours, restrictions (W1, D1, R4) |
+| The polyline is never merged                          | ADR-0020 §6          | Yes in the resolver; re-derived edits can still move it silently (W3)         |
+| Unsaved work is never lost on navigation              | `docs/ADMIN.md` §5.4 | **No** — N1, N2, N3, W2, W4                                                   |
+| Read-only Accounts cannot write                       | ADR-0019 M2b         | **No** — P1 phantom stop                                                      |
+| A Direction save is atomic                            | `docs/ADMIN.md` §5.4 | Batch aborts on first failure, **but** the map stays live during it (W2)      |
+| URL reflects the open route                           | UI convention        | **No** — one-way sync only (N4)                                               |
+| `showSave` means there is something to save           | capability model     | **No** — monotone flags (D4, R3, W11)                                         |
+
+---
+
+## 7. Test coverage
+
+The 601 admin tests sit almost entirely at the pure-helper layer (geometry, merge math, capabilities, draft serialization, store reducers). The machines above are defined by orchestration, and that layer is untested.
+
+| Gap                                                                                                                                     | Finding    |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| No test mounts `RouteWorkspaceProvider`; `saveAll`, `beginResolution`, `baseRef`, `VERSION_CONFLICT`, and the draft writer are untested | W1-W6      |
+| No test covers route switch, New Route, leave confirmation, foreign draft, or the double-pushState path                                 | N1-N3      |
+| No test covers cross-store re-scope or save ordering                                                                                    | D5, R3     |
+| No test for dialog dismissal during pending, same-password API, inactive promotion, reset failure, orphan identity, or concurrent reach | A1-A5      |
+| No test for the stale-401 token race, unreachable exit, or cross-account cache bleed                                                    | S1, S3, S5 |
+| No end-to-end or provider-level harness at all                                                                                          | All        |
+
+A single provider-level harness with fake timers and a fake server would cover the four highest-severity findings (W1-W5) at a fraction of the effort of unit-testing each callback.
+
+---
+
+## 8. Suggested sequence
+
+Ordered by damage prevented per unit of work, not by severity alone.
+
+1. **Stop the corruption (W1, W3, W5).** Make create explicit; preserve stop fields; freeze the base. These are small, server-visible changes that protect the seed dataset.
+2. **Freeze the save (W2, W4, W10).** One lock, one snapshot, one ownership check after every await.
+3. **Guard the missing entry points (N1, N2, N3).** Route New Route and restore through the same leave decision; fix the history re-entry.
+4. **Session integrity (S1, S2, S5).** Token snapshot, restore epoch, logout + cache clear.
+5. **Account invariants (A1-A5).** Dismissal lock, equality check, active promotion, preconditioned writes, reset ordering.
+6. **Detour consistency (D1, D3, D5).** Version, draft stops, route coupling.
+7. **Restriction completion (R1-R4).** A real both-picked state, confirm discard, server-side index validation.
+8. **Read-only and search (P1, P2).** Gate mutators by `editRoutes`; fix loading ownership.
+9. **Observability and docs (X1-X4).** One error surface, no duplicate toasts, boundary, correct §11.
+10. **Tests as each fix lands.** The provider harness first; every "Done when" above is a test.
+
+---
+
+## 9. Coverage and limits
+
+- Files read in full or at the cited sections: all of `apps/admin/src/features/{auth,accounts,fares,restrictions,detours,routes}`, `apps/admin/src/lib/*`, `apps/admin/src/app/*`, the pages named in the findings, and the server modules cited.
+- Not covered: the mobile app, deployment, dataset import/export internals, and RLS policies beyond the account transitions. No runtime profiling, no browser matrix, no accessibility audit.
+- Findings are static-analysis results. Timing-dependent ones (S1, S2, N3, W2, W4, R5) state their precondition; they were reasoned from synchronous state writes and the React render boundary, not reproduced in a browser.
+- Where a finding depends on a cached value, the cache configuration is cited; a change to `staleTime` or `refetchOnWindowFocus` can change likelihood without fixing the transition.
+- This document records no decisions. Each fix above should land as an issue with the finding ID in the title, and the ADR that governs it cited in the body.
+
+---
+
+## 10. Changelog
+
+| Date       | Change                                                     |
+| ---------- | ---------------------------------------------------------- |
+| 2026-12-05 | Initial audit at `fc1a5a1`; 59 findings recorded, all Open |
