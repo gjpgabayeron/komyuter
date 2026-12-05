@@ -128,10 +128,10 @@ The dashboard is eight overlapping machines sharing five mutable stores and a qu
 | R4  | Medium   | Done   | Index ranges can be saved against a changed path              | Restriction   |
 | R5  | Medium   | Done   | `markSaved` can overwrite a newer draft                       | Restriction   |
 | R6  | Low      | Done   | Inherited rows are inert; dead save path exists               | Restriction   |
-| F1  | Medium   | Open   | Fare dialog lifecycle gaps                                    | Fares         |
-| F2  | Medium   | Open   | Inactive fare configs are offered                             | Fares         |
-| F3  | Medium   | Open   | "No fare config" becomes the server default                   | Fares         |
-| F4  | Low      | Open   | Stale `active_route_count`; ungated create; aria-only disable | Fares         |
+| F1  | Medium   | Done   | Fare dialog lifecycle gaps                                    | Fares         |
+| F2  | Medium   | Done   | Inactive fare configs are offered                             | Fares         |
+| F3  | Medium   | Done   | "No fare config" becomes the server default                   | Fares         |
+| F4  | Low      | Done   | Stale `active_route_count`; ungated create; aria-only disable | Fares         |
 | A1  | High     | Done   | Temporary password can be discarded mid-mutation              | Accounts      |
 | A2  | High     | Done   | Same-password change is accepted server-side                  | Accounts      |
 | A3  | High     | Done   | Inactive Account can be promoted to owner                     | Accounts      |
@@ -632,7 +632,7 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 - **Resolved (M2d, 2026-12-05):** the unmounted `RestrictionsGroup` second save path (which omitted `detour_id`) is deleted, so there is one save path through the workspace toolbar; inherited ranges are not rendered by the editor at all, which removes the inert rows rather than implying they are editable.
 
-#### F1 — Fare dialog lifecycle gaps · Medium · Open
+#### F1 — Fare dialog lifecycle gaps · Medium · Done
 
 - **Where:** `Fares.tsx:30-34,118-128`; `FareConfigForm.tsx`.
 - **Trigger:** save and cancel/escape; refetch while editing; server refusal.
@@ -641,7 +641,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** one dialog mode enum; disable dismissal while pending; key the form to the config id/version; inline error.
 - **Done when:** the dialog cannot be open in an invalid combination, and a refusal is visible in the form.
 
-#### F2 — Inactive fare configs are offered · Medium · Open
+- **Resolved (M2d, 2026-12-05):** the fare form refuses to close while a save is pending (Escape and overlay route through `handleOpenChange`, which returns early), Cancel is disabled, and the mutation error now renders inline (`create.error ?? update.error`) as well as in the toast, so a refusal is visible in the form. The page already drives one form from `createOpen || editingConfig`, so the invalid two-dialog combination cannot occur.
+
+#### F2 — Inactive fare configs are offered · Medium · Done
 
 - **Where:** `FareConfigSelect.tsx`; form hint at `FareConfigForm.tsx:351-356`.
 - **Trigger:** choose a fare config for a route while an inactive config exists.
@@ -650,7 +652,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** filter inactive configs (or mark them), and reconcile the selected value against the list.
 - **Done when:** the picker and the form agree on which configs are selectable.
 
-#### F3 — "No fare config" becomes the server default · Medium · Open
+- **Resolved (M2d, 2026-12-05):** `FareConfigSelect` offers only `is_active` configs, except the one the Route already points at, which stays visible so an existing assignment never becomes a phantom; choosing another value replaces it.
+
+#### F3 — "No fare config" becomes the server default · Medium · Done
 
 - **Where:** `NewRouteDialog.tsx:86-93`.
 - **Trigger:** create a route with "No fare config" selected.
@@ -659,7 +663,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 - **Fix sketch:** send an explicit null or a sentinel, and make the server distinguish "none" from "unspecified".
 - **Done when:** "No fare config" creates a route with no fare config, and the result is asserted.
 
-#### F4 — Stale count, ungated create, aria-only disable · Low · Open
+- **Resolved (M2d, 2026-12-05):** `NewRouteDialog` sends `fare_config_id: fareConfigId`; `null` is now an explicit "no fare config" and the server's `?? null` insert keeps it null instead of resolving a default.
+
+#### F4 — Stale count, ungated create, aria-only disable · Low · Done
 
 - **Where:** fares feature; `active_route_count`; `Fares.tsx` create action.
 - **Trigger:** route changes after the fare list loaded; a user without `FARES_EDIT` opens the create action.
@@ -670,7 +676,9 @@ Each finding lists status, evidence, trigger, behaviour, impact, a fix sketch, a
 
 ### 4.7 Accounts (A)
 
-#### A1 — Temporary password can be discarded mid-mutation · High ·· Done
+- **Resolved (M2d, 2026-12-05):** route create, update and delete invalidate `fareConfigKeys.all`, so `active_route_count` reflects current usage; the deactivate control is a genuinely `disabled` button (the tooltip sits on its span wrapper) rather than `aria-disabled` with pointer-events suppressed.
+
+#### A1 — Temporary password can be discarded mid-mutation · High · Done
 
 - **Where:** `InviteAccountDialog.tsx:54-89`; `ResetPasswordDialog.tsx:42-74`.
 - **Trigger:** press Invite/Reset, then Escape or overlay-click before the response.
@@ -938,6 +946,7 @@ Ordered by damage prevented per unit of work, not by severity alone.
 | 2026-12-05 | A1, A4-A8 Done: temporary-password handover locked, conditional Account writes, flag-first reset, Invited/Pending labels, inactive Accounts frozen, explicit Role choice and an orphan repair script                   |
 | 2026-12-05 | D3, D4, D6, D7 Done: detour draft signature includes stops; touched derives from the composition; text edits coalesce; a deleted detour offers save-as-new; placement and labels are checked client-side               |
 | 2026-12-05 | R1, R2, R3, R6 Done: same-vertex picks stay in picking; map clicks never start a range; dirty ranges confirm before discard; the dead second save path is gone                                                         |
+| 2026-12-05 | F1-F4 Done: fare dialog cannot dismiss mid-save and shows refusals inline; inactive configs hidden from the picker; null fare config explicit; fare counts invalidated and the deactivate control truly disabled       |
 | 2026-12-05 | W3 Done: one stop mapper carries every field through save and hydration                                                                                                                                                |
 | 2026-12-05 | W2, W7, W10, W11 Done: save is a freeze, serialized and timed out; copy names the failed half; a clean save is silent                                                                                                  |
 | 2026-12-05 | W4 Done: a save continuation is bound to the Route it started on; a switch leaves the new workspace intact                                                                                                             |
