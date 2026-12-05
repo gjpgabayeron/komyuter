@@ -11,7 +11,12 @@ export type AccountLifecycleAction = "deactivate" | "reactivate";
 /** Only the fields the row's decisions depend on. */
 export type AccountStatusView = Pick<
   AccountSummary,
-  "userId" | "isSuperAdmin" | "isActive" | "role"
+  | "userId"
+  | "isSuperAdmin"
+  | "isActive"
+  | "role"
+  | "mustChangePassword"
+  | "lastSignInAt"
 >;
 
 /**
@@ -40,6 +45,25 @@ export function lifecycleActionFor(
 /** The active state as the dashboard names it (CONTEXT.md, Deactivated Account). */
 export function statusLabel(isActive: boolean): string {
   return isActive ? "Active" : "Deactivated";
+}
+
+/**
+ * The full lifecycle label the Accounts table shows (A6). An active Account
+ * still holding a Temporary Password is either Invited (never signed in) or
+ * Pending (signed in but has not replaced it), which `isActive` alone cannot
+ * distinguish — both used to render "Active".
+ */
+export function accountStateLabel(
+  account: Pick<
+    AccountSummary,
+    "isActive" | "mustChangePassword" | "lastSignInAt"
+  >,
+): string {
+  if (!account.isActive) return statusLabel(false);
+  if (account.mustChangePassword) {
+    return account.lastSignInAt === null ? "Invited" : "Pending password";
+  }
+  return statusLabel(true);
 }
 
 /**

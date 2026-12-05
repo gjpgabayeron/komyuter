@@ -58,17 +58,9 @@ export function InviteAccountDialog({
     setIssued(null);
   }, [open]);
 
-  // Default the picker to the first assignable Role, and re-derive it only if
-  // the catalogue changes underneath — never overwriting a choice the admin
-  // made, and never touching the handover state once a password is on screen.
-  useEffect(() => {
-    if (!open || issued) return;
-    setRoleId((current) =>
-      options.some((role) => role.roleId === current)
-        ? current
-        : (options[0]?.roleId ?? ""),
-    );
-  }, [open, issued, options]);
+  // A8: the picker starts empty on purpose. Defaulting to the first catalogued
+  // assignable Role made the most privileged offer the path of least
+  // resistance; the inviter must choose one deliberately.
 
   const noAssignableRoles =
     !roles.isLoading && !roles.isError && options.length === 0;
@@ -84,6 +76,9 @@ export function InviteAccountDialog({
   };
 
   const close = () => {
+    // A1: while the invite is in flight the password does not exist yet. A
+    // dismissal here would discard the only copy the moment it arrives.
+    if (invite.isPending) return;
     setIssued(null);
     onOpenChange(false);
   };
@@ -160,6 +155,11 @@ export function InviteAccountDialog({
                   {noAssignableRoles && (
                     <option value="">No Role is yours to assign</option>
                   )}
+                  {!roles.isLoading && !noAssignableRoles && (
+                    <option value="" disabled>
+                      Select a Role
+                    </option>
+                  )}
                   {options.map((role) => (
                     <option key={role.roleId} value={role.roleId}>
                       {role.name} (position {role.position})
@@ -180,7 +180,12 @@ export function InviteAccountDialog({
               </div>
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={close}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={close}
+                disabled={invite.isPending}
+              >
                 Cancel
               </Button>
               <Button

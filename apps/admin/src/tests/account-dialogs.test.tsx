@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import type { Permission } from "@komyuter/shared";
+import type { RoleActor } from "@/features/accounts/roles";
+import type { AccountSummary } from "@komyuter/shared";
+
+const mocks = vi.hoisted(() => ({
+  roles: [] as unknown[],
+  invite: { isPending: false, mutateAsync: vi.fn() },
+  reset: { isPending: false, mutateAsync: vi.fn() },
+  noop: vi.fn(),
+}));
+
+vi.mock("@/features/accounts/queries", () => ({
+  useRolesQuery: () => ({
+    data: mocks.roles,
+    isLoading: false,
+    isError: false,
+  }),
+  useInviteAccount: () => mocks.invite,
+  useResetAccountPassword: () => mocks.reset,
+}));
+
+import { InviteAccountDialog } from "@/features/accounts/InviteAccountDialog";
+import { ResetPasswordDialog } from "@/features/accounts/ResetPasswordDialog";
+
+const ADMINISTRATOR_ROLE = {
+  roleId: "administrator",
+  name: "Administrator",
+  position: 100,
+  permissions: [] as Permission[],
+};
+
+const owner: RoleActor = {
+  userId: "owner-1",
+  isSuperAdmin: true,
+  role: ADMINISTRATOR_ROLE,
+  permissions: ADMINISTRATOR_ROLE.permissions,
+};
+
+const target: AccountSummary = {
+  userId: "account-1",
+  email: "plotter@komyuter.ph",
+  name: "Plotter",
+  role: ADMINISTRATOR_ROLE,
+  isSuperAdmin: false,
+  isActive: true,
+  mustChangePassword: false,
+  lastSignInAt: null,
+};
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+};
+
+const escape = () =>
+  fireEvent.keyDown(document, { key: "Escape", code: "Escape" });
+
+beforeEach(() => {
+  mocks.roles = [ADMINISTRATOR_ROLE];
+  mocks.invite = { isPending: false, mutateAsync: vi.fn() };
+  mocks.reset = { isPending: false, mutateAsync: vi.fn() };
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("InviteAccountDialog", () => {
+  it("requires an explicit Role instead of defaulting to one (A8)", () => {
+    const onOpenChange = vi.fn();
+    render(
+      <InviteAccountDialog open onOpenChange={onOpenChange} actor={owner} />,
+    );
+
+    const select = screen.getByLabelText(/role/i) as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(screen.getByRole("option", { name: "Select a Role" })).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Invite" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("cannot be dismissed while the invitation is pending (A1)", async () => {
+    const onOpenChange = vi.fn();
+    const pending = deferred<unknown>();
+    mocks.invite = {
+      isPending: false,
+      mutateAsync: vi.fn(() => pending.promise),
+    };
+
+    const { rerender } = render(
+      <InviteAccountDialog open onOpenChange={onOpenChange} actor={owner} />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/email/i), {
+      target: { value: "plotter@komyuter.ph" },
+    });
+    fireEvent.change(screen.getByLabelText(/role/i), {
+      target: { value: "administrator" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+
+    mocks.invite.isPending = true;
+    // The dialog re-renders with the pending flag before Escape is pressed.
+    rerender(
+      <InviteAccountDialog open onOpenChange={onOpenChange} actor={owner} />,
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true),
+    );
+
+    escape();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByText("Invite Account")).toBeTruthy();
+
+    pending.resolve({ account: target, temporaryPassword: "temp-pass-1" });
+    await waitFor(() =>
+      expect(screen.getAllByText("Temporary Password").length).toBeGreaterThan(
+        0,
+      ),
+    );
+  });
+});
+
+describe("ResetPasswordDialog", () => {
+  it("keeps a pending reset open and shows the password for its own Account (A1)", async () => {
+    const onOpenChange = vi.fn();
+    const pending = deferred<unknown>();
+    mocks.reset = {
+      isPending: false,
+      mutateAsync: vi.fn(() => pending.promise),
+    };
+
+    const { rerender } = render(
+      <ResetPasswordDialog account={target} onOpenChange={onOpenChange} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset password" }));
+    mocks.reset.isPending = true;
+    rerender(
+      <ResetPasswordDialog account={target} onOpenChange={onOpenChange} />,
+    );
+
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true),
+    );
+
+    escape();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    pending.resolve({
+      account: target,
+      temporaryPassword: "temp-pass-2",
+    });
+    await waitFor(() =>
+      expect(screen.getAllByText("Temporary Password").length).toBeGreaterThan(
+        0,
+      ),
+    );
+    expect(screen.getAllByText(/plotter@komyuter\.ph/).length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it("never renders a late password for a different Account (A1)", async () => {
+    const onOpenChange = vi.fn();
+    const pending = deferred<unknown>();
+    mocks.reset = {
+      isPending: false,
+      mutateAsync: vi.fn(() => pending.promise),
+    };
+
+    const { rerender } = render(
+      <ResetPasswordDialog account={target} onOpenChange={onOpenChange} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset password" }));
+    mocks.reset.isPending = true;
+
+    const other: AccountSummary = {
+      ...target,
+      userId: "account-2",
+      email: "other@komyuter.ph",
+    };
+    rerender(
+      <ResetPasswordDialog account={other} onOpenChange={onOpenChange} />,
+    );
+
+    pending.resolve({ account: target, temporaryPassword: "temp-pass-3" });
+
+    await waitFor(() => expect(mocks.noop).not.toThrow());
+    expect(screen.queryByText("temp-pass-3")).toBeNull();
+  });
+});

@@ -3,6 +3,7 @@ import type { Permission } from "@komyuter/shared";
 import type { RoleActor } from "@/features/accounts/roles";
 import {
   ACCOUNT_STATUS_FILTERS,
+  accountStateLabel,
   accountStatusFilterLabel,
   filterAccountsByStatus,
   lastSignInLabel,
@@ -35,12 +36,16 @@ const account = (
     userId: string;
     isSuperAdmin: boolean;
     isActive: boolean;
+    mustChangePassword: boolean;
+    lastSignInAt: string | null;
     role: typeof VIEWER_ROLE;
   }> = {},
 ) => ({
   userId: "account-1",
   isSuperAdmin: false,
   isActive: true,
+  mustChangePassword: false,
+  lastSignInAt: null as string | null,
   role: VIEWER_ROLE,
   ...overrides,
 });
@@ -128,6 +133,52 @@ describe("statusLabel", () => {
   it("names the two lifecycle states in the domain's vocabulary", () => {
     expect(statusLabel(true)).toBe("Active");
     expect(statusLabel(false)).toBe("Deactivated");
+  });
+});
+
+describe("accountStateLabel", () => {
+  // The Account list used to render every live Account as Active because the
+  // DTO did not project `mustChangePassword` (A6). The label now separates the
+  // two temporary-password states from a fully active Account.
+  it("separates Invited, Pending password and Active", () => {
+    expect(
+      accountStateLabel({
+        isActive: true,
+        mustChangePassword: true,
+        lastSignInAt: null,
+      }),
+    ).toBe("Invited");
+    expect(
+      accountStateLabel({
+        isActive: true,
+        mustChangePassword: true,
+        lastSignInAt: "2026-03-13T06:05:00Z",
+      }),
+    ).toBe("Pending password");
+    expect(
+      accountStateLabel({
+        isActive: true,
+        mustChangePassword: false,
+        lastSignInAt: "2026-03-13T06:05:00Z",
+      }),
+    ).toBe("Active");
+  });
+
+  it("keeps Deactivated ahead of the temporary-password states", () => {
+    expect(
+      accountStateLabel({
+        isActive: false,
+        mustChangePassword: true,
+        lastSignInAt: null,
+      }),
+    ).toBe("Deactivated");
+    expect(
+      accountStateLabel({
+        isActive: false,
+        mustChangePassword: false,
+        lastSignInAt: "2026-03-13T06:05:00Z",
+      }),
+    ).toBe("Deactivated");
   });
 });
 

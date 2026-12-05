@@ -20,6 +20,7 @@ import { assignableRoleChanges, type RoleActor } from "./roles";
 import {
   lastSignInLabel,
   lifecycleActionFor,
+  accountStateLabel,
   statusLabel,
   type AccountLifecycleAction,
 } from "./status";
@@ -107,7 +108,9 @@ export function AccountTable({ accounts, actor }: AccountTableProps) {
                 <TableCell>{account.role.name}</TableCell>
                 <TableCell>
                   {account.isActive ? (
-                    <Badge variant="default">{statusLabel(true)}</Badge>
+                    <Badge variant="default">
+                      {accountStateLabel(account)}
+                    </Badge>
                   ) : (
                     <Badge variant="outline">{statusLabel(false)}</Badge>
                   )}

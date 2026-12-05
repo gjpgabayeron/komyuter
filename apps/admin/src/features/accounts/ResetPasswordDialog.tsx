@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AccountSummary, ResetPasswordResponse } from "@komyuter/shared";
 import { KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,11 @@ export function ResetPasswordDialog({
   const [issued, setIssued] = useState<ResetPasswordResponse | null>(null);
   const open = account !== null;
   const pending = reset.isPending;
+  // A1: a response belongs to the Account the dialog was showing when the
+  // request started. If the selection changes while it is in flight, the
+  // password must not surface under the new name.
+  const currentTargetRef = useRef<string | null>(account?.userId ?? null);
+  currentTargetRef.current = account?.userId ?? null;
 
   // A new row (or a closed dialog) starts clean: the previous handover is gone.
   useEffect(() => {
@@ -44,6 +49,9 @@ export function ResetPasswordDialog({
   }, [open]);
 
   const close = () => {
+    // A1: never discard the only copy of a Temporary Password that is still
+    // being issued; the admin must read it first.
+    if (pending) return;
     setIssued(null);
     onOpenChange(false);
   };
@@ -52,14 +60,21 @@ export function ResetPasswordDialog({
     if (!account || pending) {
       return;
     }
+    const targetId = account.userId;
     try {
-      setIssued(await reset.mutateAsync({ userId: account.userId }));
+      const result = await reset.mutateAsync({ userId: targetId });
+      if (currentTargetRef.current === targetId) {
+        setIssued(result);
+      }
     } catch {
       // Error toast is handled by the mutation's onError.
     }
   };
 
   const label = account?.name || account?.email;
+  // A stale response for a different Account never renders.
+  const visibleIssued =
+    issued && account?.userId === issued.account.userId ? issued : null;
 
   return (
     <Dialog
@@ -73,22 +88,22 @@ export function ResetPasswordDialog({
       }}
     >
       <DialogContent className="sm:max-w-md">
-        {issued ? (
+        {visibleIssued ? (
           <div>
             <DialogHeader>
               <DialogTitle>Temporary Password</DialogTitle>
               <DialogDescription>
-                Hand this to {issued.account.email}. It is shown once and cannot
-                be shown again.
+                Hand this to {visibleIssued.account.email}. It is shown once and
+                cannot be shown again.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3 py-3">
               <TemporaryPasswordPanel
-                temporaryPassword={issued.temporaryPassword}
+                temporaryPassword={visibleIssued.temporaryPassword}
               />
               <p className="text-muted-foreground text-xs">
-                {issued.account.email}&apos;s current session has ended. They
-                must set their own password the next time they sign in.
+                {visibleIssued.account.email}&apos;s current session has ended.
+                They must set their own password the next time they sign in.
               </p>
             </div>
             <DialogFooter>
@@ -108,7 +123,7 @@ export function ResetPasswordDialog({
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="outline" onClick={close}>
+              <Button variant="outline" onClick={close} disabled={pending}>
                 Cancel
               </Button>
               <Button
