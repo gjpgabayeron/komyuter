@@ -26,17 +26,19 @@
 - `pnpm check:data-plane` — probes a Supabase project from outside: the auth policy (signups, confirm-email, the 12-character floor), the owner Account, the seeded identity, the dev credential, and optionally the migration chain (`DATABASE_URL`). Add `-- --json` for evidence; it prints no secret. When outbound 5432 is blocked, pass `--migration-list <file>` with a saved `supabase migration list` table or the dashboard SQL result. Hermetic suite: `node --test deploy/check-data-plane.test.mjs`; CI runs it.
 - `pnpm --filter server import:dataset -- --file <export.json> --owner-email <account>` — one-way seed into an empty target (`DATABASE_URL`); `export:dataset` writes the v1.2 payload.
 - **Tests**: `pnpm test` runs `turbo run test`. Three hermetic suites plus the local server suite:
-  - `apps/admin` (`pnpm --filter admin test`) — 49 files / 601 tests, pure node-env helpers (plotting + detour stores, coords, draft, geometry, capabilities, the auth endings, the Accounts lifecycle and filter). Hermetic, ~25 s, no database. **This is what CI runs.**
+  - `apps/admin` (`pnpm --filter admin test`) — 76 files / 713 tests; unit helpers plus jsdom harness tests (plotting + detour/restriction stores, coords, draft, geometry, capabilities, the auth endings, Accounts lifecycle, navigation guards, save/conflict). Hermetic, ~50 s, no database. **This is what CI runs.**
   - `packages/shared` (`pnpm --filter @komyuter/shared test`) — fareCalculator, the detour resolver and the v1.2 export contract. Hermetic; CI runs it.
   - `deploy` (`node --test deploy/pre-deploy.test.mjs deploy/check-data-plane.test.mjs`) — the guarded pre-deploy runner and the data-plane preflight, with a stub Supabase CLI and fake Auth/PostgREST server. Hermetic; CI runs them.
-  - `apps/server` (`pnpm --filter server test`) — 36 files, unit + integration. The integration half drops and recreates `komyuter_test` and needs the local Supabase stack up plus `apps/server/.env`; it is local-only and a pre-merge obligation.
-- CI (`.github/workflows/ci.yml`) runs the shipped-closure audit, `format:check`, `lint`, `typecheck`, the admin/shared/pre-deploy/data-plane suites, and `build`. `iac-drift` separately plans staging against `.railway/railway.ts` (base-branch gate on PRs, merged gate on pushes); `iac-drift-production` is gated on `RAILWAY_PRODUCTION_READY`. Server tests remain a local pre-merge obligation, so a server-side regression can merge green — see `docs/ROADMAP.md` (M4).
+  - `apps/server` (`pnpm --filter server test`) — 36 files, unit + integration. The integration half drops and recreates `komyuter_test` and needs the local Supabase stack up plus `apps/server/.env`; it runs locally and in the path-filtered `server-integration.yml` workflow.
+- CI (`.github/workflows/ci.yml`) runs the shipped-closure audit, `format:check`, `lint`, `typecheck`, the admin/shared/pre-deploy/data-plane suites, and `build`. `iac-drift` separately plans staging against `.railway/railway.ts` (base-branch gate on PRs, merged gate on pushes); `iac-drift-production` is gated on `RAILWAY_PRODUCTION_READY`. Server-affecting changes now run in `.github/workflows/server-integration.yml` (path-filtered, Supabase CLI), green since 2026-12-06; see `docs/ROADMAP.md` §The CI gap.
 - Hooks: `.husky/pre-commit` runs lint-staged (`eslint` + `prettier --check` on staged files, no auto-fix) and a warn-only branch-name check; `.husky/commit-msg` enforces conventional commits via commitlint (`commitlint.config.cjs`, scopes are warn-level).
 - Install with pnpm (workspace deps use `workspace:*`); `.npmrc` sets `auto-install-peers = true`.
 
 ## Agent skills
 
-The engineering workflow is driven by skills. Installed here: `grilling`, `domain-modeling`, `codebase-design`, `code-review`, `improve-codebase-architecture`, `handoff`. The issue-workflow skills (`to-spec`, `to-tickets`, `triage`) are not installed yet; install them before relying on an issue-driven flow. Their per-repo configuration lives in `docs/agents/` and is already in place.
+The engineering workflow is driven by skills. Installed here: `audit`, `grilling`, `domain-modeling`, `codebase-design`, `code-review`, `improve-codebase-architecture`, `handoff`. The issue-workflow skills (`to-spec`, `to-tickets`, `triage`) are not installed yet; install them before relying on an issue-driven flow. Their per-repo configuration lives in `docs/agents/` and is already in place.
+
+Audits run under `.opencode/skills/audit/SKILL.md`: report-only, graded `High` / `Medium` / `Low` / `Test` (there is no `Critical`; reachable corruption of data or identity state is flagged stop-ship instead), with a bounded budget and a severity-based exit rather than "nothing found". Reports stay in `docs/audits/`; accepted risk and the closed defect classes live in `docs/audits/accepted-risk.md` and `docs/audits/classes.md`.
 
 ### Issue tracker
 
@@ -77,10 +79,21 @@ Documentation here carries **intent, not implementation**. The recorded decision
 - **Refusal codes that are not `401`.** `401` means the token is gone, and the SPA answers it by clearing the token and ending the session — so a refusal that must _keep_ the session uses its own code at `403`: `ACCOUNT_DEACTIVATED` (access revoked) and `PASSWORD_CHANGE_REQUIRED` (the Account is still signed in and is being held on the change screen). Both are in the shared `ERROR_CODES` union and both are classified in `apps/admin/src/lib/api.ts`; a new refusal of this kind needs the same treatment rather than a bare `FORBIDDEN`.
 - **Server conventions**: Fastify v5 with `@fastify/type-provider-zod` (zod schemas from `@komyuter/shared`); drizzle-orm against Postgres/PostGIS; a single injectable `buildApp({ db, supabase })` with `AppDeps`/`AppInstance` types in `apps/server/src/api/app.ts`; admin routes registered under `/api/admin` with the Supabase auth guard and the route-level Permission hook; responses always use the `{ success, data | error }` envelope (error codes in `src/api/errors.ts`, handled centrally in `app.ts`). Geometry write/read goes through `src/db/queries.ts` (`ST_GeomFromGeoJSON` / `ST_AsGeoJSON`); entity validation lives in `src/domain/validation.ts`; the export assembler is `src/domain/export.ts`; Role/Account DTOs are assembled in `src/domain/authorization.ts`. `.env` is gitignored and auto-loaded by `src/config/env.ts` (guard is idempotent when tests pre-load it).
 - Numeric columns in drizzle are string mode (no `mode: "number"` option in drizzle-orm 0.36.x) — convert with `Number()` at the handler layer.
-- **Concurrent plotting is not safe yet.** The direction/route save path is a blind overwrite with no version precondition, and the conflict message in the workspace claims a check the server does not perform. Two people on one Direction lose work silently until `docs/ROADMAP.md` **M2c** / `docs/adr/0020-concurrent-plotting-safety.md` land.
+- **Concurrent plotting is still not fully safe.** Direction writes send `base_version`, metadata conflicts re-base, and a route-visit epoch rejects a late A→B→A response; concurrent detour/restriction edits and the remaining cross-admin races stay under `docs/ROADMAP.md` **M2c** / `docs/adr/0020-concurrent-plotting-safety.md`.
 
 ## Design Context
 
 - **PRODUCT.md** (repo root) and **DESIGN.md** (repo root) hold the product's strategic and visual systems. Load both before any UI work; DESIGN.md wins on visual decisions, PRODUCT.md wins on strategic/voice decisions.
 - Register: **product**. Commuter app + admin dashboard share one world: **The Route Sign** (flat enamel sign-plate grammar, pure white ground, signboard green-blue + signal amber, ≤4px corners, no shadows).
 - Surface briefs live in `.impeccable/surfaces/` per app; the first surface (commuter app) brief is at `apps/mobile/.impeccable/surfaces/apps-mobile.md`.
+
+<!-- BEGIN:turborepo-agent-rules -->
+
+# This is NOT the Turborepo you know
+
+Turborepo configuration, task behavior, and CLI commands can vary between installed versions and may differ from your training data. Resolve the `turbo` package from this file's directory or relevant workspace; in monorepos, it may not be visible from the repository root. For example, run `node -p "require.resolve('turbo/package.json')"` from a workspace that depends on `turbo`.
+
+Read `docs/README.md` inside that installed package first, then read the relevant pages from its `docs/` directory before changing Turborepo configuration or commands. Heed deprecation notices. These bundled docs match the installed package version and are available without network access.
+
+This block is written and re-added by `turbo` before repository-scoped commands when an AI agent is detected. In the Turborepo source repository, its template is defined in `crates/turborepo-cli/src/cli/agent_guidance.rs`. Removing the managed block while updates are enabled means a later qualifying invocation will add it again. Set `"agentGuidance": false` in the root `turbo.json` or `turbo.jsonc` to opt out; this does not remove an existing block. Keep the block committed with your work to avoid an uncommitted change on the next agent invocation.
+<!-- END:turborepo-agent-rules -->

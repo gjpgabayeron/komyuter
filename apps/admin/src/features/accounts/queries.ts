@@ -68,6 +68,9 @@ export function useSetAccountRole() {
       );
     },
     onError: (error: Error) => {
+      // M28: the refusal may mean the target moved since the list loaded.
+      // Refresh the row instead of leaving controls the server now refuses.
+      queryClient.invalidateQueries({ queryKey: accountKeys.all });
       toast.error(error.message);
     },
   });
@@ -90,6 +93,7 @@ export function useSetAccountStatus() {
       );
     },
     onError: (error: Error) => {
+      queryClient.invalidateQueries({ queryKey: accountKeys.all });
       toast.error(error.message);
     },
   });

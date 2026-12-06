@@ -327,6 +327,80 @@ describe("detour drafts (US4)", () => {
   });
 });
 
+describe("storage pressure and expiry (M-12)", () => {
+  /** A browser that refuses one class of write, as at the ~5 MB quota. */
+  class QuotaStorage extends MemoryStorage {
+    failOn: string[] = [];
+
+    override setItem(key: string, value: string): void {
+      if (this.failOn.some((fragment) => key.includes(fragment))) {
+        throw new DOMException(
+          "The quota has been exceeded.",
+          "QuotaExceededError",
+        );
+      }
+      super.setItem(key, value);
+    }
+  }
+
+  it("drops a draft write that exceeds the quota without throwing", () => {
+    const tight = new QuotaStorage();
+    tight.failOn = [draftKey(USER, "r1", "d1")];
+
+    // The throw must not escape the edit action that triggered the autosave.
+    expect(() => saveDraft(USER, basePayload, tight)).not.toThrow();
+    expect(tight.has(draftKey(USER, "r1", "d1"))).toBe(false);
+    // The index must not advertise a draft that never landed.
+    expect(tight.has(draftIndexKey(USER))).toBe(false);
+    expect(listDrafts(USER, tight)).toEqual([]);
+  });
+
+  it("deletes an expired slot listed in the index", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T10:00:00Z"));
+    saveDraft(USER, basePayload, storage);
+
+    vi.setSystemTime(new Date("2026-01-02T11:00:00Z"));
+    expect(listDrafts(USER, storage)).toEqual([]);
+    expect(storage.has(draftKey(USER, "r1", "d1"))).toBe(false);
+    // The index no longer lists it either.
+    expect(storage.getItem(draftIndexKey(USER))).toBe("[]");
+  });
+
+  it("deletes an expired slot that the index never listed", () => {
+    storage.setItem(
+      draftKey(USER, "r1", "d1"),
+      JSON.stringify({
+        ...basePayload,
+        savedAt: Date.now() - (DRAFT_TTL_MS + 60_000),
+      }),
+    );
+
+    expect(listDrafts(USER, storage)).toEqual([]);
+    expect(storage.has(draftKey(USER, "r1", "d1"))).toBe(false);
+  });
+
+  it("a new save reclaims an expired slot before it writes", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T10:00:00Z"));
+    saveDraft(USER, basePayload, storage);
+    const stale = draftKey(USER, "r1", "d1");
+
+    vi.setSystemTime(new Date("2026-01-02T11:00:00Z"));
+    saveDraft(
+      USER,
+      { ...basePayload, routeId: "r2", directionId: "d2" },
+      storage,
+    );
+
+    expect(storage.has(stale)).toBe(false);
+    expect(storage.has(draftKey(USER, "r2", "d2"))).toBe(true);
+    expect(listDrafts(USER, storage).map((entry) => entry.routeId)).toEqual([
+      "r2",
+    ]);
+  });
+});
+
 describe("types", () => {
   it("keeps DraftPayload's base optional at runtime for legacy payloads", () => {
     const legacy = { ...basePayload, base: null } as DraftPayload;

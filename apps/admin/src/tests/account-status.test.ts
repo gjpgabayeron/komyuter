@@ -3,10 +3,12 @@ import type { Permission } from "@komyuter/shared";
 import type { RoleActor } from "@/features/accounts/roles";
 import {
   ACCOUNT_STATUS_FILTERS,
+  accountStateLabel,
   accountStatusFilterLabel,
   filterAccountsByStatus,
   lastSignInLabel,
   lifecycleActionFor,
+  statusConfirmStale,
   statusLabel,
 } from "@/features/accounts/status";
 
@@ -35,12 +37,16 @@ const account = (
     userId: string;
     isSuperAdmin: boolean;
     isActive: boolean;
+    mustChangePassword: boolean;
+    lastSignInAt: string | null;
     role: typeof VIEWER_ROLE;
   }> = {},
 ) => ({
   userId: "account-1",
   isSuperAdmin: false,
   isActive: true,
+  mustChangePassword: false,
+  lastSignInAt: null as string | null,
   role: VIEWER_ROLE,
   ...overrides,
 });
@@ -124,10 +130,95 @@ describe("lifecycleActionFor", () => {
   });
 });
 
+describe("statusConfirmStale", () => {
+  it("confirms while the live row still offers the same action", () => {
+    expect(statusConfirmStale("deactivate", account(), actor())).toBe(false);
+    expect(
+      statusConfirmStale("reactivate", account({ isActive: false }), actor()),
+    ).toBe(false);
+  });
+
+  it("is stale once the row flipped while the dialog sat open", () => {
+    expect(
+      statusConfirmStale("deactivate", account({ isActive: false }), actor()),
+    ).toBe(true);
+    expect(statusConfirmStale("reactivate", account(), actor())).toBe(true);
+  });
+
+  it("is stale once the row moved out of reach", () => {
+    // A peer Administrator: the live row is now at the actor's own level, so
+    // the server would refuse the write the dialog still offers.
+    expect(
+      statusConfirmStale(
+        "deactivate",
+        account({ role: ADMINISTRATOR_ROLE }),
+        actor(),
+      ),
+    ).toBe(true);
+    expect(
+      statusConfirmStale(
+        "deactivate",
+        account({ isSuperAdmin: true }),
+        actor(),
+      ),
+    ).toBe(true);
+  });
+
+  it("is stale once the row is gone from the list", () => {
+    expect(statusConfirmStale("deactivate", null, actor())).toBe(true);
+  });
+});
+
 describe("statusLabel", () => {
   it("names the two lifecycle states in the domain's vocabulary", () => {
     expect(statusLabel(true)).toBe("Active");
     expect(statusLabel(false)).toBe("Deactivated");
+  });
+});
+
+describe("accountStateLabel", () => {
+  // The Account list used to render every live Account as Active because the
+  // DTO did not project `mustChangePassword` (A6). The label now separates the
+  // two temporary-password states from a fully active Account.
+  it("separates Invited, Pending password and Active", () => {
+    expect(
+      accountStateLabel({
+        isActive: true,
+        mustChangePassword: true,
+        lastSignInAt: null,
+      }),
+    ).toBe("Invited");
+    expect(
+      accountStateLabel({
+        isActive: true,
+        mustChangePassword: true,
+        lastSignInAt: "2026-03-13T06:05:00Z",
+      }),
+    ).toBe("Pending password");
+    expect(
+      accountStateLabel({
+        isActive: true,
+        mustChangePassword: false,
+        lastSignInAt: "2026-03-13T06:05:00Z",
+      }),
+    ).toBe("Active");
+  });
+
+  it("keeps Deactivated ahead of the temporary-password states", () => {
+    expect(
+      accountStateLabel({
+        isActive: false,
+        mustChangePassword: true,
+        lastSignInAt: null,
+      }),
+    ).toBe("Deactivated");
+    expect(
+      accountStateLabel({
+        isActive: false,
+        mustChangePassword: false,
+        lastSignInAt: "2026-03-13T06:05:00Z",
+      }),
+    ).toBe("Deactivated");
   });
 });
 

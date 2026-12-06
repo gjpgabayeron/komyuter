@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  validateDefaultRequired,
   validateDefaultUnset,
   validateFareConfigForm,
   type FareConfigFormValues,
@@ -175,5 +176,26 @@ describe("validateDefaultUnset", () => {
       twoConfigs,
     );
     expect(message).toBeNull();
+  });
+});
+
+describe("validateDefaultRequired (L-23)", () => {
+  it("refuses a first configuration that is not the default", () => {
+    expect(validateDefaultRequired({ is_default: false }, [])).toBe(
+      "The first fare configuration must be the default.",
+    );
+  });
+
+  it("accepts the first configuration when it is the default", () => {
+    expect(validateDefaultRequired({ is_default: true }, [])).toBeNull();
+  });
+
+  it("accepts a non-default once another configuration holds the default", () => {
+    expect(
+      validateDefaultRequired({ is_default: false }, [
+        { is_default: true },
+        { is_default: false },
+      ]),
+    ).toBeNull();
   });
 });

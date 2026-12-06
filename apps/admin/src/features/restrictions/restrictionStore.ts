@@ -26,6 +26,10 @@ export interface RestrictionEditorState {
   note: string;
   isActive: boolean;
   lastError: string | null;
+  /** R3: a pending transition out of a dirty range awaits confirmation. */
+  discardPrompt: null | "exit" | "enter" | "new" | "select";
+  /** R3: the transition to run once the operator confirms discarding. */
+  pendingAction: (() => void) | null;
   enter: (detourId?: string | null) => void;
   exit: () => void;
   startNew: () => void;
@@ -44,6 +48,13 @@ export interface RestrictionEditorState {
   setSaving: (saving: boolean) => void;
   markSaved: (restriction: Restriction) => void;
   reset: () => void;
+  /** R3: transitions that ask before discarding a dirty range. */
+  requestExit: () => void;
+  requestEnter: (detourId?: string | null) => void;
+  requestStartNew: () => void;
+  requestSelect: (restriction: Restriction) => void;
+  confirmDiscard: () => void;
+  cancelDiscard: () => void;
 }
 
 const IDLE = {
@@ -57,6 +68,8 @@ const IDLE = {
   isActive: true,
   lastError: null,
   dirty: false,
+  discardPrompt: null as RestrictionEditorState["discardPrompt"],
+  pendingAction: null as (() => void) | null,
 };
 
 export const useRestrictionStore = create<RestrictionEditorState>(
@@ -65,10 +78,13 @@ export const useRestrictionStore = create<RestrictionEditorState>(
     editing: false,
     saving: false,
 
+    // L-15: entering or leaving an editor is not the end of a write. A range
+    // whose save is in flight still owns the request gates until it settles,
+    // so the transition carries `saving` instead of clearing it.
     enter: (detourId = null) =>
-      set({ ...IDLE, detourId, editing: true, saving: false }),
+      set({ ...IDLE, detourId, editing: true, saving: get().saving }),
 
-    exit: () => set({ ...IDLE, editing: false, saving: false }),
+    exit: () => set({ ...IDLE, editing: false, saving: get().saving }),
 
     startNew: () =>
       set({
@@ -110,6 +126,13 @@ export const useRestrictionStore = create<RestrictionEditorState>(
           return { fromIndex: index, toIndex: null, dirty: true };
         }
         if (state.toIndex === null) {
+          // R1: the same vertex twice is not a range. Stay in picking so the
+          // next click is accepted instead of stranding the editor.
+          if (index === state.fromIndex) {
+            return {
+              lastError: "Pick a second, different point.",
+            };
+          }
           const range = normalizeRange(state.fromIndex, index);
           return {
             fromIndex: range.from,
@@ -140,7 +163,9 @@ export const useRestrictionStore = create<RestrictionEditorState>(
         return {
           fromIndex: from,
           toIndex: to,
-          mode: "idle",
+          // M15: dragging the first endpoint must not end the picking mode —
+          // the operator still has to place the second point.
+          mode: from !== null && to !== null ? "idle" : state.mode,
           dirty: true,
           lastError: null,
         };
@@ -165,5 +190,56 @@ export const useRestrictionStore = create<RestrictionEditorState>(
       }),
 
     reset: () => set({ ...IDLE, editing: false, saving: false }),
+
+    requestExit: () => {
+      if (get().saving) return; // RA-18: no draft transition mid-save
+      if (get().dirty) {
+        set({
+          discardPrompt: "exit",
+          pendingAction: () => get().exit(),
+        });
+        return;
+      }
+      get().exit();
+    },
+    requestEnter: (detourId = null) => {
+      if (get().saving) return; // RA-18
+      if (get().dirty) {
+        set({
+          discardPrompt: "enter",
+          pendingAction: () => get().enter(detourId),
+        });
+        return;
+      }
+      get().enter(detourId);
+    },
+    requestStartNew: () => {
+      if (get().saving) return; // RA-18: no draft transition mid-save
+      if (get().dirty) {
+        set({
+          discardPrompt: "new",
+          pendingAction: () => get().startNew(),
+        });
+        return;
+      }
+      get().startNew();
+    },
+    requestSelect: (restriction) => {
+      if (get().saving) return; // RA-18
+      if (get().dirty) {
+        set({
+          discardPrompt: "select",
+          pendingAction: () => get().select(restriction),
+        });
+        return;
+      }
+      get().select(restriction);
+    },
+    confirmDiscard: () => {
+      const action = get().pendingAction;
+      set({ discardPrompt: null, pendingAction: null });
+      action?.();
+    },
+    cancelDiscard: () => set({ discardPrompt: null, pendingAction: null }),
   }),
 );

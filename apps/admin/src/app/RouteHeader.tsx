@@ -24,6 +24,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { toast } from "sonner";
+import { QueryError } from "@/components/shared/QueryError";
 import { cn } from "@/lib/utils";
 import { filterDetours, filterRoutes } from "@/lib/headerSearch";
 import { usePlottingStore } from "@/lib/plottingStore";
@@ -179,7 +181,16 @@ function RouteSwitcher({
                 Loading routes…
               </p>
             ) : null}
-            {!routesQuery.isLoading && routes.length === 0 ? (
+            {!routesQuery.isLoading && routesQuery.isError ? (
+              <QueryError
+                compact
+                title="Could not load routes."
+                onRetry={() => void routesQuery.refetch()}
+              />
+            ) : null}
+            {!routesQuery.isLoading &&
+            !routesQuery.isError &&
+            routes.length === 0 ? (
               <p className="text-muted-foreground px-2 py-3 text-xs">
                 No routes match.
               </p>
@@ -295,6 +306,7 @@ function BranchSwitcher({
               name: stop.name,
               location: stop.location.coordinates,
             })),
+            detours.map((detour) => detour.label),
           ),
         );
         break;
@@ -310,12 +322,17 @@ function BranchSwitcher({
               name: stop.name,
               location: stop.location.coordinates,
             })),
+            detours.map((detour) => detour.label),
           ),
         );
         break;
       case "delete":
+        if (!direction) break;
         void deleteMutation
-          .mutateAsync(action.detour.detour_id)
+          .mutateAsync({
+            detourId: action.detour.detour_id,
+            baseVersion: direction.version,
+          })
           .then(() => {
             if (editBaseline?.detour_id === action.detour.detour_id) {
               useDetourStore.getState().close();
@@ -366,6 +383,13 @@ function BranchSwitcher({
               />
             </div>
             <div className="overlay-scrollbar max-h-72 overflow-y-auto px-1 pb-1">
+              {directionsQuery.isError ? (
+                <QueryError
+                  compact
+                  title="Could not load directions."
+                  onRetry={() => void directionsQuery.refetch()}
+                />
+              ) : null}
               <button
                 type="button"
                 disabled={readOnly}
@@ -385,7 +409,16 @@ function BranchSwitcher({
                   Loading alternative routes…
                 </p>
               ) : null}
-              {!detoursQuery.isLoading && filtered.length === 0 ? (
+              {!detoursQuery.isLoading && detoursQuery.isError ? (
+                <QueryError
+                  compact
+                  title="Could not load alternative routes."
+                  onRetry={() => void detoursQuery.refetch()}
+                />
+              ) : null}
+              {!detoursQuery.isLoading &&
+              !detoursQuery.isError &&
+              filtered.length === 0 ? (
                 <p className="text-muted-foreground px-2 py-3 text-xs">
                   {detours.length === 0
                     ? "No alternative routes yet."
@@ -456,12 +489,26 @@ function BranchSwitcher({
                           Edit
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onClick={() =>
-                            void updateMutation.mutateAsync({
-                              detourId: detour.detour_id,
-                              patch: { is_active: !detour.is_active },
-                            })
-                          }
+                          onClick={() => {
+                            if (!direction) return;
+                            void updateMutation
+                              .mutateAsync({
+                                detourId: detour.detour_id,
+                                patch: {
+                                  is_active: !detour.is_active,
+                                  base_version: direction.version,
+                                },
+                              })
+                              .catch((error: unknown) => {
+                                // X2: the update mutation no longer toasts, so
+                                // this direct caller owns the message.
+                                toast.error(
+                                  error instanceof Error
+                                    ? error.message
+                                    : "The alternative route could not be updated.",
+                                );
+                              });
+                          }}
                         >
                           {detour.is_active ? "Deactivate" : "Activate"}
                         </DropdownMenuItem>

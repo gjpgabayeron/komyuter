@@ -35,7 +35,7 @@ export function searchPanelState({
 }: SearchPanelInput): SearchPanelState {
   if (loading) return "loading";
   if (candidateCount > 0) return "results";
-  if (status === "out_of_area") return "empty";
+  if (status === "out_of_area" || status === "no_results") return "empty";
   if (status !== null) return "unavailable";
   return "absent";
 }

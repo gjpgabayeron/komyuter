@@ -1,4 +1,4 @@
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import {
   assignRoleSchema,
   canAssignRole,
@@ -7,7 +7,13 @@ import {
   setAccountStatusSchema,
 } from "@komyuter/shared";
 import type { AppDeps, AppInstance } from "./app";
-import { conflict, forbidden, internal, notFound } from "./errors";
+import {
+  accountInactive,
+  conflict,
+  forbidden,
+  internal,
+  notFound,
+} from "./errors";
 import { adminUsers, roles } from "../db/schema";
 import { adminAccountSelection } from "../db/queries";
 import {
@@ -118,8 +124,21 @@ export async function registerAccounts(
           must_change_password: true,
         });
       } catch (insertError) {
-        // Do not leave an auth identity with no Account behind it.
-        await supabase.auth.admin.deleteUser(data.user.id).catch(() => {});
+        // Do not leave an auth identity with no Account behind it. If the
+        // compensating delete also fails, name the remedy: the identity blocks
+        // the email until the repair command removes it (A8).
+        // supabase-js resolves with `{ data, error }`; it does not throw, so the
+        // error field (not the absence of a rejection) is what decides whether
+        // the identity survived (RA-12).
+        const cleanup = await supabase.auth.admin
+          .deleteUser(data.user.id)
+          .catch((error: unknown) => ({ error }));
+        if (cleanup.error) {
+          throw internal(
+            `The Account row could not be created and its identity could not be removed. ` +
+              `Run \`pnpm --filter server repair:orphans -- --delete ${input.email}\` before inviting that email again.`,
+          );
+        }
         throw insertError;
       }
 
@@ -176,6 +195,11 @@ export async function registerAccounts(
       if (current.isSuperAdmin) {
         throw forbidden("The Super Admin Role cannot be changed");
       }
+      if (!current.isActive) {
+        throw accountInactive(
+          "Reactivate the Account before changing its Role",
+        );
+      }
 
       const [target] = await db
         .select()
@@ -200,8 +224,21 @@ export async function registerAccounts(
       const [updated] = await db
         .update(adminUsers)
         .set({ role_id: target.role_id })
-        .where(eq(adminUsers.user_id, userId))
+        .where(
+          and(
+            eq(adminUsers.user_id, userId),
+            // A4: compare-and-swap the observed lifecycle. A concurrent Role
+            // change or deactivation must conflict, never be silently undone.
+            eq(adminUsers.role_id, current.roleId),
+            eq(adminUsers.is_active, current.isActive),
+          ),
+        )
         .returning({ userId: adminUsers.user_id });
+      if (!updated) {
+        throw conflict(
+          "This Account changed while you were editing it. Reload and try again.",
+        );
+      }
 
       const { data } = await supabase.auth.admin.getUserById(
         updated?.userId ?? userId,
@@ -280,10 +317,27 @@ export async function registerAccounts(
         );
       }
 
-      await db
+      if (!current.isActive && !isActive) {
+        throw accountInactive("The Account is already deactivated");
+      }
+
+      const [updated] = await db
         .update(adminUsers)
         .set({ is_active: isActive })
-        .where(eq(adminUsers.user_id, userId));
+        .where(
+          and(
+            eq(adminUsers.user_id, userId),
+            // A4: the write is valid only against the lifecycle we checked.
+            eq(adminUsers.role_id, current.roleId),
+            eq(adminUsers.is_active, current.isActive),
+          ),
+        )
+        .returning({ userId: adminUsers.user_id });
+      if (!updated) {
+        throw conflict(
+          "This Account changed while you were editing it. Reload and try again.",
+        );
+      }
 
       const { data } = await supabase.auth.admin.getUserById(userId);
 
@@ -353,6 +407,11 @@ export async function registerAccounts(
       if (current.isSuperAdmin) {
         throw forbidden("The Super Admin's password cannot be reset");
       }
+      if (!current.isActive) {
+        throw accountInactive(
+          "Reactivate the Account before resetting its password",
+        );
+      }
       if (
         !canManageRole(authorityOf(actor), {
           position: current.position,
@@ -367,6 +426,30 @@ export async function registerAccounts(
       // Generated here, never accepted from the client, and returned exactly
       // once: this response is the only place the value ever appears.
       const temporaryPassword = generateTemporaryPassword();
+
+      // A5: set the flag BEFORE replacing the credential. If the credential
+      // write fails, the Account keeps a password it knows and the observed
+      // flag is restored; the reverse order would lock it out with a temporary
+      // password nobody was told (and no forced-change screen).
+      const flagged = await db
+        .update(adminUsers)
+        .set({ must_change_password: true })
+        .where(
+          and(
+            eq(adminUsers.user_id, userId),
+            eq(adminUsers.role_id, current.roleId),
+            eq(adminUsers.is_active, current.isActive),
+          ),
+        )
+        .returning({ userId: adminUsers.user_id });
+      if (flagged.length === 0) {
+        // RA-11: the Account changed (role or status) between the read and the
+        // write; refuse instead of resetting a credential for a stale view.
+        throw conflict(
+          "This Account changed while you were editing it. Reload and try again.",
+        );
+      }
+
       const { error: updateError } = await supabase.auth.admin.updateUserById(
         userId,
         {
@@ -374,15 +457,12 @@ export async function registerAccounts(
         },
       );
       if (updateError) {
+        await db
+          .update(adminUsers)
+          .set({ must_change_password: current.mustChangePassword })
+          .where(eq(adminUsers.user_id, userId));
         throw internal(`Could not reset the password: ${updateError.message}`);
       }
-
-      // The Temporary Password is a handover: the Account is held on the change
-      // screen until it replaces it (ADR-0019 §4, §14).
-      await db
-        .update(adminUsers)
-        .set({ must_change_password: true })
-        .where(eq(adminUsers.user_id, userId));
 
       const { data } = await supabase.auth.admin.getUserById(userId);
 

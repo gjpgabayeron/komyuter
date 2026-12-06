@@ -1,4 +1,4 @@
-import { create } from "zustand";
+﻿import { create } from "zustand";
 import type {
   Attribution,
   CoordinatePair,
@@ -25,6 +25,7 @@ import {
 } from "./coords";
 import type { DraftDraft } from "./draft";
 import {
+  capHistory,
   coalesceDragEntry,
   coalescePropsEntry,
   emptyHistory,
@@ -41,7 +42,7 @@ import {
 export type EditTool = "select" | "add";
 
 /**
- * The four workspace states (canonical terms — constitution Principle IV).
+ * The four workspace states (canonical terms â€” constitution Principle IV).
  * `deriveUiState` is the pure selector that maps store/query inputs onto
  * them; components never hold a uiState of their own.
  */
@@ -51,7 +52,7 @@ export type WorkspaceUiState = "empty" | "overview" | "focus" | "edit";
 export interface UiStateInput {
   /** True once the route list query has resolved. */
   loaded: boolean;
-  /** Number of loaded routes (not the array — keeps the selector pure). */
+  /** Number of loaded routes (not the array â€” keeps the selector pure). */
   routeCount: number;
   /** Opened route (edit state); null outside editing. */
   routeId: string | null;
@@ -61,11 +62,11 @@ export interface UiStateInput {
 
 /**
  * The five rules of the workspace state machine:
- * 1. loaded && no routes → empty
- * 2. a route is opened → edit (wins over focus)
- * 3. a route is focused from the map → focus
- * 4. otherwise → overview
- * 5. not loaded → overview (the empty state is never flashed)
+ * 1. loaded && no routes â†’ empty
+ * 2. a route is opened â†’ edit (wins over focus)
+ * 3. a route is focused from the map â†’ focus
+ * 4. otherwise â†’ overview
+ * 5. not loaded â†’ overview (the empty state is never flashed)
  */
 export function deriveUiState(s: UiStateInput): WorkspaceUiState {
   if (s.loaded && s.routeCount === 0) return "empty";
@@ -119,7 +120,7 @@ export interface LayerVisibility {
   baseStyle: BaseMapStyle;
   /** Basemap opacity, 0 (fully transparent) to 1 (opaque). */
   baseOpacity: number;
-  /** Per-stop-type marker visibility — every type is on by default and can be
+  /** Per-stop-type marker visibility â€” every type is on by default and can be
    *  hidden individually (FR-016 product revision: per-type granular control,
    *  no surprise sub-filtering). */
   markers: Record<StopType, boolean>;
@@ -127,7 +128,7 @@ export interface LayerVisibility {
   markerLabels: boolean;
   /** Route path lines (committed draft + transient connecting line). */
   routes: boolean;
-  /** Saved alternative-route (detour) line visibility (map layers → markers). */
+  /** Saved alternative-route (detour) line visibility (map layers â†’ markers). */
   detours: boolean;
   /** Detour STOP marker visibility (draft + saved); on by default. */
   detourStops: boolean;
@@ -177,22 +178,38 @@ export function reorderStops<T>(
   return next;
 }
 
+/** Ordered-id equality with a distinct "unknown" (`null`) state. */
+function sameStopIds(
+  a: readonly string[] | null,
+  b: readonly string[] | null,
+): boolean {
+  if (a === null || b === null) return a === b;
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
 /**
  * True when the draft (ordered stops + committed path) is value-identical to
  * the last-saved baseline. Used to hide the Save button the moment undo/redo
  * (or any edit) brings the draft fully back to the saved state (save-visibility
  * integration with the undo/redo stack). With no baseline (`null`) the draft
- * can never be confirmed clean — the caller must keep showing Save.
+ * can never be confirmed clean â€” the caller must keep showing Save.
  */
 export function draftMatchesBaseline(
   stops: readonly DraftStop[],
   polyline: GeoLineString | null,
+  pathStopIds: readonly string[] | null,
   baseline: {
     stops: readonly DraftStop[];
     polyline: GeoLineString | null;
+    pathStopIds: readonly string[] | null;
   } | null,
 ): boolean {
   if (!baseline) return false;
+  // The association between the committed path and the chain it was derived
+  // for. A chain rewire nulls the live association and asks for a re-snap; when
+  // that snap never lands the OLD road path is kept on purpose, so comparing
+  // values alone would read clean while the chain no longer matches the path.
+  if (!sameStopIds(pathStopIds, baseline.pathStopIds)) return false;
   if (stops.length !== baseline.stops.length) return false;
   const stopsMatch = stops.every((stop, i) => {
     const base = baseline.stops[i];
@@ -224,7 +241,7 @@ export function draftMatchesBaseline(
 
 /**
  * Stops visible under the current layer configuration (FR-016): the Markers
- * group gives per-stop-type control — each type is on by default and can be
+ * group gives per-stop-type control â€” each type is on by default and can be
  * hidden independently, with no sub-filtering surprises.
  */
 export function visibleStopsForLayers(
@@ -280,7 +297,12 @@ export interface ViewportBounds {
 
 /** Why the current search returned no rows, if it returned none. */
 export type PoiSearchStatus =
-  "no_token" | "upstream_error" | "request_failed" | "out_of_area" | null;
+  | "no_token"
+  | "upstream_error"
+  | "request_failed"
+  | "out_of_area"
+  | "no_results"
+  | null;
 
 /** The camera as the store sees it: centre, zoom and what is on screen. */
 export interface MapViewport {
@@ -294,13 +316,13 @@ export interface MapViewport {
   height: number;
 }
 
-/** A camera request plus its identity — consumed once by the map. */
+/** A camera request plus its identity â€” consumed once by the map. */
 export type PoiFocusRequest =
   | { kind: "point"; location: CoordinatePair; nonce: number }
   | { kind: "bounds"; locations: CoordinatePair[]; nonce: number };
 
 /**
- * What a stop-side change — a map click, a stop selection, a stop placement — may
+ * What a stop-side change â€” a map click, a stop selection, a stop placement â€” may
  * clear on the search surface.
  *
  * During a search session the picked marker, its label and the candidate pins all
@@ -323,6 +345,14 @@ function poiDismissalFor(searchActive: boolean) {
 export interface PlottingState {
   /** Route being plotted (null = no route open). */
   routeId: string | null;
+  /**
+   * How many times a Route has been opened. The Route id cannot tell A → B → A
+   * from staying on A, so an in-flight save captures this counter and refuses
+   * to write once it has moved. It lives here rather than in a component ref so
+   * it advances inside `openRoute` itself: an effect would only notice after
+   * the render that batched both changes together.
+   */
+  routeVisit: number;
   /** Existing base direction being edited (null = a new direction will be POSTed). */
   directionId: string | null;
   /** Edit-mode pointer tool (Select vs Add). */
@@ -353,7 +383,7 @@ export interface PlottingState {
   poiQuery: string;
   /** Why that search has no rows, when it has none. */
   poiStatus: PoiSearchStatus;
-  /** True while a query is in flight — the plate's loading state. */
+  /** True while a query is in flight â€” the plate's loading state. */
   poiLoading: boolean;
   /**
    * One-shot camera request from the search pill: frame one place, or frame the
@@ -370,7 +400,7 @@ export interface PlottingState {
    * Where the camera currently is, published by `RouteMap` on move-end.
    *
    * The pill renders in the chrome, outside `<Map>`, so it cannot read the map
-   * itself — yet search has to follow the camera (proximity) and stay inside
+   * itself â€” yet search has to follow the camera (proximity) and stay inside
    * what the plotter can see (scope). Null until the map has reported once.
    */
   mapViewport: MapViewport | null;
@@ -380,8 +410,14 @@ export interface PlottingState {
   connections: Connection[];
   /** True when the plotting draft has unsaved changes (drives the Save button). */
   draftDirty: boolean;
-  /** True while a save is in flight — interactive actions are locked. */
+  /** True while a save is in flight â€” interactive actions are locked. */
   saving: boolean;
+  /**
+   * May this Account change the draft at all? Set from the workspace's
+   * capability answer (L-6); the store refuses the actions that would
+   * otherwise create work a read-only Account cannot save.
+   */
+  editAllowed: boolean;
   /** Route focused in overview mode (clicked on the map); null otherwise. */
   focusedRouteId: string | null;
   /** Incremented whenever the map should reframe to the whole route. */
@@ -393,19 +429,30 @@ export interface PlottingState {
   snap: SnapState;
   selection: Selection;
   layers: LayerVisibility;
-  /** Undo/redo stacks (FR-013) — see `lib/plottingHistory.ts`. */
+  /** Undo/redo stacks (FR-013) â€” see `lib/plottingHistory.ts`. */
   history: HistoryStack;
   /** Snapshot of the last-saved draft (stops + path). Null until a route is
-   *  loaded or saved — with no baseline the draft can never be confirmed clean
+   *  loaded or saved â€” with no baseline the draft can never be confirmed clean
    *  (the save button stays visible). */
-  savedBaseline: { stops: DraftStop[]; polyline: GeoLineString | null } | null;
+  savedBaseline: {
+    stops: DraftStop[];
+    polyline: GeoLineString | null;
+    /** The stop association the path was committed with. Part of the tuple so
+     *  a rewire (which nulls the live association) can never read clean just
+     *  because the old road geometry still equals the baseline value. */
+    pathStopIds: string[] | null;
+    /** RA-01: the Direction Version the baseline content was read at. It is
+     *  part of the tuple, so a refetch cannot pair new content with an old
+     *  version or the reverse. */
+    version: number | null;
+  } | null;
   /** Ordered stop ids the committed `polyline` was derived for (the snap
-   *  request's waypoints). Save requires this to match the current stops —
+   *  request's waypoints). Save requires this to match the current stops â€”
    *  a partial undo or a stale snap can otherwise leave a path that routes
    *  through stops that no longer exist, which endpoint checks can't see. */
   pathStopIds: string[] | null;
   /** Where the draft's stops/path came from: the overview cache (instant,
-   *  lean — no directionId yet) or the authoritative detail fetch. The seed
+   *  lean â€” no directionId yet) or the authoritative detail fetch. The seed
    *  effect upgrades a pristine cache seed once the detail lands; null =
    *  nothing loaded yet (or a fresh new route). */
   seedSource: "cache" | "detail" | null;
@@ -429,8 +476,13 @@ export interface PlottingState {
   setPoiSearch: (query: string, status: PoiSearchStatus) => void;
   /** Marks the query as in flight (the plate's loading state). */
   setPoiLoading: (loading: boolean) => void;
-  /** Ends the session and everything it published — the panel's Esc. */
+  /** Ends the session and everything it published â€” the panel's Esc. */
   clearSearchSession: () => void;
+  /**
+   * Ends the browsing session but keeps the chosen place and its popup: a
+   * confident hit is the answer, so the results plate has nothing to add.
+   */
+  settleSearchOnPlace: () => void;
   /**
    * Turns the selected POI into a stop: after the current selection when there
    * is one, otherwise appended. Ends the search session and frames the result.
@@ -464,6 +516,8 @@ export interface PlottingState {
   setDraftDirty: (dirty: boolean) => void;
   /** Locks/unlocks interactions while a save is in flight. */
   setSaving: (saving: boolean) => void;
+  /** Records whether this Account may change the draft (L-6). */
+  setEditAllowed: (editAllowed: boolean) => void;
   /** Focuses/clears a route in overview mode. */
   setFocusedRouteId: (routeId: string | null) => void;
   /** Opens a route for viewing (default), clearing any draft edits. */
@@ -506,10 +560,16 @@ export interface PlottingState {
   redo: () => void;
   /** Empties both stacks (called after a successful save). */
   clearHistory: () => void;
-  /** Records the current draft as the saved baseline (after load/save). */
-  captureSavedBaseline: () => void;
+  /** Records the current draft as the saved baseline (after load/save).
+   *  `version` is the Direction Version that content was read at; pass it
+   *  whenever it is known so the baseline stays one coherent tuple (RA-01). */
+  captureSavedBaseline: (version?: number | null) => void;
+  /** L-21: gives a baseline captured without one its Direction Version. The
+   *  content and the dirty flag stay as they are, so a draft edited before the
+   *  detail arrived can still be saved against the ancestor it was built on. */
+  adoptBaselineVersion: (version: number) => void;
   /** Seeds an empty draft from the cached overview payload (Phase 2: instant
-   *  paint on edit — no network round-trip). Marks seedSource = "cache" so
+   *  paint on edit â€” no network round-trip). Marks seedSource = "cache" so
    *  the detail fetch can upgrade it; only acts on a still-empty draft. */
   seedFromOverview: (payload: {
     polyline: GeoLineString | null;
@@ -544,7 +604,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     // committed path already closes.
     const chain = pathFromConnections(current.connections, current.stops);
     // A corrupt/legacy draft (localStorage) can carry a connection endpoint
-    // that no longer exists in `stops` — never throw on the lookup below;
+    // that no longer exists in `stops` â€” never throw on the lookup below;
     // drop unknown ids and fall back to placement order if the chain shrinks
     // below two stops.
     const chainIds =
@@ -554,7 +614,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
           )
         : [];
     // The chain is unusable when it is too short OR the corrupt-draft filter
-    // dropped it below two stops — fall back to placement order either way.
+    // dropped it below two stops â€” fall back to placement order either way.
     const waypointIds =
       chainIds.length >= 2 ? chainIds : current.stops.map((stop) => stop.id);
     const coordinates = waypointIds
@@ -564,7 +624,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     const last = coordinates[coordinates.length - 1];
     // Loop closure re-appends the start ONLY when the chain itself is closed,
     // the committed path still loops AND is trusted (pathStopIds is nulled by
-    // disconnects — a stale looping polyline must NOT re-close a loop the
+    // disconnects â€” a stale looping polyline must NOT re-close a loop the
     // admin just opened), or the admin just PLACED a stop near the first
     // (placement intent). A connection edit (None/rewire) never re-closes:
     // the chain is the source of truth after a disconnect.
@@ -616,10 +676,18 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
               lastEntry.kind === "stop_dragged" ||
               lastEntry.kind === "stop_props_changed") &&
             lastEntry.path === undefined;
+          // M-9: a snap can restore the baseline (drag away and back); only a
+          // real content change is dirty.
+          const nextPolyline = samePath ? polyline : result.polyline;
           set({
-            polyline: samePath ? polyline : result.polyline,
+            polyline: nextPolyline,
             pathStopIds: snapStopIds,
-            draftDirty: true,
+            draftDirty: !draftMatchesBaseline(
+              get().stops,
+              nextPolyline,
+              snapStopIds,
+              get().savedBaseline,
+            ),
             history: samePath
               ? history
               : mergeable
@@ -701,6 +769,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
 
   return {
     routeId: null,
+    routeVisit: 0,
     directionId: null,
     tool: "select",
     poi: null,
@@ -719,6 +788,9 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     connections: [],
     draftDirty: false,
     saving: false,
+    // Until the workspace says otherwise the editing surface is whole; the map
+    // sets this from the Account's capability answer as soon as it mounts.
+    editAllowed: true,
     focusedRouteId: null,
     fitCounter: 0,
     stops: [],
@@ -741,7 +813,10 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     setRouteId: (routeId) => set({ routeId }),
     setDirectionId: (directionId) => set({ directionId }),
     setConflictPreview: (conflictPreview) => set({ conflictPreview }),
-    setTool: (tool) => set({ tool }),
+    setTool: (tool) => {
+      if (get().saving) return;
+      set({ tool });
+    },
     setPoi: (poi, label) =>
       // Clearing the marker also drops the candidate dots: the search that
       // produced them is over.
@@ -771,7 +846,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     dismissPoiSelection: () =>
       // The card and its marker are one thing: closing the popup has to take the
       // marker with it, or an orphan pin stays on the map. The candidate pins and
-      // the results list are untouched — the session is still open.
+      // the results list are untouched â€” the session is still open.
       set({ poiSelection: null, poiHit: null, poi: null, poiLabel: null }),
     setSearchActive: (searchActive) => set({ searchActive }),
     setPoiSearch: (poiQuery, poiStatus) => set({ poiQuery, poiStatus }),
@@ -787,7 +862,24 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         poiLoading: false,
         searchActive: false,
       }),
+    // P3: a confident hit is the answer, not a browsing session. Ending the
+    // session here (rather than clearing it) keeps the place, its marker and its
+    // popup, so Properties comes back and the chrome cannot disagree with what
+    // the map is showing.
+    settleSearchOnPlace: () =>
+      set({
+        poiCandidates: [],
+        poiHoverId: null,
+        poiQuery: "",
+        poiStatus: null,
+        poiLoading: false,
+        searchActive: false,
+      }),
     addPoiAsStop: (type) => {
+      // L-6: the popup hides the control for a read-only Account, but the store
+      // is where the work would actually happen. A refused press must leave no
+      // phantom stop and must not close the search the Account is browsing.
+      if (!get().editAllowed || get().saving) return;
       const { poiSelection, selection, stops } = get();
       if (!poiSelection) return;
       const anchorStopId =
@@ -843,6 +935,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       })),
     setDraftDirty: (draftDirty) => set({ draftDirty }),
     setSaving: (saving) => set({ saving }),
+    setEditAllowed: (editAllowed) => set({ editAllowed }),
     setFocusedRouteId: (focusedRouteId) => set({ focusedRouteId }),
 
     openRoute: (routeId) => {
@@ -850,8 +943,9 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       cancelPendingSnap();
       snapGeneration += 1;
       lastEditEntry = null;
-      set({
+      set((state) => ({
         routeId,
+        routeVisit: state.routeVisit + 1,
         directionId: null,
         stops: [],
         polyline: null,
@@ -879,23 +973,31 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         routeMeta: null,
         connections: [],
         draftDirty: false,
-        saving: false,
+        // A save already in flight keeps the next Route locked: `saveAll`
+        // refuses a second batch through `saveInFlightRef`, so reporting
+        // `saving: false` here would leave Save looking available but inert
+        // until the old batch settles.
+        saving: get().saving,
         focusedRouteId: null,
         seedSource: null,
         history: emptyHistory(),
         savedBaseline: null,
-      });
+        pathStopIds: null,
+        conflictPreview: null,
+        poiFocus: null,
+      }));
       if (routeId !== null) {
         get().requestFit();
       }
     },
 
     // Stop property dropdowns: force the predecessor ('connected from') and/or
-    // successor ('connected to') via the chain-aware setStopLink — edges are
+    // successor ('connected to') via the chain-aware setStopLink â€” edges are
     // replaced, never toggled, and the draft polyline re-derives immediately.
     setStopLinks: (stopId, patch) => {
+      if (get().saving) return;
       const { connections, stops, polyline, pathStopIds } = get();
-      // Capture the pre-edit chain and path/association — the undo entry
+      // Capture the pre-edit chain and path/association â€” the undo entry
       // restores them exactly (including a truthful pathStopIds so a restored
       // road path never false-blocks the save guard).
       const connectionsBefore = connections.map((c) => ({ ...c }));
@@ -926,14 +1028,14 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
             : index >= 0 && index < last
               ? path.stopIds[index + 1]
               : // 2-cycle fallback (side-matched: only the OUTGOING edge
-                // counts as the "to" neighbor — the incoming edge belongs to
+                // counts as the "to" neighbor â€” the incoming edge belongs to
                 // the stop's "from" side).
                 (next.find((e) => e.from === stopId)?.to ?? null);
         next = setStopLink(next, stopId, side, otherId, currentFrom, currentTo);
       };
       if (patch.from !== undefined) applySide("from", patch.from);
       if (patch.to !== undefined) applySide("to", patch.to);
-      // A re-selection of the current value is a no-op — skip the history entry,
+      // A re-selection of the current value is a no-op â€” skip the history entry,
       // the association nulling, and the re-snap.
       const changed =
         next.length !== connections.length ||
@@ -964,7 +1066,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       }));
       // This edit owns the next snap result (merges into this entry).
       lastEditEntry = get().history.past[get().history.past.length - 1] ?? null;
-      // Always re-derive the road path for the new chain — including after a
+      // Always re-derive the road path for the new chain â€” including after a
       // disconnection (None), where the old code cancelled the snap and left
       // the straight line behind.
       get().requestSnapPreview();
@@ -979,6 +1081,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       name,
       type = "waiting_area",
     ) => {
+      if (get().saving) return;
       const { stops } = get();
       const index = stops.findIndex((s) => s.id === anchorStopId);
       if (index === -1) return;
@@ -1008,7 +1111,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         selection: { type: "stop", stopId },
         ...poiDismissalFor(get().searchActive),
         draftDirty: true,
-        // An inserted stop is a placement — undoable (FR-013).
+        // An inserted stop is a placement â€” undoable (FR-013).
         history: pushHistory(state.history, {
           kind: "stop_placed",
           stop,
@@ -1024,6 +1127,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     requestFit: () => set((state) => ({ fitCounter: state.fitCounter + 1 })),
 
     addStop: (location, name, type = "waiting_area") => {
+      if (get().saving) return;
       set((state) => {
         const stop: DraftStop = {
           id: crypto.randomUUID(),
@@ -1037,7 +1141,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         };
         // MID-ROUTE INSERTION (product decision): a placement between two
         // existing stops slots the new stop into the chain BETWEEN them
-        // (before → new → after), replacing the former direct pair — the same
+        // (before â†’ new â†’ after), replacing the former direct pair â€” the same
         // loop-aware flanking the detour tool uses. Two cases deliberately
         // keep the append path: the LOOP-CLOSE heuristic (a stop placed near
         // the chain's FIRST stop means "close the route back to start") and
@@ -1070,8 +1174,8 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
               (s) => s.id === flanks.after.stop_id,
             );
             if (beforeIdx !== -1 && afterIdx !== -1) {
-              // Loop wrap (last → first neighbours): the pair straddles the
-              // closure — inserting after the chain's LAST member lands the
+              // Loop wrap (last â†’ first neighbours): the pair straddles the
+              // closure â€” inserting after the chain's LAST member lands the
               // new stop between them on the loop.
               insertIndex =
                 afterIdx < beforeIdx ? state.stops.length : beforeIdx + 1;
@@ -1087,9 +1191,9 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         // Preserve the existing chain when appending at the end: append the
         // new stop after the chain's LAST stop (breaking + re-closing the
         // loop edge for closed routes) instead of rebuilding consecutive
-        // pairs — a rebuild would silently wipe a custom connected-from/to
+        // pairs â€” a rebuild would silently wipe a custom connected-from/to
         // chain (the "values revert on the next edit" bug).
-        // The chain's last stop — or, before the first edge exists (first two
+        // The chain's last stop â€” or, before the first edge exists (first two
         // placements), the placement-order last stop so the first link is made.
         const lastId =
           chain.stopIds.length >= 2
@@ -1099,7 +1203,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         let connections = state.connections;
         if (midRoute) {
           // Explicit mid-route insertion: rebuild consecutive pairs (single-
-          // mode plotting — the chain IS the consecutive stop pairs).
+          // mode plotting â€” the chain IS the consecutive stop pairs).
           connections = connectionsFromStops(nextStops, state.polyline);
         } else if (lastId) {
           const closing = connections.find(
@@ -1135,27 +1239,28 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
           }),
         };
       });
-      // This edit owns the next snap result — it merges into this entry.
+      // This edit owns the next snap result â€” it merges into this entry.
       lastEditEntry = get().history.past[get().history.past.length - 1] ?? null;
       if (get().stops.length >= 2) {
         get().requestSnapPreview();
       }
     },
     removeStop: (stopId) => {
+      if (get().saving) return;
       const removedStop = get().stops.find((stop) => stop.id === stopId);
       set((state) => {
         const nextStops = state.stops.filter((stop) => stop.id !== stopId);
         const removed = removedStop;
         // Preserve the existing chain: drop the removed stop's edges and
-        // reconnect its predecessor→successor (skip it) instead of rebuilding
-        // consecutive pairs — a rebuild would wipe a custom connected-from/to
+        // reconnect its predecessorâ†’successor (skip it) instead of rebuilding
+        // consecutive pairs â€” a rebuild would wipe a custom connected-from/to
         // chain. End removals leave an open chain (the re-snap re-derives);
         // middle removals keep the closure edge intact.
         const chain = pathFromConnections(state.connections, state.stops);
         const index = chain.stopIds.indexOf(stopId);
         const prevId = index > 0 ? chain.stopIds[index - 1] : null;
-        // In a closed chain the last stop's successor is the FIRST stop —
-        // removing the last stop re-closes prev→first (matches the old
+        // In a closed chain the last stop's successor is the FIRST stop â€”
+        // removing the last stop re-closes prevâ†’first (matches the old
         // consecutive rebuild; keeps chain and path loop-consistent).
         const nextId =
           index >= 0 && index < chain.stopIds.length - 1
@@ -1215,6 +1320,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       get().requestSnapPreview();
     },
     updateStop: (stopId, patch) => {
+      if (get().saving) return;
       const previous = get().stops.find((stop) => stop.id === stopId);
       const { location, ...props } = patch;
       // Capture the OLD values of the changed non-location attributes so the
@@ -1259,7 +1365,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         };
       });
       // This edit owns the next snap result (merges into its entry). A
-      // name/type/notes-only edit leaves any pending merge target alone — it
+      // name/type/notes-only edit leaves any pending merge target alone â€” it
       // neither pushes history nor triggers a snap.
       if (dragged) {
         lastEditEntry =
@@ -1271,6 +1377,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     },
     moveStop: (stopId, location) => get().updateStop(stopId, { location }),
     reorderStop: (fromIndex, toIndex) => {
+      if (get().saving) return;
       if (fromIndex === toIndex) return;
       const nextStops = reorderStops(get().stops, fromIndex, toIndex);
       set({
@@ -1279,16 +1386,20 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         connections: connectionsFromStops(nextStops, get().polyline),
         draftDirty: true,
       });
-      // Reorder has no history entry — its snap result stays a plain
+      // Reorder has no history entry â€” its snap result stays a plain
       // snap_applied entry, never merged.
       lastEditEntry = null;
       get().requestSnapPreview();
     },
-    setStops: (stops, polyline?: GeoLineString | null) =>
+    setStops: (stops, polyline?: GeoLineString | null) => {
+      // M-10: a bulk replacement must invalidate a snap requested for the old
+      // stops; otherwise its debounced answer can commit onto the new draft.
+      cancelPendingSnap();
+      snapGeneration += 1;
       set((state) => ({
         stops,
         // The provided path IS the draft: when a caller loads a saved route
-        // with its polyline, the committed line must render immediately —
+        // with its polyline, the committed line must render immediately â€”
         // never wait for a separate setPolyline call (which is how an edit
         // view could show no line until a preview re-triggers a draw).
         polyline: polyline === undefined ? state.polyline : polyline,
@@ -1298,7 +1409,8 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         // A loaded path was derived for these stops.
         pathStopIds:
           polyline === undefined ? state.pathStopIds : stops.map((s) => s.id),
-      })),
+      }));
+    },
     setPolyline: (polyline) => set({ polyline }),
     setSnap: (snap) => set((state) => ({ snap: { ...state.snap, ...snap } })),
     // A map click closes the popup card. During a search session it leaves the
@@ -1313,7 +1425,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       const { stops } = get();
       // Bump BEFORE the early returns: any edit that calls this invalidates an
       // in-flight fetch, even when no new request can fire (e.g. removing the
-      // second-to-last stop) — a stale response must never auto-commit.
+      // second-to-last stop) â€” a stale response must never auto-commit.
       snapGeneration += 1;
       if (stops.length < 2 || !snapFetcher) return;
       if (snapTimer) {
@@ -1329,7 +1441,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
 
     resolvePendingSnap: async () => {
       // A pending (debounced) request is fired NOW and awaited so the save sees
-      // the road path + association the edit produced — cancelling it (as the
+      // the road path + association the edit produced â€” cancelling it (as the
       // old code did) left the draft out of sync and blocked the save. An
       // in-flight request is settled by the generation guard (and, being
       // road-snapped, already auto-committed); awaiting it waits for that commit.
@@ -1344,6 +1456,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     },
 
     undo: () => {
+      if (get().saving) return;
       const state = get();
       const entry = state.history.past[state.history.past.length - 1];
       if (!entry) return;
@@ -1354,12 +1467,23 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         connections: state.connections,
         polyline: state.polyline,
       });
-      // A pending snap refers to the pre-undo stop set — invalidate it (bump
+      // A pending snap refers to the pre-undo stop set â€” invalidate it (bump
       // the generation so an in-flight fetch can't auto-commit a stale path).
       // The restored entries carry the exact path, so no re-request is needed
       // (re-requesting would auto-commit and re-feed the history stack).
       cancelPendingSnap();
       snapGeneration += 1;
+      // A snap (or merged edit) undo restores the path AND the stop set it was
+      // derived for (its predecessor's association), so a stale path can't pass
+      // the save guard; other entries leave the association alone. `undefined`
+      // (old-format entries) falls back to the current value; an explicit `null`
+      // (first commit, no prior path) stays truthful.
+      const nextPathStopIds =
+        entry.kind === "snap_applied" || entry.previousStops !== undefined
+          ? entry.previousStops === undefined
+            ? state.pathStopIds
+            : entry.previousStops
+          : state.pathStopIds;
       set({
         ...next,
         // Undo that lands exactly on the saved baseline clears the unsaved
@@ -1367,6 +1491,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         draftDirty: !draftMatchesBaseline(
           next.stops,
           next.polyline,
+          nextPathStopIds,
           get().savedBaseline,
         ),
         selection:
@@ -1383,12 +1508,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         // can't pass the save guard; other entries leave the association alone.
         // `undefined` (old-format entries) falls back to the current value;
         // an explicit `null` (first commit, no prior path) stays truthful.
-        pathStopIds:
-          entry.kind === "snap_applied" || entry.previousStops !== undefined
-            ? entry.previousStops === undefined
-              ? state.pathStopIds
-              : entry.previousStops
-            : state.pathStopIds,
+        pathStopIds: nextPathStopIds,
         snap: {
           status: "idle",
           polyline: null,
@@ -1399,6 +1519,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       });
     },
     redo: () => {
+      if (get().saving) return;
       const state = get();
       const entry = state.history.future[state.history.future.length - 1];
       if (!entry) return;
@@ -1411,11 +1532,18 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       });
       cancelPendingSnap();
       snapGeneration += 1;
+      // Same association rule as undo: a redo that restores a path restores the
+      // stop set it was derived for, so an unassociated path never reads clean.
+      const nextPathStopIds =
+        entry.kind === "snap_applied" || entry.stops !== undefined
+          ? (entry.stops ?? state.pathStopIds)
+          : state.pathStopIds;
       set({
         ...next,
         draftDirty: !draftMatchesBaseline(
           next.stops,
           next.polyline,
+          nextPathStopIds,
           get().savedBaseline,
         ),
         selection:
@@ -1427,10 +1555,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
           past: [...state.history.past, entry],
           future: state.history.future.slice(0, -1),
         },
-        pathStopIds:
-          entry.kind === "snap_applied" || entry.stops !== undefined
-            ? (entry.stops ?? state.pathStopIds)
-            : state.pathStopIds,
+        pathStopIds: nextPathStopIds,
         snap: {
           status: "idle",
           polyline: null,
@@ -1442,14 +1567,16 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     },
     clearHistory: () => set({ history: emptyHistory() }),
 
-    captureSavedBaseline: () => {
-      const { stops, polyline } = get();
+    captureSavedBaseline: (version = null) => {
+      const { stops, polyline, pathStopIds } = get();
       set({
         savedBaseline: {
+          version,
           stops: stops.map((stop) => ({
             ...stop,
             location: [stop.location[0], stop.location[1]] as [number, number],
           })),
+          pathStopIds: pathStopIds ? [...pathStopIds] : null,
           polyline: polyline
             ? {
                 type: "LineString",
@@ -1464,12 +1591,18 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       });
     },
 
+    adoptBaselineVersion: (version) => {
+      const { savedBaseline } = get();
+      if (!savedBaseline || (savedBaseline.version ?? 0) >= 1) return;
+      set({ savedBaseline: { ...savedBaseline, version } });
+    },
+
     seedFromOverview: (payload) => {
       const { routeId, stops } = get();
       if (routeId === null || stops.length > 0) return; // only seeds an empty draft
       set({ seedSource: "cache", draftDirty: false });
       // setStops carries the polyline (seeding the chain + pathStopIds too),
-      // so the committed line renders IMMEDIATELY — the blank frame between
+      // so the committed line renders IMMEDIATELY â€” the blank frame between
       // overview and edit is gone (the detail fetch upgrades this later).
       get().setStops(payload.stops, payload.polyline);
       get().captureSavedBaseline();
@@ -1498,16 +1631,18 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         stops: payload.stops,
         polyline: payload.polyline,
         connections: payload.connections,
-        history: payload.history ?? emptyHistory(),
+        // M-12: a draft written before the cap could carry an oversized stack;
+        // trim it so the next autosave does not re-serialize it whole.
+        history: capHistory(payload.history ?? emptyHistory()),
         routeMeta: payload.routeMeta ?? null,
         directionId: payload.directionId,
         draftDirty: true,
-        // The path↔stop association must match the restored chain. A race
+        // The pathâ†”stop association must match the restored chain. A race
         // snapshot (rewired chain + stale path) or a legacy draft without
-        // pathStopIds is NOT trusted — leave it null so the save guard blocks,
+        // pathStopIds is NOT trusted â€” leave it null so the save guard blocks,
         // then re-derive it via the snap below.
         pathStopIds: associationValid ? payload.pathStopIds : null,
-        // A restored draft has no known saved baseline — it is all unsaved work.
+        // A restored draft has no known saved baseline â€” it is all unsaved work.
         savedBaseline: null,
         selection: clearSelection,
         poi: null,
@@ -1523,7 +1658,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         },
       });
       // Re-snap so the auto-commit re-derives a truthful polyline + pathStopIds
-      // for the restored chain (and unblocks Save) — a no-op for a consistent
+      // for the restored chain (and unblocks Save) â€” a no-op for a consistent
       // draft whose path is already committed.
       if (get().polyline !== null && get().pathStopIds === null) {
         get().requestSnapPreview();
@@ -1534,8 +1669,9 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       cancelPendingSnap();
       snapGeneration += 1;
       lastEditEntry = null;
-      set({
+      set((state) => ({
         routeId: null,
+        routeVisit: state.routeVisit + 1,
         directionId: null,
         tool: "select",
         poi: null,
@@ -1571,7 +1707,10 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         savedBaseline: null,
         pathStopIds: null,
         seedSource: null,
-      });
+        conflictPreview: null,
+        poiFocus: null,
+        mapViewport: null,
+      }));
     },
   };
 });

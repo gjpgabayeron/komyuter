@@ -133,6 +133,32 @@ decision`, `Decided · Mine/Theirs`, `Merged`. A summary line states what the
    Restrictions, and detour projections — is the future exception: it must be
    reviewed, never silently re-derived from anchors.
 
+## Creation, and what one Direction Version governs (M2d amendment)
+
+Audit `docs/audits/2026-12-05-admin-state-machines.md` found two gaps in the
+decision above. Both are amendments, not a new model.
+
+1. **Creating is not a save.** A `POST /routes/:routeId/directions` may create a
+   Direction pair only when the Route has **no active Direction**. When one
+   existed, the old create path adopted it as the "sibling" and rewrote it as
+   the derived return — a silent reversal, relabel and stop replacement (W1).
+   The API now refuses with `409 DIRECTION_EXISTS`, a preflight migration names
+   Routes that already hold two active bases, and a partial unique index
+   `(route_id) WHERE is_active AND direction_kind = 'base'` decides the
+   two-concurrent-create race. A fully deactivated pair is outside the index, so
+   withdrawing a pair and plotting a fresh one stays legal; the old rows remain
+   history.
+
+2. **One Direction Version governs the base, its Detours and its Restrictions.**
+   The stamp bounds positional content, not only the base row: a Detour is
+   placed against a base polyline, and a Restriction range is a pair of indices
+   into one. Every positional write among those children compare-and-swaps the
+   Direction Version and bumps it in the same transaction; a child response
+   carries the new `direction_version`. A child edit drafted against a
+   re-plotted base is refused, and resolves the same two-way way as a base
+   conflict — conflict plate plus Load Latest, never a geometry merge. There are
+   no per-child version columns: the Direction is the unit that owns them.
+
 ## Non-goals (explicit)
 
 - No server-side revision history, rollback or time travel. **Superseded by ADR-0027** for the history

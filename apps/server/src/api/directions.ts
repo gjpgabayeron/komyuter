@@ -13,7 +13,8 @@ import {
   asLineStringFromGeoJSON,
   asPointFromGeoJSON,
 } from "../db/queries";
-import { conflict, notFound, validationError } from "./errors";
+import { conflict, directionExists, notFound, validationError } from "./errors";
+import { isUniqueViolation } from "../db/errors";
 import { requireBaseVersion, versionedWrite } from "./version";
 import { uuidId } from "../domain/ids";
 import type { Db } from "../config/db";
@@ -222,6 +223,31 @@ function toDirectionPayload(direction: DirectionEntity) {
 }
 
 /**
+ * Creating is not a save (ADR-0020 §amendment, audit W1): a POST may only
+ * create a Direction pair on a Route that has no active Direction. The previous
+ * behaviour adopted an existing Direction as the "sibling" and rewrote it as
+ * the derived return, silently reversing the route. A fully deactivated pair
+ * may be superseded, because the history rows are inactive.
+ */
+async function assertCreateAllowed(db: Db, routeId: string): Promise<void> {
+  const [active] = await db
+    .select({ direction_id: directionsTable.direction_id })
+    .from(directionsTable)
+    .where(
+      and(
+        eq(directionsTable.route_id, routeId),
+        eq(directionsTable.is_active, true),
+      ),
+    )
+    .limit(1);
+  if (active) {
+    throw directionExists(
+      `Route ${routeId} already has an active direction. Reload the route and edit that direction instead.`,
+    );
+  }
+}
+
+/**
  * Atomically persists a plotted base direction and its derived return
  * (FR-027/SC-013). In create mode the route is guarded to exactly two active
  * directions (ADR-0008). In replace mode the sibling direction is re-derived
@@ -257,10 +283,11 @@ async function persistPlottedPair(
             eq(directionsTable.route_id, input.routeId),
             eq(directionsTable.is_active, true),
           ),
-        );
-      if (active.length >= 2) {
-        throw conflict(
-          `Route ${input.routeId} already has two active directions`,
+        )
+        .limit(1);
+      if (active.length > 0) {
+        throw directionExists(
+          `Route ${input.routeId} already has an active direction`,
         );
       }
     }
@@ -557,14 +584,17 @@ export async function registerDirections(
         throw notFound(`Route ${routeId} not found`);
       }
 
+      await assertCreateAllowed(db, routeId);
+
       if (body.stops !== undefined && body.stops.length === 0) {
         throw validationError("Direction must have a non-empty stop list");
       }
 
       if (body.stops !== undefined && body.stops.length > 0) {
         validatePlottedPayload(body.stops, body.base_polyline);
-        const { baseId, returnId, restrictionWarnings } =
-          await persistPlottedPair(db, {
+        let persisted: Awaited<ReturnType<typeof persistPlottedPair>>;
+        try {
+          persisted = await persistPlottedPair(db, {
             routeId,
             baseId: null,
             base: {
@@ -575,6 +605,17 @@ export async function registerDirections(
             createMode: true,
             actorId: actor,
           });
+        } catch (error) {
+          // Two concurrent creates both pass `assertCreateAllowed`; the partial
+          // unique index (0019) lets exactly one commit.
+          if (isUniqueViolation(error)) {
+            throw directionExists(
+              `Route ${routeId} already has an active direction. Reload the route and edit that direction instead.`,
+            );
+          }
+          throw error;
+        }
+        const { baseId, returnId, restrictionWarnings } = persisted;
         const attribution = await loadAttributionResolver(supabase);
         const [baseFull, returnFull] = await Promise.all([
           loadDirectionFull(db, baseId, attribution),
@@ -592,20 +633,30 @@ export async function registerDirections(
 
       const directionId = uuidId("dir");
 
-      const [inserted] = await db
-        .insert(directionsTable)
-        .values({
-          direction_id: directionId,
-          route_id: routeId,
-          label: body.label,
-          base_polyline: asLineStringFromGeoJSON(
-            body.base_polyline,
-          ) as unknown as string,
-          origin_stop_id: body.origin_stop_id ?? null,
-          destination_stop_id: body.destination_stop_id ?? null,
-          ...createAttribution(actor),
-        })
-        .returning();
+      let inserted: typeof directionsTable.$inferSelect;
+      try {
+        [inserted] = await db
+          .insert(directionsTable)
+          .values({
+            direction_id: directionId,
+            route_id: routeId,
+            label: body.label,
+            base_polyline: asLineStringFromGeoJSON(
+              body.base_polyline,
+            ) as unknown as string,
+            origin_stop_id: body.origin_stop_id ?? null,
+            destination_stop_id: body.destination_stop_id ?? null,
+            ...createAttribution(actor),
+          })
+          .returning();
+      } catch (error) {
+        if (isUniqueViolation(error)) {
+          throw directionExists(
+            `Route ${routeId} already has an active direction. Reload the route and edit that direction instead.`,
+          );
+        }
+        throw error;
+      }
 
       const attribution = await loadAttributionResolver(supabase);
 

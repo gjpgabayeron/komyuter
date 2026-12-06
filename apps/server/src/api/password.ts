@@ -52,6 +52,16 @@ export async function registerPasswordChange(
         throw validationError("The current password is incorrect");
       }
 
+      // Replacing the credential with itself would discharge the Forced
+      // Password Change while the Temporary Password stayed in place (A2). The
+      // SPA checks this too, but the server owns the invariant: a request that
+      // skips the form must not clear the flag.
+      if (newPassword === currentPassword) {
+        throw validationError(
+          "The new password must be different from the current password",
+        );
+      }
+
       const { error: updateError } = await supabase.auth.admin.updateUserById(
         account.userId,
         { password: newPassword },

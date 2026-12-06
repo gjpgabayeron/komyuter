@@ -68,6 +68,7 @@ export function PoiSearchBar({
   const setPoiSearch = usePlottingStore((s) => s.setPoiSearch);
   const setSearchActive = usePlottingStore((s) => s.setSearchActive);
   const clearSearchSession = usePlottingStore((s) => s.clearSearchSession);
+  const settleSearchOnPlace = usePlottingStore((s) => s.settleSearchOnPlace);
   const searchActive = usePlottingStore((s) => s.searchActive);
   const mapViewport = usePlottingStore((s) => s.mapViewport);
   const candidates = usePlottingStore((s) => s.poiCandidates);
@@ -86,6 +87,12 @@ export function PoiSearchBar({
    *  (deleting back below the minimum query). The `searchActive` effect would
    *  otherwise wipe the characters still under the caret. */
   const preserveQueryRef = useRef(false);
+  // RA-20: one sequence across the typed query and area search, so a late
+  // answer from the previous request can never commit. Session ends bump it
+  // too, so an answer cannot reopen a session that is already over.
+  const querySeqRef = useRef(0);
+  /** The area search in flight, so ending the session can abort it. */
+  const areaAbortRef = useRef<AbortController | null>(null);
 
   // ⌘K / Ctrl+K focuses the field while the workspace owns the keyboard.
   // Child dialogs (route/stop delete) are detected in the DOM, the same guard
@@ -140,13 +147,20 @@ export function PoiSearchBar({
     // Mapbox answered with hits, but none of them survived the scope.
     const status: PoiSearchStatus =
       warning ??
-      (scoped.length === 0 && hits.length > 0 ? "out_of_area" : null);
+      (hits.length === 0
+        ? "no_results"
+        : scoped.length === 0
+          ? "out_of_area"
+          : null);
     return { hits: scoped, status, viewport };
   };
 
   useEffect(() => {
     const q = query.trim();
     if (q.length < MIN_QUERY_LENGTH) {
+      // Ending (or not starting) a session invalidates anything still in
+      // flight, including an area search the field did not start.
+      querySeqRef.current += 1;
       setPoiCandidates([]);
       setPoiHoverId(null);
       setPoiLoading(false);
@@ -159,6 +173,10 @@ export function PoiSearchBar({
       return;
     }
     let cancelled = false;
+    const seq = ++querySeqRef.current;
+    // RA-32: keep the plate open across the debounce instead of collapsing
+    // until the request starts.
+    if (usePlottingStore.getState().searchActive) setPoiLoading(true);
     // One controller per query: the cleanup aborts the in-flight request when
     // the plotter types again, so a slow answer cannot overwrite a newer one.
     const controller = new AbortController();
@@ -178,7 +196,12 @@ export function PoiSearchBar({
           controller.signal,
           lastSearchRef.current === null,
         );
-        if (cancelled) return;
+        if (
+          cancelled ||
+          seq !== querySeqRef.current ||
+          !usePlottingStore.getState().searchActive
+        )
+          return;
         lastSearchRef.current = viewport
           ? {
               query: q,
@@ -196,6 +219,11 @@ export function PoiSearchBar({
           setPoiHoverId(null);
           setPoi(hits[0].location, hits[0].name);
           setPoiSelection(hits[0]);
+          // P3: the search is answered, not still running. Keeping
+          // `searchActive` here left the workspace with neither plate — the
+          // properties column was hidden for a session that had nothing left
+          // to show.
+          settleSearchOnPlace();
           requestPoiFocus({ kind: "point", location: hits[0].location });
         } else {
           // A real choice: pins for the map, rows for the plate, framed together.
@@ -207,18 +235,27 @@ export function PoiSearchBar({
           });
         }
       } catch (error) {
-        if (cancelled || isAbort(error)) return;
+        if (
+          cancelled ||
+          seq !== querySeqRef.current ||
+          !usePlottingStore.getState().searchActive ||
+          isAbort(error)
+        )
+          return;
         setPoiCandidates([]);
         setPoiHoverId(null);
         setPoiSearch(q, "request_failed");
       } finally {
-        if (!cancelled) setPoiLoading(false);
+        if (!cancelled && seq === querySeqRef.current) setPoiLoading(false);
       }
     }, SEARCH_DEBOUNCE_MS);
     return () => {
       cancelled = true;
       controller.abort();
       clearTimeout(timer);
+      // P2: an aborted request still ends its loading state; the unmount or
+      // superseding keystroke must not leave the plate spinning forever.
+      if (seq === querySeqRef.current) setPoiLoading(false);
     };
     // Keyed to the query only: the store actions are stable, and `runQuery`
     // reads the camera at call time, so including their identities would
@@ -232,10 +269,19 @@ export function PoiSearchBar({
   // session itself to preserve typing, the characters stay.
   useEffect(() => {
     if (searchActive) return;
+    // The session is over. Invalidate every request it started — including a
+    // "Search this area" answer — before any of them can publish.
+    querySeqRef.current += 1;
+    areaAbortRef.current?.abort();
+    areaAbortRef.current = null;
     lastSearchRef.current = null;
     if (!preserveQueryRef.current) setQuery("");
     preserveQueryRef.current = false;
   }, [searchActive]);
+
+  // Ending the session is the only thing that must abort an area search on
+  // unmount; the typed query already aborts through its effect cleanup.
+  useEffect(() => () => areaAbortRef.current?.abort(), []);
 
   /** Re-runs the last query at the camera's new centre, without moving the map. */
   const runAreaSearch = async () => {
@@ -247,7 +293,10 @@ export function PoiSearchBar({
     setPoiHoverId(null);
     setPoiSearch(last.query, null);
     setPoiLoading(true);
+    areaAbortRef.current?.abort();
+    const seq = ++querySeqRef.current;
     const controller = new AbortController();
+    areaAbortRef.current = controller;
     try {
       const { hits, status, viewport } = await runQuery(
         last.query,
@@ -255,6 +304,13 @@ export function PoiSearchBar({
         // "Search this area" is an explicit viewport request, never a cluster.
         false,
       );
+      // RA-20: only the newest request of a *live* session may commit.
+      if (
+        seq !== querySeqRef.current ||
+        controller.signal.aborted ||
+        !usePlottingStore.getState().searchActive
+      )
+        return;
       lastSearchRef.current = viewport
         ? {
             query: last.query,
@@ -268,16 +324,28 @@ export function PoiSearchBar({
       // Deliberately no camera request: the plotter is already looking where
       // they want to look, so only the result set moves.
     } catch (error) {
-      if (isAbort(error)) return;
+      if (
+        seq !== querySeqRef.current ||
+        controller.signal.aborted ||
+        !usePlottingStore.getState().searchActive ||
+        isAbort(error)
+      )
+        return;
       setPoiCandidates([]);
       setPoiSearch(last.query, "request_failed");
     } finally {
-      setPoiLoading(false);
+      if (areaAbortRef.current === controller) areaAbortRef.current = null;
+      if (seq === querySeqRef.current) setPoiLoading(false);
     }
   };
 
   /** Ends the session: no query, no pins, no popup — properties come back. */
   const exitSearch = () => {
+    // End the session before touching the text: the effect that sees
+    // `searchActive` false runs later, and a late answer must not slip in.
+    querySeqRef.current += 1;
+    areaAbortRef.current?.abort();
+    areaAbortRef.current = null;
     lastSearchRef.current = null;
     setQuery("");
     // One store action, so the panel's Esc and this Esc end the same way.
@@ -292,6 +360,9 @@ export function PoiSearchBar({
    * difference from `exitSearch` is only that the caret stays put.
    */
   const clearQuery = () => {
+    querySeqRef.current += 1;
+    areaAbortRef.current?.abort();
+    areaAbortRef.current = null;
     lastSearchRef.current = null;
     setQuery("");
     clearSearchSession();

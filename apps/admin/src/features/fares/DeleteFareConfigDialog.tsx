@@ -36,14 +36,21 @@ export function DeleteFareConfigDialog({
     }
     try {
       await deactivate.mutateAsync(config.fare_config_id);
+      onOpenChange(false);
     } catch {
-      // Error toast is handled by the mutation's onError.
+      // Keep the dialog open: the mutation toast explains the refusal.
     }
-    onOpenChange(false);
+  };
+
+  // M29: block dismissal while the destructive write is pending; otherwise
+  // Cancel is a lie and a late resolution can close a newer dialog.
+  const handleOpenChange = (next: boolean) => {
+    if (!next && deactivate.isPending) return;
+    onOpenChange(next);
   };
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
@@ -54,7 +61,7 @@ export function DeleteFareConfigDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
           <Button

@@ -1,18 +1,33 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { UpdateDetourPayload } from "@/features/routes/routesApi";
 import {
   useCreateDetourMutation,
-  useDetoursQuery,
   useUpdateDetourMutation,
 } from "@/features/routes/useRouteQueries";
 import { useAuth } from "@/features/auth/auth";
+import { ApiError } from "@/lib/api";
 import { clearDetourDraft, clearDetourDraftFor } from "@/lib/draft";
+import { usePlottingStore } from "@/lib/plottingStore";
 import { routeKeys } from "@/lib/queryKeys";
 import { useDetourStore } from "./detourStore";
 
-const CONFLICT_COPY =
-  "Another detour was added or removed while you were editing — review the list and save again.";
+/** What the detour half of a save did: the Direction Version it leaves behind. */
+export type DetourSaveOutcome =
+  | {
+      ok: true;
+      directionVersion: number;
+      /** RA-10: ranges on this detour that the loop move invalidated. */
+      restrictionWarnings?: string[];
+    }
+  | { ok: false; conflictVersion?: number };
+
+/** The editor a save belongs to: Direction, saved detour (null while new), session. */
+type SaveIdentity = {
+  directionId: string;
+  detourId: string | null;
+  sessionId: number;
+};
 
 /**
  * The universal save's detour half. The right rail no longer owns a Save
@@ -27,37 +42,68 @@ export function useDetourSave() {
   const touched = useDetourStore((s) => s.touched);
   const editDetourId = useDetourStore((s) => s.editDetourId);
   const editBaseline = useDetourStore((s) => s.editBaseline);
-  const baselineDetourCount = useDetourStore((s) => s.baselineDetourCount);
+  const draftSessionId = useDetourStore((s) => s.draftSessionId);
   const isActive = useDetourStore((s) => s.isActive);
   const validateSave = useDetourStore((s) => s.validateSave);
   const setLastError = useDetourStore((s) => s.setLastError);
 
   const directionId = target?.directionId ?? null;
-  const detoursQuery = useDetoursQuery(directionId);
   const createMutation = useCreateDetourMutation(directionId ?? "");
   const updateMutation = useUpdateDetourMutation(directionId ?? "");
   const queryClient = useQueryClient();
-  const saving = createMutation.isPending || updateMutation.isPending;
+  // L-16: these observers are keyed by the live Direction. A switch would read
+  // them as "not pending" while the write they started is still in flight, so
+  // the write holds the gate itself until it settles.
+  const [writes, setWrites] = useState(0);
+  const saving =
+    createMutation.isPending || updateMutation.isPending || writes > 0;
 
   useEffect(() => {
     useDetourStore.getState().setSaving(saving);
   }, [saving]);
 
-  const closeAfterSave = () => {
-    const direction = target?.directionId;
-    const detourId = editDetourId;
-    useDetourStore.getState().close();
-    if (!direction || !userId) return;
-    if (detourId) clearDetourDraftFor(userId, direction, detourId);
-    else clearDetourDraft(userId, direction);
+  /**
+   * M-1: true while the store still shows the editor this save started from.
+   * Every write after the first `await` (error, deleted, close, draft clear)
+   * must prove it still owns the editor; a newer session may be on screen.
+   */
+  const ownsEditor = (expected: SaveIdentity) => {
+    const live = useDetourStore.getState();
+    return (
+      live.target?.directionId === expected.directionId &&
+      live.editDetourId === expected.detourId &&
+      live.draftSessionId === expected.sessionId
+    );
+  };
+
+  const closeAfterSave = (expected: SaveIdentity) => {
+    const live = useDetourStore.getState();
+    // R4/M-1: two new detours on the same Direction share `editDetourId ===
+    // null`, and a saved detour can be reopened while its earlier save is still
+    // in flight. The session id is what tells the save's own editor from a
+    // newer one.
+    const sameSession = ownsEditor(expected);
+    if (sameSession && userId) {
+      // R6/M-2: only the session that still owns the editor may clear its
+      // draft. A per-detour key is unique per detour, not per session: a newer
+      // editor on the same detour must keep the backup it has been writing.
+      if (expected.detourId) {
+        clearDetourDraftFor(userId, expected.directionId, expected.detourId);
+      } else {
+        clearDetourDraft(userId, expected.directionId);
+      }
+    }
+    if (!sameSession) return;
+    live.close();
   };
 
   const buildEditPatch = (
     baseline: NonNullable<typeof editBaseline>,
+    expected: SaveIdentity,
   ): UpdateDetourPayload | null => {
     const result = validateSave();
     if (!result.ok) {
-      setLastError(result.reason);
+      if (ownsEditor(expected)) setLastError(result.reason);
       return null;
     }
     const payload = result.payload;
@@ -89,6 +135,7 @@ export function useDetourSave() {
       JSON.stringify(
         baseline.detour_stops.map(
           ({
+            detour_stop_id,
             name,
             location,
             type,
@@ -96,6 +143,7 @@ export function useDetourSave() {
             landmark_hint,
             notes,
           }) => ({
+            detour_stop_id,
             name,
             location,
             type,
@@ -110,48 +158,119 @@ export function useDetourSave() {
     return Object.keys(patch).length > 0 ? patch : null;
   };
 
-  const saveDetour = async (): Promise<boolean> => {
-    if (!open || !target || !touched) return true;
+  const saveDetour = async (
+    baseVersion: number,
+  ): Promise<DetourSaveOutcome> => {
+    if (!open || !target || !touched) {
+      return { ok: true, directionVersion: baseVersion };
+    }
+    setWrites((count) => count + 1);
+    try {
+      return await runDetourSave(baseVersion);
+    } finally {
+      setWrites((count) => count - 1);
+    }
+  };
+
+  const runDetourSave = async (
+    baseVersion: number,
+  ): Promise<DetourSaveOutcome> => {
+    if (!open || !target || !touched) {
+      return { ok: true, directionVersion: baseVersion };
+    }
+    // M-1: capture the editor before the request. A failure that lands after
+    // the operator moved to another detour must not write onto the new one.
+    const expected: SaveIdentity = {
+      directionId: target.directionId,
+      detourId: editDetourId,
+      sessionId: draftSessionId,
+    };
+    // D5: the editor belongs to the Direction it opened on. If the workspace
+    // moved, refuse rather than write the old Direction under the new Route.
+    const liveDirectionId = usePlottingStore.getState().directionId;
+    if (target.directionId !== liveDirectionId) {
+      if (ownsEditor(expected)) {
+        setLastError(
+          "The route changed while this detour was open — reopen the detour.",
+        );
+      }
+      return { ok: false };
+    }
 
     if (editDetourId && editBaseline) {
-      const patch = buildEditPatch(editBaseline);
+      const patch = buildEditPatch(editBaseline, expected);
       // A touched draft that validates back to the baseline is already saved;
       // do not block the route half of the universal save.
-      if (!patch) return true;
+      if (!patch) return { ok: true, directionVersion: baseVersion };
       try {
-        await updateMutation.mutateAsync({ detourId: editDetourId, patch });
+        const saved = await updateMutation.mutateAsync({
+          detourId: editDetourId,
+          patch: { ...patch, base_version: baseVersion },
+        });
         await queryClient.invalidateQueries({
           queryKey: routeKeys.detours(target.directionId),
         });
-        closeAfterSave();
-        return true;
+        closeAfterSave(expected);
+        return {
+          ok: true,
+          directionVersion: saved.direction_version ?? baseVersion,
+          restrictionWarnings: saved.restriction_warnings ?? [],
+        };
       } catch (error) {
-        setLastError(error instanceof Error ? error.message : "Save failed.");
-        return false;
+        // D6: the detour was deleted by another Administrator. Surface an
+        // actionable state instead of repeating the 404 on every save.
+        if (error instanceof ApiError && error.code === "NOT_FOUND") {
+          if (ownsEditor(expected)) {
+            useDetourStore.getState().setDeleted(true);
+            useDetourStore.getState().setLastError(null);
+          }
+          return { ok: false };
+        }
+        if (
+          error instanceof ApiError &&
+          error.code === "VERSION_CONFLICT" &&
+          error.currentVersion != null
+        ) {
+          return { ok: false, conflictVersion: error.currentVersion };
+        }
+        if (ownsEditor(expected)) {
+          setLastError(error instanceof Error ? error.message : "Save failed.");
+        }
+        return { ok: false };
       }
     }
 
-    const savedCount = detoursQuery.data?.length ?? 0;
-    if (savedCount !== baselineDetourCount) {
-      void detoursQuery.refetch();
-      setLastError(CONFLICT_COPY);
-      return false;
-    }
     const result = validateSave();
     if (!result.ok) {
-      setLastError(result.reason);
-      return false;
+      if (ownsEditor(expected)) setLastError(result.reason);
+      return { ok: false };
     }
     try {
-      await createMutation.mutateAsync(result.payload);
+      const saved = await createMutation.mutateAsync({
+        ...result.payload,
+        base_version: baseVersion,
+      });
       await queryClient.invalidateQueries({
         queryKey: routeKeys.detours(target.directionId),
       });
-      closeAfterSave();
-      return true;
+      closeAfterSave(expected);
+      return {
+        ok: true,
+        directionVersion: saved.direction_version ?? baseVersion,
+        restrictionWarnings: saved.restriction_warnings ?? [],
+      };
     } catch (error) {
-      setLastError(error instanceof Error ? error.message : "Save failed.");
-      return false;
+      if (
+        error instanceof ApiError &&
+        error.code === "VERSION_CONFLICT" &&
+        error.currentVersion != null
+      ) {
+        return { ok: false, conflictVersion: error.currentVersion };
+      }
+      if (ownsEditor(expected)) {
+        setLastError(error instanceof Error ? error.message : "Save failed.");
+      }
+      return { ok: false };
     }
   };
 

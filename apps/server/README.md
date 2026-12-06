@@ -8,7 +8,7 @@ validation script.
 
 ## Prerequisites
 
-- Node.js 22 LTS, pnpm 8.15.6, Docker (Docker Desktop running).
+- Node.js 22 LTS, pnpm 12.11.2 (the pin in the root `package.json`), Docker (Docker Desktop running).
 - Supabase CLI installed and available as `supabase` (or invoke the global
   `supabase.js` directly on Windows).
 
@@ -31,9 +31,9 @@ pnpm install
 pnpm --filter server dev
 ```
 
-On first start, `supabase/seed.sql` provisions the single admin account and the
-default fare configuration (FR-015/FR-016). Reset to a clean state anytime:
-`supabase db reset`.
+On first start, `supabase/seed.sql` provisions the single admin account — as the
+Super Admin, holding the Administrator Role — and the default fare configuration
+(FR-015/FR-016). Reset to a clean state anytime: `supabase db reset`.
 
 ## Authenticating as admin
 

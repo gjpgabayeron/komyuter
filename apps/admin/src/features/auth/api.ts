@@ -4,7 +4,13 @@ import type {
   Permission,
   RoleSummary,
 } from "@komyuter/shared";
-import { api, ApiError, clearStoredToken, setStoredToken } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  clearStoredToken,
+  getStoredToken,
+  setStoredToken,
+} from "@/lib/api";
 
 export interface AuthUser {
   id: string;
@@ -31,20 +37,57 @@ interface LoginResponse {
   };
 }
 
+/**
+ * Ends the identity provider's session for the token being discarded (S5).
+ * The token is passed explicitly because the SPA clears its stored copy at the
+ * same moment; without it, the logout request would arrive unauthenticated and
+ * the server-side session would outlive the sign-out.
+ */
+export async function logout(token: string | null): Promise<void> {
+  if (!token) return;
+  await api.post(
+    "/api/auth/logout",
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+}
+
 export async function login(
   email: string,
   password: string,
+  isCurrent: () => boolean = () => true,
 ): Promise<AuthUser> {
+  const previousToken = getStoredToken();
   const { data } = await api.post<LoginResponse>("/api/auth/login", {
     email,
     password,
   });
-  setStoredToken(data.access_token);
-  const currentUser = await me();
-  if (!currentUser) {
-    throw new Error("Sign-in succeeded but the session could not be restored");
+  // L5: a sign-in that was superseded (another tab signed in, or the operator
+  // tried again) must not write its token over the newer session.
+  if (!isCurrent()) {
+    throw new Error("Sign-in was superseded by a newer session.");
   }
-  return currentUser;
+  setStoredToken(data.access_token);
+  try {
+    const currentUser = await me();
+    if (!currentUser) {
+      throw new Error(
+        "Sign-in succeeded but the session could not be restored",
+      );
+    }
+    if (!isCurrent()) {
+      throw new Error("Sign-in was superseded by a newer session.");
+    }
+    return currentUser;
+  } catch (error) {
+    // A failed identity read (M26 keeps the token for an unreachable retry)
+    // must not leave this abandoned attempt's token behind.
+    if (!isCurrent() && getStoredToken() === data.access_token) {
+      if (previousToken) setStoredToken(previousToken);
+      else clearStoredToken();
+    }
+    throw error;
+  }
 }
 
 export async function me(): Promise<AuthUser | null> {
@@ -61,12 +104,33 @@ export async function me(): Promise<AuthUser | null> {
     };
   } catch (error) {
     if (error instanceof ApiError && error.code === "UNAUTHORIZED") {
-      clearStoredToken();
+      // Only the token that actually failed may be discarded; a late 401 for a
+      // token that has since been replaced must not end the newer session
+      // (RA-07).
+      if (error.token != null && error.token === getStoredToken()) {
+        clearStoredToken();
+      }
       return null;
     }
     throw error;
   }
 }
+
+/**
+ * The three honest outcomes of replacing one's own password (M-16).
+ *
+ * `changed-unread` exists because the password really did change: the rotated
+ * token was adopted, but the identity read that follows it did not answer. That
+ * is not a failure and must not be reported as one — the form would ask for a
+ * current password that no longer exists.
+ *
+ * `superseded` means another session took the tab over while the request was in
+ * flight, so this tab must not adopt the answer or claim the success.
+ */
+export type PasswordChangeOutcome =
+  | { status: "changed"; user: AuthUser }
+  | { status: "changed-unread" }
+  | { status: "superseded" };
 
 /**
  * Replaces the Account's own password, then re-reads the identity.
@@ -79,17 +143,23 @@ export async function me(): Promise<AuthUser | null> {
 export async function changePassword(
   currentPassword: string,
   newPassword: string,
-): Promise<AuthUser> {
+  isCurrent?: () => boolean,
+): Promise<PasswordChangeOutcome> {
   const { data } = await api.post<ChangePasswordResponse>(
     "/api/auth/password",
     { currentPassword, newPassword },
   );
+  // The session may have ended while the request was in flight; storing the
+  // fresh token after that would resurrect a dead session (RA-36).
+  if (isCurrent && !isCurrent()) return { status: "superseded" };
   setStoredToken(data.access_token);
-  const currentUser = await me();
-  if (!currentUser) {
-    throw new Error(
-      "The password changed but the session could not be restored",
-    );
+  let currentUser: AuthUser | null;
+  try {
+    currentUser = await me();
+  } catch {
+    // The change itself is committed; only the identity read failed.
+    return { status: "changed-unread" };
   }
-  return currentUser;
+  if (!currentUser) return { status: "changed-unread" };
+  return { status: "changed", user: currentUser };
 }

@@ -45,6 +45,8 @@ export interface DetourTarget {
   routeName: string;
   basePolyline: GeoLineString;
   existingDetourCount: number;
+  /** D7: labels already used on this Direction, so the client can refuse a duplicate before submit. */
+  existingDetourLabels?: string[];
   /** Chain-ordered stops (server `stop_order`) — the flanking source. */
   stops: readonly {
     stop_id: string;
@@ -124,10 +126,62 @@ export interface DetourDraftSnapshot extends DetourSnapshot {
   target: DetourTarget;
   /** Kept so a restored draft edits the same saved detour (not a new one). */
   editDetourId: string | null;
+  /** H6: the saved row being edited. Without it a restored edit falls into the
+   *  create path and collides with its own label. */
+  editBaseline: DetourEntity | null;
   baselineDetourCount: number;
 }
 
 const HISTORY_LIMIT = 50;
+
+const EARTH_RADIUS_METERS = 6_371_000;
+
+/** D7: planar distance to a segment, matching the server's 30 m on-base test. */
+function distanceToSegmentMeters(
+  point: readonly [number, number],
+  a: readonly [number, number],
+  b: readonly [number, number],
+): number {
+  const scaleX =
+    EARTH_RADIUS_METERS *
+    Math.cos((point[1] * Math.PI) / 180) *
+    (Math.PI / 180);
+  const scaleY = EARTH_RADIUS_METERS * (Math.PI / 180);
+  const px = point[0] * scaleX;
+  const py = point[1] * scaleY;
+  const ax = a[0] * scaleX;
+  const ay = a[1] * scaleY;
+  const bx = b[0] * scaleX;
+  const by = b[1] * scaleY;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSquared = dx * dx + dy * dy;
+  const t =
+    lengthSquared === 0
+      ? 0
+      : Math.max(
+          0,
+          Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSquared),
+        );
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function distanceToLineMeters(
+  point: readonly [number, number],
+  line: readonly (readonly [number, number])[],
+): number {
+  let min = Number.POSITIVE_INFINITY;
+  for (let index = 1; index < line.length; index += 1) {
+    const a = line[index - 1];
+    const b = line[index];
+    if (!a || !b) continue;
+    min = Math.min(min, distanceToSegmentMeters(point, a, b));
+  }
+  return min;
+}
+
+/** The server's `DETOUR_ON_LINE_TOLERANCE_METERS`. */
+const ON_BASE_TOLERANCE_METERS = 30;
 
 async function snapToLoop(
   coordinates: CoordinatePair[],
@@ -136,6 +190,9 @@ async function snapToLoop(
 }
 
 let snapSeq = 0;
+/** R4: distinguishes two editors opened on the same Direction (both have
+ *  `editDetourId === null` when new). */
+let draftSessionCounter = 0;
 
 export interface DetourState {
   open: boolean;
@@ -175,6 +232,10 @@ export interface DetourState {
   editBaseline: DetourEntity | null;
   /** Detour count at open — save-time conflict guard (US4, SC-014). */
   baselineDetourCount: number;
+  /** R4: identity of this editor session. Two new detours on one Direction
+   *  share `editDetourId === null`, so a late save needs this to know whether
+   *  the editor it opened is still the one on screen. */
+  draftSessionId: number;
   /** True when a persisted draft for this direction awaits a restore choice. */
   draftOffer: boolean;
   /** True once the admin has actually changed the composition (drives draft
@@ -210,6 +271,12 @@ export interface DetourState {
   setActive: (isActive: boolean) => void;
   setSaving: (saving: boolean) => void;
   setLastError: (message: string | null) => void;
+  /** D6: the detour this editor opened was deleted elsewhere. */
+  deleted: boolean;
+  /** D6: the detour this editor opened was deleted elsewhere. */
+  setDeleted: (deleted: boolean) => void;
+  /** D6: keep the composition and save it as a new detour instead. */
+  keepAsNew: () => void;
   /** Late-binds the direction's stops once the dedicated stops query lands
    *  (the editor can open before stops load; composing needs them). */
   setTargetStops: (stops: DetourTarget["stops"]) => void;
@@ -245,10 +312,13 @@ const IDLE_STATE = {
   isActive: true,
   additionalDistanceMeters: null,
   lastError: null,
+  /** True when the saved detour this editor opened no longer exists (D6). */
+  deleted: false,
   saving: false,
   editDetourId: null,
   editBaseline: null,
   baselineDetourCount: 0,
+  draftSessionId: 0,
   draftOffer: false,
   touched: false,
   past: [],
@@ -308,12 +378,61 @@ function toSnapshot(state: DetourState): DetourSnapshot {
   };
 }
 
+/** D4: does the composition still equal the state the editor opened with? */
+function isPristine(state: DetourState): boolean {
+  const base = state.editBaseline;
+  if (base) {
+    return (
+      state.label === base.label &&
+      state.commuterInstruction === base.commuter_instruction &&
+      state.driverInstruction === (base.driver_instruction ?? "") &&
+      state.isActive === base.is_active &&
+      state.entry?.coordinate[0] === base.entry.coordinates[0] &&
+      state.entry?.coordinate[1] === base.entry.coordinates[1] &&
+      state.exit?.coordinate[0] === base.exit.coordinates[0] &&
+      state.exit?.coordinate[1] === base.exit.coordinates[1] &&
+      JSON.stringify(state.loop?.coordinates ?? null) ===
+        JSON.stringify(base.detour_polyline.coordinates) &&
+      state.detourStops.length === base.detour_stops.length &&
+      state.detourStops.every((stop, index) => {
+        const saved = base.detour_stops[index];
+        return (
+          saved !== undefined &&
+          stop.name === saved.name &&
+          stop.type === saved.type &&
+          stop.is_guaranteed_service === saved.is_guaranteed_service &&
+          stop.landmark_hint === saved.landmark_hint &&
+          stop.notes === saved.notes &&
+          stop.location[0] === saved.location.coordinates[0] &&
+          stop.location[1] === saved.location.coordinates[1]
+        );
+      })
+    );
+  }
+  // A new detour: pristine until anything (text or geometry) is authored.
+  return (
+    state.entry === null &&
+    state.exit === null &&
+    state.detourStops.length === 0 &&
+    state.loop === null &&
+    state.label === `Detour ${state.baselineDetourCount + 1}` &&
+    state.commuterInstruction.trim() === "" &&
+    state.driverInstruction.trim() === "" &&
+    state.isActive
+  );
+}
+
 export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
   return create<DetourState>()((set, get) => {
+    /** D4: the last text edit, so a burst of keystrokes is one undo step. */
+    let textHistory: { key: string; at: number } | null = null;
+    const TEXT_COALESCE_MS = 1000;
+
     /** Records the current composition onto the undo stack (before a change). */
     const recordHistory = () => {
       const state = get();
       if (!state.open) return;
+      textHistory = null;
       set({
         past: [...state.past, toSnapshot(state)].slice(-HISTORY_LIMIT),
         future: [],
@@ -321,13 +440,34 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
       });
     };
 
+    /** D4: text setters coalesce while the same field is typed continuously. */
+    const recordTextHistory = (key: string) => {
+      const now = Date.now();
+      if (
+        textHistory !== null &&
+        textHistory.key === key &&
+        now - textHistory.at < TEXT_COALESCE_MS
+      ) {
+        textHistory.at = now;
+        set({ touched: true });
+        return;
+      }
+      recordHistory();
+      textHistory = { key, at: now };
+    };
+
     return {
       ...IDLE_STATE,
 
       openNew: (target) => {
         snapSeq += 1;
+        // M13: coalescing belongs to one editing session; a new detour's first
+        // keystroke must create its own undo entry.
+        textHistory = null;
         set({
           ...IDLE_STATE,
+          draftSessionId: ++draftSessionCounter,
+          hiddenDetourIds: get().hiddenDetourIds,
           open: true,
           target,
           baselineDetourCount: target.existingDetourCount,
@@ -336,7 +476,11 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
       },
 
       openEdit: (detour, target) => {
+        // RA-06: a saved alternative may only be opened against the Direction
+        // that owns it; a preview from another Route must never be adopted.
+        if (detour.direction_id !== target.directionId) return;
         snapSeq += 1;
+        textHistory = null;
         const entry = projectPointOnPolyline(
           detour.entry.coordinates,
           target.basePolyline.coordinates,
@@ -345,10 +489,20 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           detour.exit.coordinates,
           target.basePolyline.coordinates,
         );
+        // M20: the base geometry moved since this detour was saved. Do not
+        // open a waypoint editor whose missing split/merge can never validate;
+        // ask for the drifted node(s) again instead.
+        const reentryMode = !entry ? "entry" : !exit ? "exit" : "waypoint";
         set({
           ...IDLE_STATE,
+          draftSessionId: ++draftSessionCounter,
+          hiddenDetourIds: get().hiddenDetourIds,
           open: true,
-          mode: "waypoint",
+          mode: reentryMode,
+          composeError:
+            reentryMode === "waypoint"
+              ? null
+              : "The route moved; place the split and merge again.",
           target,
           editDetourId: detour.detour_id,
           editBaseline: detour,
@@ -378,7 +532,8 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
 
       close: () => {
         snapSeq += 1;
-        set({ ...IDLE_STATE });
+        textHistory = null;
+        set({ ...IDLE_STATE, hiddenDetourIds: get().hiddenDetourIds });
       },
 
       handleMapClick: (click) => {
@@ -496,7 +651,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
       // Dragging the nodes re-anchors them onto the main route (the FR-023
       // gate requires entry/exit ON the base polyline).
       moveEntry: (location) => {
-        const { target, entry } = get();
+        const { target, entry, exit } = get();
         if (!target || !entry) return;
         const projected = projectPointOnPolyline(
           location,
@@ -504,13 +659,34 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           5000,
         );
         if (!projected) return;
+        // M17: a drag is a node edit too; it must not create a pair the
+        // click path would refuse.
+        if (
+          exit &&
+          (projected.index > exit.index ||
+            (projected.index === exit.index &&
+              projected.fraction >= exit.fraction))
+        ) {
+          set({
+            composeError: "The split must stay before the merge on the route.",
+          });
+          return;
+        }
+        if (
+          exit &&
+          coordsDistanceMeters(projected.coordinate, exit.coordinate) <
+            NODE_TOO_CLOSE_METERS
+        ) {
+          set({ refusal: { kind: "degenerate" }, composeError: null });
+          return;
+        }
         recordHistory();
-        set({ entry: projected, snap: projected });
+        set({ entry: projected, snap: projected, composeError: null });
         void rebuildLoop(set, get, snapFn);
       },
 
       moveExit: (location) => {
-        const { target, exit } = get();
+        const { target, entry, exit } = get();
         if (!target || !exit) return;
         const projected = projectPointOnPolyline(
           location,
@@ -518,8 +694,27 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           5000,
         );
         if (!projected) return;
+        if (
+          entry &&
+          (projected.index < entry.index ||
+            (projected.index === entry.index &&
+              projected.fraction <= entry.fraction))
+        ) {
+          set({
+            composeError: "The merge must stay after the split on the route.",
+          });
+          return;
+        }
+        if (
+          entry &&
+          coordsDistanceMeters(entry.coordinate, projected.coordinate) <
+            NODE_TOO_CLOSE_METERS
+        ) {
+          set({ refusal: { kind: "degenerate" }, composeError: null });
+          return;
+        }
         recordHistory();
-        set({ exit: projected, snap: projected });
+        set({ exit: projected, snap: projected, composeError: null });
         void rebuildLoop(set, get, snapFn);
       },
 
@@ -535,7 +730,13 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
       updateDetourStop: (id, patch) => {
         const { detourStops } = get();
         if (!detourStops.some((stop) => stop.id === id)) return;
-        recordHistory();
+        // RA-31: a typed stop field coalesces like the detour's own text, so a
+        // name typed character by character is one undo step, not twenty.
+        const textField = (["name", "landmark_hint", "notes"] as const).find(
+          (field) => field in patch && patch[field] !== undefined,
+        );
+        if (textField) recordTextHistory(`stop:${id}:${textField}`);
+        else recordHistory();
         set({
           detourStops: detourStops.map((stop) =>
             stop.id === id ? { ...stop, ...patch } : stop,
@@ -573,17 +774,17 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
 
       setLabel: (label) => {
         if (label === get().label) return;
-        recordHistory();
+        recordTextHistory("label");
         set({ label });
       },
       setCommuterInstruction: (commuterInstruction) => {
         if (commuterInstruction === get().commuterInstruction) return;
-        recordHistory();
+        recordTextHistory("commuter");
         set({ commuterInstruction });
       },
       setDriverInstruction: (driverInstruction) => {
         if (driverInstruction === get().driverInstruction) return;
-        recordHistory();
+        recordTextHistory("driver");
         set({ driverInstruction });
       },
       setActive: (isActive) => {
@@ -593,10 +794,56 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
       },
       setSaving: (saving) => set({ saving }),
       setLastError: (lastError) => set({ lastError }),
+      setDeleted: (deleted) => set({ deleted }),
+      keepAsNew: () =>
+        set((state) => {
+          // RA-19: the detour being kept is no longer saved, so its label may
+          // be reused and the saved count drops by one.
+          const label = state.editBaseline?.label ?? null;
+          const target = state.target;
+          return {
+            deleted: false,
+            editDetourId: null,
+            editBaseline: null,
+            lastError: null,
+            touched: true,
+            ...(target && label
+              ? {
+                  target: {
+                    ...target,
+                    existingDetourLabels: (
+                      target.existingDetourLabels ?? []
+                    ).filter((existing) => existing !== label),
+                    existingDetourCount: Math.max(
+                      0,
+                      target.existingDetourCount - 1,
+                    ),
+                  },
+                }
+              : {}),
+          };
+        }),
 
       setTargetStops: (stops) => {
         const { target } = get();
-        if (!target || target.stops.length > 0) return;
+        if (!target) return;
+        // L-25: the Direction's stop query is the authority once it resolves.
+        // A target restored from a saved detour arrives with the list it was
+        // built from, so "fill only when empty" left it addressing stops that
+        // may since have been renamed, moved or removed.
+        const unchanged =
+          target.stops.length === stops.length &&
+          target.stops.every((stop, index) => {
+            const next = stops[index];
+            return (
+              next !== undefined &&
+              stop.stop_id === next.stop_id &&
+              stop.name === next.name &&
+              stop.location[0] === next.location[0] &&
+              stop.location[1] === next.location[1]
+            );
+          });
+        if (unchanged) return;
         set({ target: { ...target, stops } });
       },
 
@@ -606,10 +853,18 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         const previous = past[past.length - 1];
         if (!previous) return;
         snapSeq += 1;
+        // M13: an undo/redo boundary ends the keystroke burst; the next edit
+        // must record its own entry rather than coalesce across the boundary.
+        textHistory = null;
+        const merged = { ...get(), ...previous };
         set({
           past: past.slice(0, -1),
           future: [...future, toSnapshot(get())],
           ...previous,
+          // D4: a snapshot never carried `touched`; derive it from the
+          // composition instead, so undoing back to the opened state clears
+          // the unsaved flag.
+          touched: !isPristine(merged),
         });
       },
 
@@ -619,10 +874,13 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         const next = future[future.length - 1];
         if (!next) return;
         snapSeq += 1;
+        textHistory = null;
+        const merged = { ...get(), ...next };
         set({
           past: [...past, toSnapshot(get())],
           future: future.slice(0, -1),
           ...next,
+          touched: !isPristine(merged),
         });
       },
 
@@ -630,11 +888,18 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
       canRedo: () => get().future.length > 0,
 
       serializeDraft: () => {
-        const { target, open, editDetourId, baselineDetourCount } = get();
+        const {
+          target,
+          open,
+          editDetourId,
+          editBaseline,
+          baselineDetourCount,
+        } = get();
         if (!target || !open) return null;
         return {
           target,
           editDetourId,
+          editBaseline,
           baselineDetourCount,
           ...toSnapshot(get()),
         };
@@ -642,25 +907,53 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
 
       restoreDraft: (draft) => {
         snapSeq += 1;
+        // L-14: the saved nodes were projected onto the polyline the draft was
+        // composed against, and that polyline goes stale the moment the Route
+        // moves (Load Latest, another admin's edit). Keep the live target when
+        // it names the same Direction and project both nodes onto ITS path, so
+        // a restored draft never saves a split/merge that is not on the route.
+        const liveTarget = get().target;
+        const target =
+          liveTarget && liveTarget.directionId === draft.target.directionId
+            ? liveTarget
+            : draft.target;
+        const base = target.basePolyline.coordinates;
+        const reproject = (point: ProjectedPoint | null) =>
+          point ? projectPointOnPolyline(point.coordinate, base, 5000) : null;
+        const entry = reproject(draft.entry);
+        const exit = reproject(draft.exit);
+        // A node the new path no longer reaches is dropped, and the editor
+        // returns to the phase that needs it rather than reopening mid-way.
+        const mode: DetourPlacementMode = !entry
+          ? "entry"
+          : !exit
+            ? "exit"
+            : "waypoint";
         set({
           ...IDLE_STATE,
+          draftSessionId: ++draftSessionCounter,
           open: true,
-          mode: draft.mode,
-          target: draft.target,
-          entry: draft.entry,
-          exit: draft.exit,
+          mode,
+          target,
+          entry,
+          exit,
           detourStops: draft.detourStops.map((stop) => ({ ...stop })),
-          loop: draft.loop,
+          loop: entry && exit ? draft.loop : null,
           label: draft.label,
           commuterInstruction: draft.commuterInstruction,
           driverInstruction: draft.driverInstruction,
           isActive: draft.isActive ?? true,
-          additionalDistanceMeters: draft.additionalDistanceMeters,
+          additionalDistanceMeters:
+            entry && exit ? draft.additionalDistanceMeters : null,
           editDetourId: draft.editDetourId,
+          editBaseline: draft.editBaseline ?? null,
           baselineDetourCount: draft.baselineDetourCount,
           draftOffer: false,
           touched: true,
         });
+        // The restored loop followed the old path; re-follow the current one
+        // before it can be saved (the distance is derived from it).
+        if (entry && exit) void rebuildLoop(set, get, snapFn);
       },
 
       markDraftHandled: () => set({ draftOffer: false }),
@@ -705,6 +998,49 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           };
         if (!label.trim())
           return { ok: false, reason: "Give the detour a label." };
+
+        // D7: mirror the server's placement and label checks so an invalid
+        // composition is refused before it is sent, not after a full build.
+        const target = get().target;
+        if (target) {
+          const splitDistance = distanceToLineMeters(
+            entry.coordinate,
+            target.basePolyline.coordinates,
+          );
+          if (splitDistance > ON_BASE_TOLERANCE_METERS) {
+            return {
+              ok: false,
+              reason:
+                "The SPLIT node is no longer on the main route — place it again.",
+            };
+          }
+          const mergeDistance = distanceToLineMeters(
+            exit.coordinate,
+            target.basePolyline.coordinates,
+          );
+          if (mergeDistance > ON_BASE_TOLERANCE_METERS) {
+            return {
+              ok: false,
+              reason:
+                "The MERGE node is no longer on the main route — place it again.",
+            };
+          }
+          const trimmedLabel = label.trim().toLowerCase();
+          const editingLabel = get().editBaseline?.label.toLowerCase();
+          const duplicate = (target.existingDetourLabels ?? []).some(
+            (existing) =>
+              existing.toLowerCase() === trimmedLabel &&
+              existing.toLowerCase() !== editingLabel,
+          );
+          if (duplicate) {
+            return {
+              ok: false,
+              reason:
+                "Another alternative route on this Direction already uses that label.",
+            };
+          }
+        }
+
         if (!commuterInstruction.trim())
           return {
             ok: false,
@@ -726,6 +1062,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
             commuter_instruction: commuterInstruction.trim(),
             driver_instruction: driverInstruction.trim() || null,
             detour_stops: detourStops.map((stop) => ({
+              detour_stop_id: stop.id,
               name: stop.name,
               location: {
                 type: "Point" as const,

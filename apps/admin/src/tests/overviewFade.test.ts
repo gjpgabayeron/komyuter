@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExpressionSpecification } from "maplibre-gl";
 import {
   OVERVIEW_FADE_MS,
@@ -6,6 +6,7 @@ import {
   fadeOutLayers,
   overviewOpacityAt,
 } from "@/lib/overviewFade";
+import { animateOverviewFadeIn } from "@/features/routes/overview/helpers";
 
 /** The shared base expression the helper scales (hover/focus-aware). */
 const BASE: ExpressionSpecification = [
@@ -128,6 +129,83 @@ describe("fadeOutLayers", () => {
     expect(calls[calls.length - 1]).toBe(0);
     expect(done).toBe(1);
     expect(rafs).toHaveLength(0);
+  });
+});
+
+describe("animateOverviewFadeIn (L-2)", () => {
+  /** A map stub that records every opacity write. */
+  function fadeMap(writes: unknown[]) {
+    return {
+      getLayer: () => true,
+      getStyle: () => ({}),
+      setPaintProperty: (_id: string, _prop: string, value: unknown) => {
+        writes.push(value);
+      },
+    } as unknown as import("maplibre-gl").Map;
+  }
+
+  /** The factor of the last opacity written: a scalar, a `["*", expr, f]`, or
+   *  the identity expression (= full opacity) written when the fade completes. */
+  function lastFactor(writes: unknown[]): number {
+    const last = writes[writes.length - 1];
+    if (typeof last === "number") return last;
+    if (Array.isArray(last) && last[0] === "*") return Number(last[2]);
+    return 1;
+  }
+
+  let clock = 0;
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** Fake timers do not move `performance.now`, so the fade's own clock is
+   *  driven alongside them. */
+  function useFadeClock() {
+    clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+  }
+
+  it("starts a fresh timeline when a newer mount supersedes a running one", () => {
+    vi.useFakeTimers();
+    useFadeClock();
+    const writes: unknown[] = [];
+    const map = fadeMap(writes);
+
+    animateOverviewFadeIn(map);
+    clock = 100;
+    vi.advanceTimersByTime(50);
+    const partial = writes.length;
+    expect(lastFactor(writes)).toBeLessThan(1);
+
+    // A fast remount (Back/StrictMode) must still see its own fade, not be
+    // skipped by the previous mount's latch.
+    animateOverviewFadeIn(map);
+    expect(writes.length).toBeGreaterThan(partial);
+    expect(lastFactor(writes)).toBeLessThan(1);
+
+    clock = 1000;
+    vi.advanceTimersByTime(500);
+    expect(lastFactor(writes)).toBe(1);
+  });
+
+  it("stops through its cancel handle and can fade again afterwards", () => {
+    vi.useFakeTimers();
+    useFadeClock();
+    const writes: unknown[] = [];
+    const map = fadeMap(writes);
+
+    const cancel = animateOverviewFadeIn(map);
+    clock = 100;
+    vi.advanceTimersByTime(50);
+    const seen = writes.length;
+    cancel();
+    clock = 1000;
+    vi.advanceTimersByTime(500);
+    expect(writes.length).toBe(seen);
+
+    animateOverviewFadeIn(map);
+    expect(writes.length).toBeGreaterThan(seen);
   });
 });
 

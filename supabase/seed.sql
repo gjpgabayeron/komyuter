@@ -76,8 +76,13 @@ on conflict (provider_id, provider) do nothing;
 -- ---------------------------------------------------------------------------
 -- 2. Gate the admin via admin_users
 -- ---------------------------------------------------------------------------
-insert into admin_users (user_id)
-values ('00000000-0000-0000-0000-000000000001')
+-- M2a (ADR-0019) made `role_id` mandatory and added the ownership property, so
+-- this row has to name its Role. The dev Account is the owner here, which is
+-- what `bootstrap:owner` writes for a fresh environment and what
+-- `pnpm check:data-plane` expects to find. `is_active` defaults to true, which
+-- migration 0020 requires of an owner at insert time.
+insert into admin_users (user_id, role_id, is_super_admin)
+values ('00000000-0000-0000-0000-000000000001', 'administrator', true)
 on conflict (user_id) do nothing;
 
 -- ---------------------------------------------------------------------------

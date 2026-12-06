@@ -26,6 +26,7 @@ restating the milestone name.
 | **M2a**  | Authorization core                 | Roles, Permissions, Super Admin, grant-subset guard                                                           | M1         |
 | **M2b**  | User-management surfaces           | Account lifecycle, attribution, session revocation, read-only workspace                                       | M2a        |
 | **M2c**  | Collaboration safety               | Version stamp, per-user drafts, three-way merge with a resolver                                               | M1         |
+| **M2d**  | Admin state-machine hardening      | All 59 audit findings closed: creation invariant, save freeze, aggregate versioning, state fixes              | M2b, M2c   |
 | **M3**   | v1 — complete route modeling       | `R3` loading restrictions, `R5` shared fare rule, route header + detour switcher                              | M2a        |
 | **M4**   | Reliable CI and CD                 | Merge to `dev` → staging, merge to `main` → production behind approval, migration gate, IaC, rollback runbook | M3         |
 | **M5**   | v1.1 — plotting power and polish   | `R6`, `R7`, `R8`, `FR-004`, power-editor features                                                             | M4         |
@@ -47,6 +48,10 @@ The sequence is not a preference — four edges are hard, and the rest are track
   plotting.
 - **M2b depends on M2a** and hardens what M2a exposes: attribution and read-only degradation are
   honesty and accountability, not dataset growth. They gate neither M3 nor the plotters.
+- **M2d closes M2b and M2c rather than extending them.** Both are code-landed; their exit criteria
+  were never evidenced as closed. M2d's first section is that evidence, and its remaining work is the
+  59 findings from `docs/audits/2026-12-05-admin-state-machines.md`. It gates no later milestone, but
+  shared-Direction plotting is not trustworthy until its P0 tranche lands.
 - **M3 depends on M2a** for Accounts only; the route-modeling work itself is independent of M2b and
   M2c.
 - **M4 depends on M3** because the migration gate needs a schema change to gate, and `0015` (restriction
@@ -141,6 +146,9 @@ rather than merely failing; deactivating an Account revokes its live session on 
 change takes effect without a new sign-in; every route, direction, stop, detour and restriction written
 from M2b onward records who created and last updated it.
 
+**State at 2026-12-05.** Code-landed as `40f73dd` (PR #49). Closure evidence for this exit criterion is
+tracked in **M2d**: the audit found session and account-lifecycle defects that keep the milestone open.
+
 ## M2c — Collaboration safety
 
 **Goal.** Let more than one person plot the same dataset without silently destroying each other's work.
@@ -160,6 +168,38 @@ from M2b onward records who created and last updated it.
 **Exit criterion.** Two sessions based on the same version converge through the resolver with no stop,
 name or instruction lost, and the resulting geometry is one of the two snapped polylines; two plotters
 on different routes keep their own drafts across a reload.
+
+**State at 2026-12-05.** Code-landed as `e6730bd` (PR #59). The version stamp, per-user drafts, merge and
+resolver exist, but the audit found the creation path outside the protocol and several base/merge
+handling defects; closure evidence is tracked in **M2d**.
+
+## M2d — Admin state-machine hardening
+
+**Goal.** Close the 59 state-transition defects recorded in
+`docs/audits/2026-12-05-admin-state-machines.md`, and supply the closure evidence M2b and M2c never had.
+This milestone fixes transitions; it does not add product surface.
+
+**Deliverables.**
+
+- **P0 — data integrity and privilege** (W1, W2, W3, W4, A2, A3): one active base Direction enforced in
+  the schema and API; the save cycle frozen with a bounded timeout; lossless stop hydration; a save epoch
+  so an async completion cannot write across a Route switch; the forced-change and owner-active
+  invariants enforced server-side.
+- **P1 — concurrency and state correctness** (S, N, W, D, R, F findings): one **Direction Version**
+  governs the base polyline, its detours and its restrictions, and every positional write
+  compare-and-swaps it; draft ownership and leave guards become transition-level; session, account,
+  detour, restriction and fare machines close their stranded and stale states.
+- **P2 — UX hardening and documentation** (P, X findings): search, map, overview-cache and error-surface
+  defects; the stale `docs/ADMIN.md` claim.
+- The execution plan — work packages, sizes, dependencies, migrations and test strategy — is
+  `docs/audits/2026-12-05-admin-state-machines-plan.md`.
+- ADR-0020 is amended (creation is not a save; the Direction Version's aggregate scope), ADR-0019 is
+  amended (owner must be active, same-password refusal, reset ordering), and `CONTEXT.md` gains the
+  terms **Save cycle**, **Draft ownership** and **Direction Version**.
+
+**Exit criterion.** Every tracker ID is `Done` with a test reference or `Won't fix` with a rationale;
+each P0 defect has a red-first reproduction; CI runs the server integration suite and the provider
+harness; the migrations are applied to staging and `pnpm check:data-plane` passes there.
 
 ## M3 — v1: complete route modeling
 
@@ -332,6 +372,19 @@ gap is unchanged.
 Risk: this is the one place where the milestone name overpromises. Closing it means booting the local
 Supabase stack in the job (Docker on the runner, several minutes slower); it was considered and
 declined. State this honestly in the thesis rather than claiming CI covers both halves.
+
+**Closed in M2d (2026-12-05).** `.github/workflows/server-integration.yml` runs this suite on
+`ubuntu-latest` with the Supabase CLI pinned to 2.111.0, path-filtered to `apps/server/**`,
+`packages/shared/**`, `supabase/**`, `deploy/**` and `pnpm-lock.yaml`. Unrelated PRs stay Docker-free.
+The remaining repository step is adding the workflow to required checks on the protected branch.
+
+**Verified green on 2026-12-06** (run `47616231623`, 3m35s). Until then the job had never passed, and
+it failed in `supabase start` rather than in the suite: `supabase/seed.sql` still wrote the dev
+Account the way it did before M2a, so a clean database refused the row on `admin_users.role_id NOT
+NULL`. The backfill in migration 0007 only reaches rows that already exist, and a local stack seeded
+before that migration hid the drift — the seed now names the Account's Role and the ownership
+property, which is the state `bootstrap:owner` leaves behind. The lesson worth keeping: a CI job that
+has never gone green is unverified, not passing.
 
 ### Out of scope by existing decision
 

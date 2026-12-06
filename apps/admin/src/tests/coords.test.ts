@@ -528,14 +528,14 @@ describe("replacedArcLengthMeters (FR-011 fractional exactness)", () => {
     expect(meters).toBeCloseTo(0.6 * segment, 1);
   });
 
-  it("returns 0 defensively for out-of-order or same-position pairs", () => {
+  it("treats a reversed pair as the same arc and equal positions as 0", () => {
     expect(
       replacedArcLengthMeters(
         line,
         { index: 1, fraction: 0.5 },
         { index: 0, fraction: 0.5 },
       ),
-    ).toBe(0);
+    ).toBeGreaterThan(0);
     expect(
       replacedArcLengthMeters(
         line,

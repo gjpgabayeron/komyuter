@@ -14,6 +14,18 @@ interface DetourPreviewState {
 }
 
 /**
+ * L-26: a preview belongs to the Direction the alternative was saved on. Once
+ * another Direction is open the popup's CTA would rebuild the wrong target, so
+ * the preview is treated as gone rather than left with a dead button.
+ */
+export function previewOwnedBy(
+  preview: DetourPreview | null,
+  directionId: string | null,
+): boolean {
+  return preview !== null && preview.detour.direction_id === directionId;
+}
+
+/**
  * A read-only preview of a saved alternative, opened by clicking its line or
  * stop marker while the main route is focused. It deliberately does NOT open
  * the editor: the popup carries the CTA that does that.

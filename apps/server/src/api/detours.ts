@@ -1,18 +1,24 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createDetourSchema, updateDetourSchema } from "@komyuter/shared";
-import type { GeoPoint, StopType } from "@komyuter/shared";
+import type { GeoLineString, GeoPoint, StopType } from "@komyuter/shared";
 import type { AppDeps, AppInstance } from "./app";
 import {
   directions as directionsTable,
   detours as detoursTable,
   detourStops as detourStopsTable,
+  restrictions as restrictionsTable,
 } from "../db/schema";
-import { asLineStringFromGeoJSON, asPointFromGeoJSON } from "../db/queries";
+import {
+  asLineStringFromGeoJSON,
+  asPointFromGeoJSON,
+  asGeoJSON,
+} from "../db/queries";
 import { notFound, validationError } from "./errors";
 import { uuidId } from "../domain/ids";
 import {
   assertDetourLoopEndpoints,
   assertPointOnLine,
+  findStaleRestrictionWarnings,
   loadBasePolyline,
 } from "../domain/validation";
 import { loadDetours, loadDetourStopsByDetour } from "../domain/entities";
@@ -22,28 +28,38 @@ import {
   loadAttributionResolver,
   updateAttribution,
 } from "../domain/attribution";
+import {
+  bumpDirectionVersion,
+  readDirectionVersion,
+  requireBaseVersion,
+  requireBodyBaseVersion,
+  type DbTransaction,
+} from "./version";
 
 function iso(value: unknown): string {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
+interface DetourStopInput {
+  detour_stop_id?: string;
+  name: string;
+  location: GeoPoint;
+  type?: StopType;
+  is_guaranteed_service?: boolean;
+  landmark_hint?: string | null;
+  notes?: string | null;
+}
+
 /** Inserts a detour's stop list (ordered by array position), stamped with the
  *  acting Account — a detour stop is created by the same write as its detour. */
 async function insertDetourStops(
-  db: AppDeps["db"],
+  tx: DbTransaction,
   detourId: string,
   actor: string,
-  stops: {
-    name: string;
-    location: GeoPoint;
-    type?: StopType;
-    is_guaranteed_service?: boolean;
-    landmark_hint?: string | null;
-    notes?: string | null;
-  }[],
+  stops: DetourStopInput[],
 ): Promise<void> {
   if (stops.length === 0) return;
-  await db.insert(detourStopsTable).values(
+  await tx.insert(detourStopsTable).values(
     stops.map((stop, index) => ({
       detour_stop_id: uuidId("dstp"),
       detour_id: detourId,
@@ -57,6 +73,61 @@ async function insertDetourStops(
       // Every detour stop this write creates carries the same actor.
       ...createAttribution(actor),
     })),
+  );
+}
+
+/**
+ * Replaces a detour's stop list in one transaction. A stop that comes back with
+ * its `detour_stop_id` keeps that row's creator and creation time — the replace
+ * is a positional write, not a delete/recreate of the rider-facing stop (D1).
+ * The rows are dropped and re-inserted rather than updated in place so the
+ * `(detour_id, stop_order)` unique index cannot collide mid-reorder.
+ */
+async function replaceDetourStops(
+  tx: DbTransaction,
+  detourId: string,
+  actor: string,
+  stops: DetourStopInput[],
+): Promise<void> {
+  const existing = await tx
+    .select({
+      detour_stop_id: detourStopsTable.detour_stop_id,
+      created_by: detourStopsTable.created_by,
+      created_at: detourStopsTable.created_at,
+    })
+    .from(detourStopsTable)
+    .where(eq(detourStopsTable.detour_id, detourId));
+  const kept = new Map(existing.map((row) => [row.detour_stop_id, row]));
+
+  await tx
+    .delete(detourStopsTable)
+    .where(eq(detourStopsTable.detour_id, detourId));
+
+  if (stops.length === 0) return;
+  await tx.insert(detourStopsTable).values(
+    stops.map((stop, index) => {
+      const previous = stop.detour_stop_id
+        ? kept.get(stop.detour_stop_id)
+        : undefined;
+      return {
+        detour_stop_id: previous?.detour_stop_id ?? uuidId("dstp"),
+        detour_id: detourId,
+        stop_order: index,
+        name: stop.name,
+        location: asPointFromGeoJSON(stop.location) as unknown as string,
+        type: stop.type ?? "waiting_area",
+        is_guaranteed_service: stop.is_guaranteed_service ?? false,
+        landmark_hint: stop.landmark_hint ?? null,
+        notes: stop.notes ?? null,
+        ...(previous
+          ? {
+              created_by: previous.created_by,
+              created_at: previous.created_at,
+              updated_by: actor,
+            }
+          : createAttribution(actor)),
+      };
+    }),
   );
 }
 
@@ -120,6 +191,8 @@ export async function registerDetours(
       const body = request.body;
       // The actor is the guard's Account — a client-supplied actor is not read.
       const actor = actorId(request);
+      // Every positional write is based on the aggregate Direction Version.
+      const baseVersion = requireBodyBaseVersion(body);
 
       const [direction] = await db
         .select({ direction_id: directionsTable.direction_id })
@@ -137,30 +210,41 @@ export async function registerDetours(
       await assertDetourLabelAvailable(db, directionId, body.label);
 
       const detourId = uuidId("detour");
-      const [inserted] = await db
-        .insert(detoursTable)
-        .values({
-          detour_id: detourId,
-          direction_id: directionId,
-          label: body.label.trim(),
-          entry: asPointFromGeoJSON(body.entry) as unknown as string,
-          exit: asPointFromGeoJSON(body.exit) as unknown as string,
-          detour_polyline: asLineStringFromGeoJSON(
-            body.detour_polyline,
-          ) as unknown as string,
-          additional_distance_meters: body.additional_distance_meters ?? null,
-          commuter_instruction: body.commuter_instruction,
-          driver_instruction: body.driver_instruction ?? null,
-          // A create is both the first and the last write (ADR-0025 §3).
-          ...createAttribution(actor),
-        })
-        .returning();
+      const { inserted, directionVersion } = await db.transaction(
+        async (tx) => {
+          const nextVersion = await bumpDirectionVersion(
+            tx,
+            directionId,
+            baseVersion,
+          );
+          const [row] = await tx
+            .insert(detoursTable)
+            .values({
+              detour_id: detourId,
+              direction_id: directionId,
+              label: body.label.trim(),
+              entry: asPointFromGeoJSON(body.entry) as unknown as string,
+              exit: asPointFromGeoJSON(body.exit) as unknown as string,
+              detour_polyline: asLineStringFromGeoJSON(
+                body.detour_polyline,
+              ) as unknown as string,
+              additional_distance_meters:
+                body.additional_distance_meters ?? null,
+              commuter_instruction: body.commuter_instruction,
+              driver_instruction: body.driver_instruction ?? null,
+              // A create is both the first and the last write (ADR-0025 §3).
+              ...createAttribution(actor),
+            })
+            .returning();
 
-      // Detour stops (ordered): created atomically with the detour, stamped
-      // with the same actor as the detour itself.
-      if (body.detour_stops && body.detour_stops.length > 0) {
-        await insertDetourStops(db, detourId, actor, body.detour_stops);
-      }
+          // Detour stops (ordered): created atomically with the detour,
+          // stamped with the same actor as the detour itself.
+          if (body.detour_stops && body.detour_stops.length > 0) {
+            await insertDetourStops(tx, detourId, actor, body.detour_stops);
+          }
+          return { inserted: row, directionVersion: nextVersion };
+        },
+      );
 
       const attribution = await loadAttributionResolver(supabase);
       // Re-read the stops so the response carries their Attribution, resolved
@@ -189,6 +273,7 @@ export async function registerDetours(
           created_by: attribution(inserted.created_by),
           updated_by: attribution(inserted.updated_by),
           detour_stops: stopsByDetour.get(detourId) ?? [],
+          direction_version: directionVersion,
         },
       });
     },
@@ -206,6 +291,7 @@ export async function registerDetours(
       // The actor is the guard's Account — a client-supplied actor is not read.
       const actor = actorId(request);
       const attribution = await loadAttributionResolver(supabase);
+      const baseVersion = requireBodyBaseVersion(body);
 
       const [existing] = await db
         .select()
@@ -250,6 +336,40 @@ export async function registerDetours(
           detourId,
         );
 
+      // RA-10: a restriction scoped to this detour indexes into the detour
+      // loop, not the base polyline. Replacing the loop can move the stretch a
+      // range covers, so the same stale-range check the base save performs is
+      // applied here and returned to the editor (W12's plate then shows it).
+      let restrictionWarnings: string[] = [];
+      if (body.detour_polyline !== undefined) {
+        const detourRestrictions = await db
+          .select({
+            restriction_id: restrictionsTable.restriction_id,
+            from_coord_index: restrictionsTable.from_coord_index,
+            to_coord_index: restrictionsTable.to_coord_index,
+          })
+          .from(restrictionsTable)
+          .where(
+            and(
+              eq(restrictionsTable.detour_id, detourId),
+              eq(restrictionsTable.is_active, true),
+            ),
+          );
+        // The row's geometry is stored as geometry, not JSON; ask PostGIS for
+        // the GeoJSON the comparison needs.
+        const [loopRow] = await db
+          .select({ polyline: asGeoJSON(detoursTable.detour_polyline) })
+          .from(detoursTable)
+          .where(eq(detoursTable.detour_id, detourId))
+          .limit(1);
+        restrictionWarnings = findStaleRestrictionWarnings(
+          existing.direction_id,
+          (loopRow?.polyline as GeoLineString | undefined) ?? null,
+          body.detour_polyline,
+          detourRestrictions,
+        );
+      }
+
       const patch: Record<string, unknown> = {};
       if (body.label !== undefined) patch.label = body.label.trim();
       if (body.entry !== undefined)
@@ -271,33 +391,45 @@ export async function registerDetours(
       // Only the last writer moves: the creator is written once (ADR-0025).
       // The stamp travels with a write, never with a request: an empty body —
       // no detour field and no detour_stops — changes nothing, so it must not
-      // reattribute the row or bump `updated_at`. A detour_stops-only replace
-      // IS a write, so it still moves the detour's stamp.
+      // reattribute the row, bump `updated_at` or bump the Direction Version.
+      // A detour_stops-only replace IS a write, so it still moves both stamps.
       const writesDetourFields = Object.keys(patch).length > 0;
       const writesStops = body.detour_stops !== undefined;
 
-      if (writesDetourFields || writesStops) {
-        await db
-          .update(detoursTable)
-          .set({ ...patch, ...updateAttribution(actor) })
-          .where(eq(detoursTable.detour_id, detourId));
-      }
+      const directionVersion =
+        writesDetourFields || writesStops
+          ? await db.transaction(async (tx) => {
+              const nextVersion = await bumpDirectionVersion(
+                tx,
+                existing.direction_id,
+                baseVersion,
+              );
+              await tx
+                .update(detoursTable)
+                .set({ ...patch, ...updateAttribution(actor) })
+                .where(eq(detoursTable.detour_id, detourId));
+              if (writesStops) {
+                await replaceDetourStops(
+                  tx,
+                  detourId,
+                  actor,
+                  body.detour_stops ?? [],
+                );
+              }
+              return nextVersion;
+            })
+          : await readDirectionVersion(db, existing.direction_id);
 
-      // detour_stops is a REPLACE operation: the payload carries the full
-      // ordered list, so the previous rows are dropped and re-created. The
-      // re-created rows are fresh writes, so they are stamped in full.
-      if (body.detour_stops !== undefined) {
-        await db
-          .delete(detourStopsTable)
-          .where(eq(detourStopsTable.detour_id, detourId));
-        await insertDetourStops(db, detourId, actor, body.detour_stops);
-      }
-
-      const [detours] = await Promise.all([
-        loadDetours(db, existing.direction_id, attribution),
-      ]);
+      const detours = await loadDetours(db, existing.direction_id, attribution);
       const updated = detours.find((d) => d.detour_id === detourId);
-      return { success: true, data: updated };
+      return {
+        success: true,
+        data: {
+          ...updated,
+          direction_version: directionVersion,
+          restriction_warnings: restrictionWarnings,
+        },
+      };
     },
   );
 
@@ -306,6 +438,7 @@ export async function registerDetours(
     { config: { permission: "ROUTES_EDIT" } },
     async (request) => {
       const { detourId } = request.params as { detourId: string };
+      const baseVersion = requireBaseVersion(request.query);
 
       const [existing] = await db
         .select()
@@ -316,17 +449,24 @@ export async function registerDetours(
         throw notFound(`Detour ${detourId} not found`);
       }
 
-      // DESTRUCTIVE delete (product decision: no soft-remove tier for detours).
-      // The row is removed permanently; its label becomes free for reuse and
-      // the direction's detour list contracts (no archived rows anywhere).
-      const [deleted] = await db
-        .delete(detoursTable)
-        .where(eq(detoursTable.detour_id, detourId))
-        .returning();
+      const directionVersion = await db.transaction(async (tx) => {
+        const nextVersion = await bumpDirectionVersion(
+          tx,
+          existing.direction_id,
+          baseVersion,
+        );
+        // DESTRUCTIVE delete (product decision: no soft-remove tier for
+        // detours). The row is removed permanently; its label becomes free for
+        // reuse and the direction's detour list contracts (no archived rows).
+        await tx
+          .delete(detoursTable)
+          .where(eq(detoursTable.detour_id, detourId));
+        return nextVersion;
+      });
 
       return {
         success: true,
-        data: { detour_id: deleted.detour_id },
+        data: { detour_id: detourId, direction_version: directionVersion },
       };
     },
   );

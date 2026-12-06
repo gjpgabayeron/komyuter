@@ -4,7 +4,11 @@ import { isUniqueViolation } from "../db/errors";
 import { findUserIdByEmail } from "./identity";
 
 export type OwnerPromotionResult =
-  "promoted" | "already" | "missing-identity" | "missing-account";
+  | "promoted"
+  | "already"
+  | "missing-identity"
+  | "missing-account"
+  | "inactive-account";
 
 export interface PromoteOwnerInput {
   pool: Pool;
@@ -28,15 +32,22 @@ export async function promoteOwner({
     return "missing-identity";
   }
 
-  const existing = await pool.query<{ is_super_admin: boolean }>(
-    "select is_super_admin from admin_users where user_id = $1",
-    [userId],
-  );
+  const existing = await pool.query<{
+    is_super_admin: boolean;
+    is_active: boolean;
+  }>("select is_super_admin, is_active from admin_users where user_id = $1", [
+    userId,
+  ]);
   if (existing.rowCount === 0) {
     return "missing-account";
   }
   if (existing.rows[0].is_super_admin) {
     return "already";
+  }
+  // A3: an inactive owner could never sign in to repair it, and nobody below
+  // the owner can reach the Account to reactivate it. Reactivation first.
+  if (!existing.rows[0].is_active) {
+    return "inactive-account";
   }
 
   try {

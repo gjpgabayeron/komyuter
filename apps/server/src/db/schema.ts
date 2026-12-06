@@ -189,6 +189,12 @@ export const directions = pgTable(
     index("directions_route_id_idx").on(table.route_id),
     index("directions_origin_stop_id_idx").on(table.origin_stop_id),
     index("directions_destination_stop_id_idx").on(table.destination_stop_id),
+    // ADR-0020 §amendment: a Route has at most one active base Direction.
+    // Fully deactivated pairs may be superseded (the index only sees active
+    // rows), which is how a re-plot replaces a withdrawn pair.
+    uniqueIndex("directions_one_active_base")
+      .on(table.route_id)
+      .where(sql`"is_active" and "direction_kind" = 'base'`),
   ],
 );
 

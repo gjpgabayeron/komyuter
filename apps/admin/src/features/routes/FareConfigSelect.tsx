@@ -2,10 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Plus, Search } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { QueryError } from "@/components/shared/QueryError";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { FareConfigForm } from "@/features/fares/FareConfigForm";
 import { useFareConfigsQuery } from "@/features/fares/queries";
+import { useAuth } from "@/features/auth/auth";
+import { capabilitiesFromPermissions, fareAccess } from "@/lib/capabilities";
 import type { FareConfigDetail } from "@/features/fares/api";
 import { formatPeso } from "@/features/fares/format";
 
@@ -52,6 +55,11 @@ export function FareConfigSelect({
   disabled,
 }: FareConfigSelectProps) {
   const fareQuery = useFareConfigsQuery();
+  // RA-16: the nested form is a FARES_EDIT surface. A ROUTES_EDIT Account
+  // without it may assign a config, never create one.
+  const fare = fareAccess(
+    capabilitiesFromPermissions(useAuth().user?.permissions ?? []),
+  );
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -107,7 +115,16 @@ export function FareConfigSelect({
     };
   }, [open]);
 
-  const configs = useMemo(() => fareQuery.data ?? [], [fareQuery.data]);
+  const allConfigs = useMemo(() => fareQuery.data ?? [], [fareQuery.data]);
+  // F2: inactive configs are not offered for assignment, but a Route already
+  // pointing at one still displays it until the operator changes it.
+  const configs = useMemo(() => {
+    const active = allConfigs.filter((config) => config.is_active);
+    const selectedInactive = allConfigs.find(
+      (config) => config.fare_config_id === value && !config.is_active,
+    );
+    return selectedInactive ? [selectedInactive, ...active] : active;
+  }, [allConfigs, value]);
   const selected = configs.find((c) => c.fare_config_id === value) ?? null;
 
   const filtered = useMemo(() => {
@@ -194,9 +211,20 @@ export function FareConfigSelect({
               </button>
             </li>
           )}
-          {!fareQuery.isLoading && filtered.length === 0 && (
-            <li className="text-muted-foreground px-2 py-1.5 text-xs">
-              No matches.
+          {!fareQuery.isLoading &&
+            !fareQuery.isError &&
+            filtered.length === 0 && (
+              <li className="text-muted-foreground px-2 py-1.5 text-xs">
+                No matches.
+              </li>
+            )}
+          {fareQuery.isError && (
+            <li className="px-2 py-1.5">
+              <QueryError
+                compact
+                title="Could not load fare configurations."
+                onRetry={() => void fareQuery.refetch()}
+              />
             </li>
           )}
           {!fareQuery.isLoading &&
@@ -224,16 +252,18 @@ export function FareConfigSelect({
             ))}
         </ul>
         <div className="mt-1 shrink-0 border-t pt-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start"
-            onClick={openCreate}
-          >
-            <Plus className="size-3.5" />
-            New fare config
-          </Button>
+          {fare.showCreate ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="w-full justify-start"
+              onClick={openCreate}
+            >
+              <Plus className="size-3.5" />
+              New fare config
+            </Button>
+          ) : null}
         </div>
       </div>
     ) : null;
@@ -269,6 +299,7 @@ export function FareConfigSelect({
         open={creating}
         onOpenChange={handleCreatingOpenChange}
         onCreated={handleCreated}
+        showDefaultToggle={fare.showDefaultToggle}
       />
     </>
   );

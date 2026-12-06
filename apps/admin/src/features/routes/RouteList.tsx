@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
-import { readOverviewCache } from "@/lib/overviewCache";
+import { useMemo, useState } from "react";
 import {
   ArrowLeft,
   Plus,
@@ -7,17 +6,8 @@ import {
   Search,
   SlidersHorizontal,
 } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { RouteDeleteDialog } from "./RouteDeleteDialog";
 import { Switch } from "@/components/ui/switch";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -44,6 +34,7 @@ import {
   useRoutesQuery,
 } from "./useRouteQueries";
 import type { RouteSummary } from "./routesApi";
+import { useRouteDetailSeed } from "./useRouteDetailSeed";
 import { STOP_TYPE_LABELS } from "./stopLabels";
 import { useRouteFilter, type RouteStatusFilter } from "./useRouteFilter";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
@@ -139,71 +130,15 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
   // route open — no network round-trip, so the edit view never shows a blank
   // frame — and the detail fetch then UPGRADES a pristine cache seed with the
   // full stop fields + directionId. Never stomps real edits.
-  useEffect(() => {
-    const store = usePlottingStore.getState();
-    if (store.routeId === null || store.routeId !== routeId) return;
-
-    // 1) Detail arrived: fill an empty draft, or upgrade a pristine cache
-    //    seed (same stop ids, untouched since the seed → safe to replace with
-    //    the authoritative row).
-    const base = routeQuery.data?.directions[0];
-    if (base && routeQuery.data?.route_id === routeId) {
-      const state = usePlottingStore.getState();
-      const pristineCacheSeed =
-        state.seedSource === "cache" &&
-        !state.draftDirty &&
-        state.stops.length > 0 &&
-        state.stops.length === base.stops.length &&
-        state.stops.every((stop, i) => stop.id === base.stops[i]?.stop_id);
-      if (state.stops.length === 0 || pristineCacheSeed) {
-        store.setDirectionId(base.direction_id);
-        store.setStops(
-          base.stops.map((stop) => ({
-            id: stop.stop_id,
-            name: stop.name,
-            type: stop.type,
-            location: stop.location.coordinates,
-            is_guaranteed_service: stop.is_guaranteed_service,
-            landmark_hint: stop.landmark_hint,
-            notes: stop.notes,
-            created_by: stop.created_by,
-            updated_by: stop.updated_by,
-          })),
-          base.base_polyline, // closes the chain when the route is a loop (FR-004)
-        );
-        store.setPolyline(base.base_polyline);
-        // The loaded route is the saved baseline — undo back to it hides Save.
-        store.captureSavedBaseline();
-        store.requestFit();
-        usePlottingStore.setState({ seedSource: "detail" });
-      }
-      return; // dirty draft — never clobber
-    }
-
-    // 2) Detail not ready yet: seed instantly from the cached overview
-    //    payload so the polyline + markers paint the moment the view opens.
-    if (usePlottingStore.getState().stops.length > 0) return;
-    const cached = readOverviewCache();
-    const row = cached?.find((r) => r.route_id === routeId);
-    if (!row?.base_polyline) return;
-    usePlottingStore.getState().seedFromOverview({
-      polyline: row.base_polyline,
-      stops: row.stops.map((stop) => ({
-        id: stop.stop_id,
-        name: stop.name,
-        type: stop.type,
-        location: stop.location.coordinates,
-      })),
-    });
-  }, [routeId, routeQuery.data]);
+  useRouteDetailSeed(routeId, routeQuery.data);
 
   const selectRoute = (selected: RouteSummary) => {
     if (selected.route_id === routeId) return;
     usePlottingStore.getState().openRoute(selected.route_id);
   };
 
-  const confirmDelete = async () => {
-    if (!deleteTarget) return;
+  const confirmDelete = async (): Promise<boolean> => {
+    if (!deleteTarget) return false;
     try {
       await deleteMutation.mutateAsync({
         routeId: deleteTarget.route_id,
@@ -212,10 +147,11 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
       if (deleteTarget.route_id === routeId) {
         usePlottingStore.getState().openRoute(null);
       }
+      // L-5: only a delete the server confirmed closes the plate.
+      return true;
     } catch {
-      // Error toast handled by the mutation.
-    } finally {
-      setDeleteTarget(null);
+      // Error toast handled by the mutation; the plate keeps the row in view.
+      return false;
     }
   };
 
@@ -854,31 +790,12 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
         </nav>
       )}
 
-      <AlertDialog
+      <RouteDeleteDialog
         open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-      >
-        <AlertDialogContent className="sm:max-w-sm">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete route?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This permanently deletes “{deleteTarget?.name}” and its plotted
-              stops from the database. This action can’t be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => void confirmDelete()}
-              disabled={deleteMutation.isPending}
-            >
-              {deleteMutation.isPending ? "Deleting…" : "Delete"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        routeName={deleteTarget?.name ?? ""}
+        onConfirm={confirmDelete}
+        onClose={() => setDeleteTarget(null)}
+      />
     </>
   );
 }

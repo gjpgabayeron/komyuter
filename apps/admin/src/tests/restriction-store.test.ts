@@ -109,3 +109,103 @@ describe("restriction editor store", () => {
     });
   });
 });
+
+describe("restriction editor — M2d hardening (R1, R2, R3)", () => {
+  beforeEach(() => useRestrictionStore.getState().reset());
+
+  it("keeps picking after the same vertex is chosen twice (R1)", () => {
+    const store = useRestrictionStore;
+    store.getState().enter();
+    store.getState().startNew();
+    store.getState().pick(3);
+    store.getState().pick(3);
+
+    expect(store.getState().mode).toBe("picking");
+    expect(store.getState().toIndex).toBeNull();
+    expect(store.getState().lastError).toMatch(/different point/i);
+
+    store.getState().pick(5);
+    expect(store.getState().mode).toBe("idle");
+    expect(store.getState().fromIndex).toBe(3);
+    expect(store.getState().toIndex).toBe(5);
+  });
+
+  it("keeps picking after the first draft endpoint is dragged (M15)", () => {
+    const store = useRestrictionStore;
+    store.getState().enter();
+    store.getState().startNew();
+    store.getState().pick(3);
+    expect(store.getState().mode).toBe("picking");
+
+    store.getState().moveEndpoint("start", 4);
+
+    expect(store.getState().mode).toBe("picking");
+    expect(store.getState().fromIndex).toBe(4);
+    expect(store.getState().toIndex).toBeNull();
+  });
+
+  it("never begins a new range from a map pick after completion (R2)", () => {
+    const store = useRestrictionStore;
+    store.getState().enter();
+    store.getState().startNew();
+    store.getState().pick(2);
+    store.getState().pick(8);
+    const completed = store.getState();
+
+    store.getState().pick(11);
+    expect(store.getState().fromIndex).toBe(completed.fromIndex);
+    expect(store.getState().toIndex).toBe(completed.toIndex);
+    expect(store.getState().mode).toBe("idle");
+  });
+
+  it("asks before discarding a dirty range and can cancel (R3)", () => {
+    const store = useRestrictionStore;
+    store.getState().enter();
+    store.getState().startNew();
+    store.getState().pick(1);
+
+    store.getState().requestExit();
+    expect(store.getState().discardPrompt).toBe("exit");
+    expect(store.getState().editing).toBe(true);
+
+    store.getState().cancelDiscard();
+    expect(store.getState().discardPrompt).toBeNull();
+    expect(store.getState().editing).toBe(true);
+
+    store.getState().requestExit();
+    store.getState().confirmDiscard();
+    expect(store.getState().editing).toBe(false);
+    expect(store.getState().dirty).toBe(false);
+  });
+
+  it("switches a clean range without a prompt (R3)", () => {
+    const store = useRestrictionStore;
+    store.getState().enter();
+    store.getState().requestSelect(saved);
+
+    expect(store.getState().discardPrompt).toBeNull();
+    expect(store.getState().selectedId).toBe("r-1");
+  });
+});
+
+describe("the editor transition and a write in flight (L-15)", () => {
+  it("keeps saving across an enter and an exit", () => {
+    const store = useRestrictionStore;
+    store.getState().setSaving(true);
+
+    store.getState().enter();
+    expect(store.getState().saving).toBe(true);
+    expect(store.getState().editing).toBe(true);
+
+    store.getState().exit();
+    expect(store.getState().saving).toBe(true);
+    expect(store.getState().editing).toBe(false);
+  });
+
+  it("still resets the gate for the next Account", () => {
+    const store = useRestrictionStore;
+    store.getState().setSaving(true);
+    store.getState().reset();
+    expect(store.getState().saving).toBe(false);
+  });
+});

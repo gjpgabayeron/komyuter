@@ -1119,6 +1119,7 @@ describe("save-baseline dirty tracking (undo hides the save button)", () => {
     const baseline = {
       stops: [baselineStop("a")],
       polyline: polyline(),
+      pathStopIds: ["a"],
     };
     const sameStops = [baselineStop("a")];
     const movedStop = [
@@ -1132,15 +1133,34 @@ describe("save-baseline dirty tracking (undo hides the save button)", () => {
         [122.52, 10.72],
       ],
     };
-    expect(draftMatchesBaseline(sameStops, polyline(), baseline)).toBe(true);
-    expect(draftMatchesBaseline(movedStop, polyline(), baseline)).toBe(false);
-    expect(draftMatchesBaseline(differentName, polyline(), baseline)).toBe(
+    expect(draftMatchesBaseline(sameStops, polyline(), ["a"], baseline)).toBe(
+      true,
+    );
+    expect(draftMatchesBaseline(movedStop, polyline(), ["a"], baseline)).toBe(
       false,
     );
-    expect(draftMatchesBaseline(sameStops, differentPolyline, baseline)).toBe(
+    expect(
+      draftMatchesBaseline(differentName, polyline(), ["a"], baseline),
+    ).toBe(false);
+    expect(
+      draftMatchesBaseline(sameStops, differentPolyline, ["a"], baseline),
+    ).toBe(false);
+    expect(draftMatchesBaseline(sameStops, polyline(), ["a"], null)).toBe(
       false,
     );
-    expect(draftMatchesBaseline(sameStops, polyline(), null)).toBe(false);
+    // A nulled association (a rewire whose re-snap never landed) is not clean,
+    // even when the old road path still equals the baseline value.
+    expect(draftMatchesBaseline(sameStops, polyline(), null, baseline)).toBe(
+      false,
+    );
+    // No path at all is a truthful match for a baseline with no path.
+    expect(
+      draftMatchesBaseline(sameStops, null, null, {
+        stops: [baselineStop("a")],
+        polyline: null,
+        pathStopIds: null,
+      }),
+    ).toBe(true);
   });
 });
 
@@ -1858,5 +1878,216 @@ describe("cache seed (Phase 2 — instant edit paint)", () => {
     usePlottingStore.getState().seedFromOverview(seed);
     store.reset();
     expect(usePlottingStore.getState().seedSource).toBeNull();
+  });
+});
+
+describe("baseline version adoption (L-21)", () => {
+  it("fills a baseline captured without a version and leaves the edit dirty", () => {
+    const store = usePlottingStore.getState();
+    store.openRoute("route-1");
+    store.addStop([122.5, 10.6], "A");
+    store.captureSavedBaseline();
+    store.updateStop(usePlottingStore.getState().stops[0].id, {
+      name: "A edited",
+    });
+
+    usePlottingStore.getState().adoptBaselineVersion(7);
+
+    const after = usePlottingStore.getState();
+    expect(after.savedBaseline?.version).toBe(7);
+    expect(after.savedBaseline?.stops[0]?.name).toBe("A");
+    expect(after.draftDirty).toBe(true);
+  });
+
+  it("does not move a baseline that already knows its version", () => {
+    const store = usePlottingStore.getState();
+    store.openRoute("route-1");
+    store.addStop([122.5, 10.6], "A");
+    store.captureSavedBaseline(3);
+
+    usePlottingStore.getState().adoptBaselineVersion(9);
+
+    expect(usePlottingStore.getState().savedBaseline?.version).toBe(3);
+  });
+});
+
+describe("snap commit honesty (M-9/M-10)", () => {
+  it("keeps a snap that restores the baseline clean", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(
+      async (coordinates: CoordinatePair[]): Promise<SnappedPath> => ({
+        polyline: { type: "LineString", coordinates },
+        distanceMeters: 100,
+        snapped: true,
+        warning: null,
+      }),
+    );
+    bindSnapFetcher(fetcher);
+
+    usePlottingStore.getState().addStop([122.5, 10.6], "A");
+    usePlottingStore.getState().addStop([122.51, 10.61], "B");
+    await vi.advanceTimersByTimeAsync(SNAP_DEBOUNCE_MS);
+    expect(usePlottingStore.getState().polyline).not.toBeNull();
+
+    // The committed value is the baseline; another snapshot of the same value
+    // must not turn Save on.
+    usePlottingStore.getState().captureSavedBaseline(3);
+    usePlottingStore.getState().requestSnapPreview();
+    await vi.advanceTimersByTimeAsync(SNAP_DEBOUNCE_MS);
+
+    expect(usePlottingStore.getState().draftDirty).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it("cancels a pending snap when setStops replaces the draft", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(
+      async (coordinates: CoordinatePair[]): Promise<SnappedPath> => ({
+        polyline: { type: "LineString", coordinates },
+        distanceMeters: 100,
+        snapped: true,
+        warning: null,
+      }),
+    );
+    bindSnapFetcher(fetcher);
+
+    usePlottingStore.getState().addStop([122.5, 10.6], "A");
+    usePlottingStore.getState().addStop([122.51, 10.61], "B");
+
+    // Load Latest / a draft restore replaces the stops before the debounce
+    // fires; the pending request belongs to the old draft and must not run.
+    const replacement: GeoLineString = {
+      type: "LineString",
+      coordinates: [
+        [122.6, 10.7],
+        [122.61, 10.71],
+      ],
+    };
+    usePlottingStore.getState().setStops(
+      [
+        {
+          id: "n1",
+          name: "New A",
+          type: "waiting_area",
+          location: [122.6, 10.7],
+        },
+        {
+          id: "n2",
+          name: "New B",
+          type: "waiting_area",
+          location: [122.61, 10.71],
+        },
+      ],
+      replacement,
+    );
+    await vi.advanceTimersByTimeAsync(SNAP_DEBOUNCE_MS + 100);
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(usePlottingStore.getState().polyline).toEqual(replacement);
+    expect(usePlottingStore.getState().stops.map((stop) => stop.id)).toEqual([
+      "n1",
+      "n2",
+    ]);
+    vi.useRealTimers();
+  });
+});
+
+describe("route visits (L-18)", () => {
+  it("advances on every open and reset, so A to B to A is a new visit", () => {
+    const start = usePlottingStore.getState().routeVisit;
+    usePlottingStore.getState().openRoute("route-a");
+    expect(usePlottingStore.getState().routeVisit).toBe(start + 1);
+    usePlottingStore.getState().openRoute("route-b");
+    usePlottingStore.getState().openRoute("route-a");
+    expect(usePlottingStore.getState().routeVisit).toBe(start + 3);
+    usePlottingStore.getState().reset();
+    expect(usePlottingStore.getState().routeVisit).toBe(start + 4);
+  });
+});
+
+describe("rewired chain and the clean predicate (M-13)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    usePlottingStore.getState().reset();
+  });
+
+  afterEach(() => {
+    cancelPendingSnap();
+    bindSnapFetcher(null);
+    usePlottingStore.getState().reset();
+    vi.useRealTimers();
+  });
+
+  it("keeps Save available when a rewire never re-snaps and the edit is undone", async () => {
+    const fetcher = vi.fn(
+      async (coordinates: CoordinatePair[]): Promise<SnappedPath> => ({
+        polyline: { type: "LineString", coordinates },
+        distanceMeters: 100,
+        snapped: true,
+        warning: null,
+      }),
+    );
+    bindSnapFetcher(fetcher);
+    const { addStop, setStopLinks, updateStop, undo } =
+      usePlottingStore.getState();
+    addStop([122.5, 10.6], "A");
+    addStop([122.51, 10.61], "B");
+    addStop([122.52, 10.62], "C");
+    await vi.advanceTimersByTimeAsync(SNAP_DEBOUNCE_MS);
+    usePlottingStore.getState().captureSavedBaseline(3);
+    expect(usePlottingStore.getState().draftDirty).toBe(false);
+
+    // The rewire's re-snap never lands (no token / upstream down): the old
+    // committed road path is kept on purpose while the association is nulled.
+    bindSnapFetcher(null);
+    const b = usePlottingStore.getState().stops[1];
+    setStopLinks(b.id, { from: null });
+    await vi.advanceTimersByTimeAsync(SNAP_DEBOUNCE_MS);
+    expect(usePlottingStore.getState().polyline).not.toBeNull();
+    expect(usePlottingStore.getState().pathStopIds).toBeNull();
+
+    // An unrelated edit, undone, brings the stop values and the old path back
+    // to the baseline value — but the chain no longer matches that path, so the
+    // draft must stay dirty and Save must stay available.
+    updateStop(usePlottingStore.getState().stops[0].id, { name: "Depot" });
+    undo();
+    expect(usePlottingStore.getState().pathStopIds).toBeNull();
+    expect(usePlottingStore.getState().draftDirty).toBe(true);
+  });
+});
+
+describe("adding a place as a stop (L-6)", () => {
+  const HIT = {
+    id: "poi-1",
+    name: "Iloilo Market",
+    description: "Stall 12",
+    location: [122.56, 10.69] as [number, number],
+  };
+
+  function openHit() {
+    usePlottingStore.getState().setSearchActive(true);
+    usePlottingStore.getState().setPoiSelection(HIT as never);
+  }
+
+  it("refuses the add for an Account that may not edit routes", () => {
+    usePlottingStore.getState().setEditAllowed(false);
+    openHit();
+    usePlottingStore.getState().addPoiAsStop("waiting_area");
+
+    expect(usePlottingStore.getState().stops).toHaveLength(0);
+    // The session the Account is browsing stays open: nothing happened.
+    expect(usePlottingStore.getState().searchActive).toBe(true);
+    expect(usePlottingStore.getState().poiSelection).not.toBeNull();
+    usePlottingStore.getState().setEditAllowed(true);
+  });
+
+  it("adds the stop once the Account may edit", () => {
+    openHit();
+    usePlottingStore.getState().addPoiAsStop("waiting_area");
+
+    const state = usePlottingStore.getState();
+    expect(state.stops).toHaveLength(1);
+    expect(state.stops[0].name).toBe("Iloilo Market");
+    expect(state.searchActive).toBe(false);
   });
 });

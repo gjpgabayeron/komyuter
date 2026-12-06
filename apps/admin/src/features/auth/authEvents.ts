@@ -76,6 +76,7 @@ export function classifyAuthFailure(
 const sessionExpired = createBus();
 const accessRevoked = createBus();
 const passwordChangeRequired = createBus();
+const permissionChanged = createBus();
 
 /**
  * Subscribe to session-expiry events. Returns an unsubscribe function.
@@ -101,4 +102,16 @@ export const onPasswordChangeRequired = passwordChangeRequired.subscribe;
 
 export function emitPasswordChangeRequired(): void {
   passwordChangeRequired.emit();
+}
+
+/**
+ * Subscribe to "the server refused a write for lack of Permission" events.
+ * This is not a session ending: the token is still valid, but the cached
+ * identity may be stale (a Role change made elsewhere), so the AuthProvider
+ * re-reads `/me` when it hears this (S6).
+ */
+export const onPermissionChanged = permissionChanged.subscribe;
+
+export function emitPermissionChanged(): void {
+  permissionChanged.emit();
 }

@@ -98,6 +98,7 @@ describe("Attribution on detours, restrictions and fare configs (ADR-0025)", () 
       detour_polyline: { type: "LineString", coordinates: [A, MID, B] },
       additional_distance_meters: 400,
       commuter_instruction: "Take the diversion",
+      base_version: 1,
       ...extra,
     };
   }
@@ -127,7 +128,10 @@ describe("Attribution on detours, restrictions and fare configs (ADR-0025)", () 
       method: "PUT",
       url: `/api/admin/detours/${detourId}`,
       headers: auth(plotterToken),
-      payload: { label: "Renamed diversion" },
+      payload: {
+        label: "Renamed diversion",
+        base_version: created.json().data.direction_version,
+      },
     });
     expect(updated.statusCode).toBe(200);
     expect(updated.json().data.created_by).toEqual({
@@ -177,7 +181,7 @@ describe("Attribution on detours, restrictions and fare configs (ADR-0025)", () 
       url: `/api/admin/detours/${before.detour_id}`,
       headers: auth(plotterToken),
       // No detour field and no detour_stops: nothing to write.
-      payload: {},
+      payload: { base_version: before.direction_version },
     });
     expect(updated.statusCode).toBe(200);
     expect(updated.json().data.created_by).toEqual(before.created_by);
@@ -258,6 +262,7 @@ describe("Attribution on detours, restrictions and fare configs (ADR-0025)", () 
         from_coord_index: 0,
         to_coord_index: 1,
         kind: "no_loading",
+        base_version: 1,
       },
     });
     expect(created.statusCode).toBe(201);
@@ -275,7 +280,10 @@ describe("Attribution on detours, restrictions and fare configs (ADR-0025)", () 
       method: "PUT",
       url: `/api/admin/restrictions/${restrictionId}`,
       headers: auth(plotterToken),
-      payload: { kind: "both" },
+      payload: {
+        kind: "both",
+        base_version: created.json().data.direction_version,
+      },
     });
     expect(updated.statusCode).toBe(200);
     expect(updated.json().data.created_by).toEqual({
@@ -420,6 +428,7 @@ describe("Attribution on detours, restrictions and fare configs (ADR-0025)", () 
         from_coord_index: 0,
         to_coord_index: 1,
         kind: "no_loading",
+        base_version: 2,
       },
     });
 

@@ -166,8 +166,22 @@ _Avoid_: Version (unqualified), deploy
 
 **Direction Version**:
 The stamp a Direction carries for optimistic concurrency: the save path refuses a write whose base is
-stale. It answers "is my edit based on what I read?", never "what is published?".
+stale. It answers "is my edit based on what I read?", never "what is published?". One stamp governs
+the Direction's base content **and** the Detours and Restrictions placed against that base: each of
+those writes compare-and-swaps it, because their positions refer to the base polyline.
 _Avoid_: Dataset Version, revision
+
+**Save Cycle**:
+One Save action over the open Route — its Detour, Restriction, plotted Direction and Route details,
+committed in that order under a single lock. One cycle runs at a time, no edit is accepted while it
+runs, and a cycle that outlives its timeout ends with an unknown outcome rather than a guessed one.
+_Avoid_: Save batch, autosave, sync
+
+**Draft Ownership**:
+The Account and the exact Route-and-Direction slot a stored Draft belongs to. A Draft is offered only
+to the Account that wrote it, on that slot; switching Routes never transfers it, overwrites another
+slot, or discards the outgoing Route's last edits.
+_Avoid_: Draft key, autosave slot
 
 **Route Version**:
 The stamp a Route carries for optimistic concurrency, covering its descriptive fields: name, short

@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { usePlottingStore } from "@/lib/plottingStore";
+import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
 import { STOP_TYPE_LABELS } from "@/features/routes/stopLabels";
 import { getStopShape } from "@/lib/stopShapes";
 import { SHAPE_CLASS } from "./constants";
@@ -34,6 +35,7 @@ const OTHER_STOP_TYPES: StopType[] = ["terminal", "major_stop"];
  */
 export function PoiPopup() {
   const hit = usePlottingStore((s) => s.poiSelection);
+  const readOnly = useWorkspaceAccess().readOnly;
   const selection = usePlottingStore((s) => s.selection);
   const stops = usePlottingStore((s) => s.stops);
   const dismissPoiSelection = usePlottingStore((s) => s.dismissPoiSelection);
@@ -87,49 +89,61 @@ export function PoiPopup() {
             any surface that wants it later. */}
         {/* Split control: the common placement is one click on the main half;
             the other types sit behind a caret that is only as wide as its icon. */}
-        <div className="flex overflow-hidden rounded-sm">
-          <button
-            type="button"
-            onClick={() => addPoiAsStop("waiting_area")}
-            className="bg-primary text-primary-foreground flex flex-1 items-center justify-center gap-1 px-2 py-1.5 text-xs font-semibold"
-          >
-            <Plus className="size-3.5" aria-hidden />
-            Add as Waiting Area
-          </button>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              aria-label="Add as a different stop type"
-              className="bg-primary text-primary-foreground flex shrink-0 items-center justify-center border-l border-white/25 px-1.5 py-1.5"
+        {/* P1: a read-only Account can search places but cannot add one; the
+            plotting store would otherwise create a phantom stop it cannot save. */}
+        {readOnly ? (
+          <p className="text-muted-foreground text-xs">
+            Read-only access — adding stops needs route editing.
+          </p>
+        ) : (
+          <div className="flex overflow-hidden rounded-sm">
+            <button
+              type="button"
+              onClick={() => addPoiAsStop("waiting_area")}
+              className="bg-primary text-primary-foreground flex flex-1 items-center justify-center gap-1 px-2 py-1.5 text-xs font-semibold"
             >
-              <ChevronDown className="size-3.5" aria-hidden />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-40">
-              {OTHER_STOP_TYPES.map((type) => {
-                const shape = getStopShape(type);
-                return (
-                  <DropdownMenuItem
-                    key={type}
-                    onClick={() => addPoiAsStop(type)}
-                    className="text-xs"
-                  >
-                    <span
-                      aria-hidden
-                      className={["size-2", SHAPE_CLASS[shape.shape]].join(" ")}
-                      style={{ backgroundColor: shape.color }}
-                    />
-                    {STOP_TYPE_LABELS[type]}
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+              <Plus className="size-3.5" aria-hidden />
+              Add as Waiting Area
+            </button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label="Add as a different stop type"
+                className="bg-primary text-primary-foreground flex shrink-0 items-center justify-center border-l border-white/25 px-1.5 py-1.5"
+              >
+                <ChevronDown className="size-3.5" aria-hidden />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-40">
+                {OTHER_STOP_TYPES.map((type) => {
+                  const shape = getStopShape(type);
+                  return (
+                    <DropdownMenuItem
+                      key={type}
+                      onClick={() => addPoiAsStop(type)}
+                      className="text-xs"
+                    >
+                      <span
+                        aria-hidden
+                        className={["size-2", SHAPE_CLASS[shape.shape]].join(
+                          " ",
+                        )}
+                        style={{ backgroundColor: shape.color }}
+                      />
+                      {STOP_TYPE_LABELS[type]}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
 
-        <p className="text-muted-foreground text-[11px] leading-tight">
-          {anchorStopId === null
-            ? "Appends to the end of the stop list."
-            : "Inserts after the selected stop."}
-        </p>
+        {!readOnly && (
+          <p className="text-muted-foreground text-[11px] leading-tight">
+            {anchorStopId === null
+              ? "Appends to the end of the stop list."
+              : "Inserts after the selected stop."}
+          </p>
+        )}
       </div>
     </Popup>
   );

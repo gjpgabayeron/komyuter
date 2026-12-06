@@ -17,7 +17,8 @@ import {
 import { useAuth } from "@/features/auth/auth";
 import { CHANGE_PASSWORD_PATH } from "@/features/auth/forcedPasswordChange";
 import { getDisplayName, getInitials } from "@/features/auth/session";
-import { getSectionByPath } from "@/lib/sections";
+import { getSectionByPath, canSeeSection } from "@/lib/sections";
+import { useCapabilities } from "@/features/auth/useCapabilities";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { useRouteQuery } from "@/features/routes/useRouteQueries";
 import { getWorkspaceBridge } from "@/lib/workspaceBridge";
@@ -35,15 +36,19 @@ export function Header() {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
+  const capabilities = useCapabilities();
   const section = getSectionByPath(pathname);
+  const sectionVisible =
+    section !== undefined && canSeeSection(section, capabilities);
 
   // Breadcrumb: the plotting page reflects the route being edited or focused.
   const routeId = usePlottingStore((s) => s.routeId);
   const focusedRouteId = usePlottingStore((s) => s.focusedRouteId);
   const displayRouteId = routeId ?? focusedRouteId;
   const routeQuery = useRouteQuery(displayRouteId);
-  const title =
-    section?.id === "routes"
+  const title = !sectionVisible
+    ? "Not found"
+    : section?.id === "routes"
       ? displayRouteId !== null
         ? `Route › ${routeQuery.data?.name ?? "…"}`
         : "Route"
