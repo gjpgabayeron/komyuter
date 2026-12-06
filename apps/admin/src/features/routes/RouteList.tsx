@@ -6,17 +6,8 @@ import {
   Search,
   SlidersHorizontal,
 } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { RouteDeleteDialog } from "./RouteDeleteDialog";
 import { Switch } from "@/components/ui/switch";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -146,8 +137,8 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
     usePlottingStore.getState().openRoute(selected.route_id);
   };
 
-  const confirmDelete = async () => {
-    if (!deleteTarget) return;
+  const confirmDelete = async (): Promise<boolean> => {
+    if (!deleteTarget) return false;
     try {
       await deleteMutation.mutateAsync({
         routeId: deleteTarget.route_id,
@@ -156,10 +147,11 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
       if (deleteTarget.route_id === routeId) {
         usePlottingStore.getState().openRoute(null);
       }
+      // L-5: only a delete the server confirmed closes the plate.
+      return true;
     } catch {
-      // Error toast handled by the mutation.
-    } finally {
-      setDeleteTarget(null);
+      // Error toast handled by the mutation; the plate keeps the row in view.
+      return false;
     }
   };
 
@@ -798,31 +790,12 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
         </nav>
       )}
 
-      <AlertDialog
+      <RouteDeleteDialog
         open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-      >
-        <AlertDialogContent className="sm:max-w-sm">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete route?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This permanently deletes “{deleteTarget?.name}” and its plotted
-              stops from the database. This action can’t be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => void confirmDelete()}
-              disabled={deleteMutation.isPending}
-            >
-              {deleteMutation.isPending ? "Deleting…" : "Delete"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        routeName={deleteTarget?.name ?? ""}
+        onConfirm={confirmDelete}
+        onClose={() => setDeleteTarget(null)}
+      />
     </>
   );
 }

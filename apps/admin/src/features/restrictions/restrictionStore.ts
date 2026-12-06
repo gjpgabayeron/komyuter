@@ -78,10 +78,13 @@ export const useRestrictionStore = create<RestrictionEditorState>(
     editing: false,
     saving: false,
 
+    // L-15: entering or leaving an editor is not the end of a write. A range
+    // whose save is in flight still owns the request gates until it settles,
+    // so the transition carries `saving` instead of clearing it.
     enter: (detourId = null) =>
-      set({ ...IDLE, detourId, editing: true, saving: false }),
+      set({ ...IDLE, detourId, editing: true, saving: get().saving }),
 
-    exit: () => set({ ...IDLE, editing: false, saving: false }),
+    exit: () => set({ ...IDLE, editing: false, saving: get().saving }),
 
     startNew: () =>
       set({

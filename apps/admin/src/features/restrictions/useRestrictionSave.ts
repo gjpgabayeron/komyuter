@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { ApiError } from "@/lib/api";
 import {
@@ -33,13 +33,18 @@ export function useRestrictionSave() {
 
   const createMutation = useCreateRestrictionMutation(directionId ?? "");
   const updateMutation = useUpdateRestrictionMutation(directionId ?? "");
-  const saving = createMutation.isPending || updateMutation.isPending;
+  // L-16: the observers below belong to the live Direction, so a switch would
+  // report "not pending" while the write it started is still in flight. The
+  // write itself holds the gate until it settles.
+  const [writes, setWrites] = useState(0);
+  const saving =
+    createMutation.isPending || updateMutation.isPending || writes > 0;
 
   useEffect(() => {
     setSaving(saving);
   }, [saving, setSaving]);
 
-  const saveRestriction = async (
+  const runRestrictionSave = async (
     baseVersion: number,
   ): Promise<RestrictionSaveOutcome> => {
     if (!editing || !dirty) return { ok: true, directionVersion: baseVersion };
@@ -123,6 +128,15 @@ export function useRestrictionSave() {
       }
       return { ok: false };
     }
+  };
+
+  const saveRestriction = (
+    baseVersion: number,
+  ): Promise<RestrictionSaveOutcome> => {
+    setWrites((count) => count + 1);
+    return runRestrictionSave(baseVersion).finally(() =>
+      setWrites((count) => count - 1),
+    );
   };
 
   return { saveRestriction };

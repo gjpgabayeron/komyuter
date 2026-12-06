@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { UpdateDetourPayload } from "@/features/routes/routesApi";
 import {
@@ -51,7 +51,12 @@ export function useDetourSave() {
   const createMutation = useCreateDetourMutation(directionId ?? "");
   const updateMutation = useUpdateDetourMutation(directionId ?? "");
   const queryClient = useQueryClient();
-  const saving = createMutation.isPending || updateMutation.isPending;
+  // L-16: these observers are keyed by the live Direction. A switch would read
+  // them as "not pending" while the write they started is still in flight, so
+  // the write holds the gate itself until it settles.
+  const [writes, setWrites] = useState(0);
+  const saving =
+    createMutation.isPending || updateMutation.isPending || writes > 0;
 
   useEffect(() => {
     useDetourStore.getState().setSaving(saving);
@@ -154,6 +159,20 @@ export function useDetourSave() {
   };
 
   const saveDetour = async (
+    baseVersion: number,
+  ): Promise<DetourSaveOutcome> => {
+    if (!open || !target || !touched) {
+      return { ok: true, directionVersion: baseVersion };
+    }
+    setWrites((count) => count + 1);
+    try {
+      return await runDetourSave(baseVersion);
+    } finally {
+      setWrites((count) => count - 1);
+    }
+  };
+
+  const runDetourSave = async (
     baseVersion: number,
   ): Promise<DetourSaveOutcome> => {
     if (!open || !target || !touched) {
