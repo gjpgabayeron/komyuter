@@ -8,6 +8,7 @@ import {
   screen,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { useState } from "react";
 import { AuthProvider, useAuth } from "@/features/auth/auth";
 import {
   ApiError,
@@ -71,6 +72,7 @@ async function flush(): Promise<void> {
 
 function Probe(): ReactNode {
   const auth = useAuth();
+  const [outcome, setOutcome] = useState("");
   return (
     <div
       data-testid="auth-probe"
@@ -79,6 +81,7 @@ function Probe(): ReactNode {
       data-user={auth.user?.id ?? ""}
       data-expired={String(auth.sessionExpired)}
       data-revoked={String(auth.accessRevoked)}
+      data-outcome={outcome}
     >
       <button
         data-testid="sign-in"
@@ -94,7 +97,8 @@ function Probe(): ReactNode {
         onClick={() => {
           void auth
             .changeOwnPassword("old-password", "new-password")
-            .catch(() => {});
+            .then((next) => setOutcome(next.status))
+            .catch(() => setOutcome("error"));
         }}
       >
         Change password
@@ -228,7 +232,7 @@ describe("Session lifecycle hardening (S2, S4, S7)", () => {
     fireEvent.click(screen.getByTestId("sign-out"));
     await flush();
 
-    change.resolve(mocks.userB);
+    change.resolve({ status: "changed", user: mocks.userB });
     await flush();
 
     expect(localStorage.getItem("komyuter.admin.token")).toBeNull();
@@ -236,6 +240,59 @@ describe("Session lifecycle hardening (S2, S4, S7)", () => {
       "unauthenticated",
     );
     expect(screen.getByTestId("auth-probe").dataset.user).toBe("");
+  });
+});
+
+describe("Password change handover (M-16)", () => {
+  it("keeps the session when the identity read after the change failed", async () => {
+    setStoredToken("token-1");
+    mocks.me.mockResolvedValue(mocks.userA);
+    mocks.changePassword.mockResolvedValue({ status: "changed-unread" });
+
+    renderAuth();
+    await flush();
+    fireEvent.click(screen.getByTestId("change-password"));
+    await flush();
+
+    const probe = screen.getByTestId("auth-probe");
+    expect(probe.dataset.outcome).toBe("changed-unread");
+    expect(probe.dataset.status).toBe("authenticated");
+    expect(probe.dataset.user).toBe("user-a");
+  });
+
+  it("does not claim a superseded change in this tab", async () => {
+    setStoredToken("token-1");
+    mocks.me.mockResolvedValue(mocks.userA);
+    mocks.changePassword.mockResolvedValue({ status: "superseded" });
+
+    renderAuth();
+    await flush();
+    fireEvent.click(screen.getByTestId("change-password"));
+    await flush();
+
+    const probe = screen.getByTestId("auth-probe");
+    expect(probe.dataset.outcome).toBe("superseded");
+    // The identity this tab holds came from the session it already had; the
+    // superseded answer must not be mistaken for this tab's success.
+    expect(probe.dataset.user).toBe("user-a");
+  });
+
+  it("adopts the identity a completed change answers", async () => {
+    setStoredToken("token-1");
+    mocks.me.mockResolvedValue(mocks.userA);
+    mocks.changePassword.mockResolvedValue({
+      status: "changed",
+      user: mocks.userB,
+    });
+
+    renderAuth();
+    await flush();
+    fireEvent.click(screen.getByTestId("change-password"));
+    await flush();
+
+    const probe = screen.getByTestId("auth-probe");
+    expect(probe.dataset.outcome).toBe("changed");
+    expect(probe.dataset.user).toBe("user-b");
   });
 });
 

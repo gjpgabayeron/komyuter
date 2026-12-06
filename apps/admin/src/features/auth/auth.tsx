@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from "react";
 import {
   type AuthUser,
+  type PasswordChangeOutcome,
   changePassword,
   login,
   logout,
@@ -61,7 +62,7 @@ export interface AuthContextValue {
   changeOwnPassword: (
     currentPassword: string,
     newPassword: string,
-  ) => Promise<void>;
+  ) => Promise<PasswordChangeOutcome>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -276,7 +277,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const changeOwnPassword = useCallback(
-    async (currentPassword: string, newPassword: string) => {
+    async (
+      currentPassword: string,
+      newPassword: string,
+    ): Promise<PasswordChangeOutcome> => {
       // The action stores the session it answers with before this resolves, so
       // the identity read here is made with a live token. If the session ended
       // while the request was in flight the token is not stored at all (RA-36).
@@ -284,10 +288,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // old session must not land after the fresh user and restore
       // `mustChangePassword`, or end the session on the old token's 401.
       const epoch = ++epochRef.current;
-      const next = await changePassword(currentPassword, newPassword, () => {
+      const result = await changePassword(currentPassword, newPassword, () => {
         return epoch === epochRef.current;
       });
-      if (next && epoch === epochRef.current) setUser(next);
+      if (result.status === "changed" && epoch === epochRef.current) {
+        setUser(result.user);
+      }
+      return result;
     },
     [],
   );

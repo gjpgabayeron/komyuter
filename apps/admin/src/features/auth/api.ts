@@ -117,6 +117,22 @@ export async function me(): Promise<AuthUser | null> {
 }
 
 /**
+ * The three honest outcomes of replacing one's own password (M-16).
+ *
+ * `changed-unread` exists because the password really did change: the rotated
+ * token was adopted, but the identity read that follows it did not answer. That
+ * is not a failure and must not be reported as one — the form would ask for a
+ * current password that no longer exists.
+ *
+ * `superseded` means another session took the tab over while the request was in
+ * flight, so this tab must not adopt the answer or claim the success.
+ */
+export type PasswordChangeOutcome =
+  | { status: "changed"; user: AuthUser }
+  | { status: "changed-unread" }
+  | { status: "superseded" };
+
+/**
  * Replaces the Account's own password, then re-reads the identity.
  *
  * Replacing the password ends every session the Account holds at the identity
@@ -128,20 +144,22 @@ export async function changePassword(
   currentPassword: string,
   newPassword: string,
   isCurrent?: () => boolean,
-): Promise<AuthUser | null> {
+): Promise<PasswordChangeOutcome> {
   const { data } = await api.post<ChangePasswordResponse>(
     "/api/auth/password",
     { currentPassword, newPassword },
   );
   // The session may have ended while the request was in flight; storing the
   // fresh token after that would resurrect a dead session (RA-36).
-  if (isCurrent && !isCurrent()) return null;
+  if (isCurrent && !isCurrent()) return { status: "superseded" };
   setStoredToken(data.access_token);
-  const currentUser = await me();
-  if (!currentUser) {
-    throw new Error(
-      "The password changed but the session could not be restored",
-    );
+  let currentUser: AuthUser | null;
+  try {
+    currentUser = await me();
+  } catch {
+    // The change itself is committed; only the identity read failed.
+    return { status: "changed-unread" };
   }
-  return currentUser;
+  if (!currentUser) return { status: "changed-unread" };
+  return { status: "changed", user: currentUser };
 }
