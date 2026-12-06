@@ -1,0 +1,280 @@
+# Admin state-machine fix tracker
+
+**Created:** 2026-12-06
+**Baseline:** `fix/admin-state-machine` at `35f00a7` (`fix(admin): clear a late detour save's own draft`)
+**Source audit:** the read-only state-machine audit delivered in chat on 2026-12-06, reconciled against
+`docs/audits/2026-12-05-admin-state-machines-reaudit-2.md` and
+`docs/audits/2026-12-06-admin-state-machines-fix-verification.md`.
+**Verified baseline:** `corepack pnpm --filter admin test` → 76 files / 713 tests, exit 0.
+**Current state:** tracker only. No source, test or configuration file has been changed.
+
+This document is the working record for the fix pass. The earlier documents stay authoritative for
+what was already fixed and why; this one tracks what is still open, including the test-integrity gaps
+that the green suite hides.
+
+---
+
+## 0. How to use this doc
+
+### Status legend
+
+| Mark | Meaning                                        |
+| ---- | ---------------------------------------------- |
+| ☐    | Open — not started                             |
+| ◐    | In progress or partially fixed                 |
+| ☑    | Fixed and verified                             |
+| ⊘    | Dropped — with a reason recorded below         |
+| ⏸    | Deferred — decision recorded, not in this pass |
+
+### Definition of done (per finding)
+
+A finding is `☑` only when all of these hold:
+
+1. The behaviour is fixed at the source of the state machine, not at a caller that happens to avoid it.
+2. Its test (column **Test**) exists, fails before the fix and passes after. If a test is genuinely
+   infeasible, the reason is written in **Notes** and a manual reproduction is recorded instead.
+3. The admin gates are green: `test`, `typecheck`, root `lint`, `format:check`.
+4. Any touched server or shared package passes its own gates (server integration needs the local stack).
+5. This document is updated in the same commit as the fix.
+6. No unrelated behaviour changes ride along. If a fix necessarily changes a contract, the contract
+   document (`docs/ADMIN.md`, an ADR, or the roadmap) is updated in the same commit.
+
+### Gate commands
+
+```powershell
+corepack pnpm --filter admin test
+corepack pnpm --filter admin typecheck
+corepack pnpm lint
+corepack pnpm format:check
+```
+
+Add `corepack pnpm --filter server test`, `corepack pnpm --filter @komyuter/shared test`, or
+`node --test deploy/pre-deploy.test.mjs` only when the change reaches those packages. pnpm runs through
+`corepack` so the pinned version is honoured.
+
+### Severity definitions used here
+
+- **High** — silent data loss or corruption, a write against the wrong entity, or a state the operator
+  cannot leave without reloading.
+- **Medium** — wrong state or lost work with a plausible trigger, a write based on stale data, or a
+  contract the UI advertises but does not keep.
+- **Low** — cosmetic, very narrow, defence-in-depth, or a future hazard.
+
+Severity is the audit's calibrated severity; do not re-litigate it while fixing. If a fix reveals a
+larger problem, add a new row rather than silently widening the scope.
+
+---
+
+## 1. Board
+
+| Bucket | Count | Open |
+| ------ | ----: | ---: |
+| High   |     2 |    2 |
+| Medium |    16 |   16 |
+| Low    |    26 |   26 |
+| Test   |    22 |   22 |
+
+Test count = 6 inherited gaps (T3, T4, T6, T7, T9, T10) + 16 new requirements (T11–T26).
+
+---
+
+## 2. High
+
+### H-A · A metadata conflict is “resolved” by re-sending the whole stale row
+
+- **Severity:** High (silent overwrite of a colleague's field)
+- **Evidence:** `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx:1474-1491`
+  (PUT of all five metadata fields with `base_version`), `1534-1555` (409 catch records
+  `metaVersionRef.current = error.currentVersion` and refetches), `isRouteMetaDirty(meta, current)`
+  compared against the refetched row. `docs/adr/0020-concurrent-plotting-safety.md:47` requires
+  field-by-field metadata resolution; the direction half does it at `Provider:638-641`.
+- **Trigger:** two admins edit disjoint metadata fields (one `name`, the other `color`). The second
+  gets `409 VERSION_CONFLICT`, follows the notice's “adjust and save again”, and saves.
+- **Consequence:** the retry PUTs the full stale row at the winner's version. The colleague's `color`
+  differs from this admin's stale copy, so it is included and overwritten. No second conflict is
+  possible because the version now matches. The conflict copy advertises the destructive path.
+- **Fix direction:** send only fields changed relative to the base snapshot (preferred if the server
+  schema accepts a partial metadata patch), or refetch and re-apply the local diff before re-sending,
+  or resolve metadata field by field like directions. Decide against the actual PUT schema before
+  coding; record the choice in **Notes**.
+- **Test:** T11 — two versions with disjoint field changes; assert the second PUT neither contains nor
+  overwrites the colleague's field, and that the local field lands.
+- **Status:** ☐ · **Commit:** — · **Notes:** design choice pending (see §7).
+
+### H-B · A late “Search this area” answer resurrects a dead session as a stuck plate
+
+- **Severity:** High (unexitable UI state; availability, not data loss)
+- **Evidence:** `apps/admin/src/features/routes/PoiSearchBar.tsx:157-167` (early return before the
+  sequence bump at `170`), `261-300` (`runAreaSearch` commits on seq, controller never aborted),
+  `303-309` / `317-322` (exit/clear do not bump the seq). `SearchResultsPanel.tsx:115-128` writes the
+  snapshot during render; `182-184` applies `pointer-events-none` / `aria-hidden`; the `[searchActive]`
+  closing timer never re-runs because `searchActive` stayed `false`.
+- **Trigger:** start an area search → press Esc or clear before the response → response arrives.
+- **Consequence:** `setPoiSearch` and `setPoiCandidates` run with no session. The panel re-renders as a
+  ghost results plate over the properties column, ignores Esc and row clicks, and cannot be dismissed
+  except by starting a new ≥3-character search or reloading. Pins are also added for a dead search.
+- **Fix direction:** a session epoch bumped by every session end (exit, clear, new query, new area
+  search) and checked before committing; abort the controller on exit/unmount; derive the plate from
+  `searchActive` rather than row count alone.
+- **Test:** T12 — deferred area-search promise, exit, resolve; assert no search state/candidates and
+  no panel.
+- **Status:** ☐ · **Commit:** — · **Notes:** the subagent's “still interactive” claim was wrong; the
+  defect is the ghost plate, not live controls.
+
+---
+
+## 3. Medium
+
+| ID   | Finding                                                                                       | Evidence                                                                                         | Fix direction                                                                                        | Test | Status |
+| ---- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ---- | ------ |
+| M-1  | Detour save failure writes to whichever editor is open                                        | `useDetourSave.ts:178-195, 221-231`; `RouteHeader.tsx:290-347, 349-355`                          | Gate `setDeleted` / `setLastError` on a `sameSession` captured before the request                    | T13  | ☐      |
+| M-2  | Edit save clears the per-detour draft even when a newer session reopened the same detour      | `useDetourSave.ts:65-76`                                                                         | Gate the per-detour clear on `sameSession` (or key drafts by session)                                | T14  | ☐      |
+| M-3  | Failed sign-in clears another tab's fresh token                                               | `features/auth/auth.tsx:227, 236`                                                                | Clear only when the stored token equals the token the attempt started with                           | T15  | ☐      |
+| M-4  | Login transport failure enters `unreachable` with no session to resume                        | `auth.tsx:231-235`; `features/auth/api.ts:61-70`; `BackendUnreachable.tsx:31-34`                 | Enter `unreachable` only when a token exists; otherwise stay unauthenticated and show the form error | T16  | ☐      |
+| M-5  | Leaving mid-save makes Save silently inert                                                    | `plottingStore.ts:884-930`; `Provider:229, 1363, 1564-1567`                                      | Keep an externally visible in-flight flag or refuse the leave; scope the `finally` to its batch      | T19  | ☐      |
+| M-6  | Restriction draft persists only on unmount/direction change, so refresh loses the typed range | `pages/RouteWorkspace.tsx:125-142` (only writer); contrast `DetourGroup.tsx:150-165`             | Mirror on every change (debounced), like the detour draft writer                                     | T17  | ☐      |
+| M-7  | Same-route restore ignores dirty; the offer list is a stale snapshot                          | `Provider:390-414, 518-523, 550-572`; `StatusBar.tsx:170-175`                                    | Confirm same-route restore over dirty; refresh offers on dirty transitions                           | T18  | ☐      |
+| M-8  | A clean detail-seeded draft is never refreshed                                                | `RouteList.tsx:143-169`                                                                          | Re-seed when clean and the server ids/version differ; keep local edits when dirty                    | T23  | ☐      |
+| M-9  | Snap commit marks a net-zero draft dirty                                                      | `plottingStore.ts:638-641`                                                                       | `draftDirty: !draftMatchesBaseline(...)`                                                             | T20  | ☐      |
+| M-10 | `setStops` / `loadLatest` do not invalidate the pending snap                                  | `plottingStore.ts:1332-1346`; `Provider:1107-1175`                                               | `cancelPendingSnap()` and bump `snapGeneration` in both                                              | T20  | ☐      |
+| M-11 | Restore adoption has no route-visit or dirty guard; a cancelled confirm can fire much later   | `Provider:536-548, 561-569, 575-583`; contrast `applyMerged` at `623-635`                        | Capture `routeEpoch` at request, re-check on apply, require clean, clear the ref on cancel           | T18  | ☐      |
+| M-12 | History is unbounded and localStorage writes are unguarded                                    | `plottingHistory.ts:44-46, 119-124`; `Provider:473-484`; `draft.ts:210-217`                      | Cap history, try/catch `setItem`, delete expired slots                                               | T21  | ☐      |
+| M-13 | “Clean” ignores the connection chain, so a rewire can be stranded                             | `plottingStore.ts:187-223, 992`; `Provider:1177-1180`                                            | Include `pathStopIds`/connections in the clean test                                                  | T22  | ☐      |
+| M-14 | Fare edits have no read precondition (M27 is only the diff payload)                           | `FareConfigForm.tsx:233-262`; `apps/server/src/api/fare-configs.ts:162-225`; `schema.ts:111-157` | Version column + expected-version predicate; client sends it                                         | T26  | ☐ ⏸    |
+| M-15 | Account status writes against the row captured when the dialog opened                         | `AccountTable.tsx:187`; `AccountStatusDialog.tsx:36-46`                                          | Re-derive at confirm or send the expected current state and refuse on mismatch                       | T24  | ☐      |
+| M-16 | A successful password change can be reported as a failure; a superseded result is swallowed   | `features/auth/api.ts` (`changePassword`); `auth.tsx:271-286`; `ChangePassword.tsx:53-61`        | Adopt the rotated token before `/me`, distinguish changed-but-`/me`-failed from superseded           | T25  | ☐      |
+
+M-14 is marked `⏸` because it needs a schema migration and a server change; keep it in this tracker but
+do not smuggle it into the SPA batch.
+
+---
+
+## 4. Low
+
+| ID   | Area               | Finding                                                                                                   | Evidence                                                                    | Test candidate                             | Status |
+| ---- | ------------------ | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------ | ------ |
+| L-1  | Camera queue       | Lower-priority queued move is dropped; callers clear pending before scheduling                            | `cameraQueue.ts:25-48, 43`; `RouteFitter.tsx:38/52`; `PoiFocuser.tsx:53/55` | `cameraQueue.test.ts`                      | ☐      |
+| L-2  | Overview fade      | `fadeTimelineRunning` is module-global; fast remount skips the new fade; `teardownFadeCancelRef` is dead  | `OverviewFade helpers.ts:66-79`; `RouteOverviewLayer.tsx:433`               | `overviewFade.test.ts`                     | ☐      |
+| L-3  | Accounts           | Role select shows the old value while pending then jumps; pending state tracks only the newest variables  | `AccountTable.tsx:141-149`; `queries.ts:62-64`                              | `account-roles.test.ts`                    | ☐      |
+| L-4  | Search             | Snapshot ref written during render can replay an intermediate skeleton                                    | `SearchResultsPanel.tsx:115`                                                | `searchPanelState.test.ts`                 | ☐      |
+| L-5  | Route delete       | `AlertDialogAction` closes before the pending delete resolves, unlike the guarded fare/account dialogs    | `RouteList.tsx:862-867`                                                     | `navigationGuards.test.tsx` or new         | ☐      |
+| L-6  | POI add            | Only `ROUTES_EDIT` gate for adding a POI as a stop is in the popup; the store checks only `saving`        | `PoiPopup.tsx:38, 94-98`; `plottingStore.ts:825-827`                        | `capabilities.test.ts`                     | ☐      |
+| L-7  | Auth               | Token-swap handler leaves the old `status`/`user` visible until restore lands                             | `auth.tsx:192-208`                                                          | `auth-transport.test.ts`                   | ☐      |
+| L-8  | Auth               | `restoreSession` catch-all maps unknown errors to unauthenticated while keeping the token                 | `auth.tsx` restore catch                                                    | `auth-hardening.test.tsx`                  | ☐      |
+| L-9  | Auth               | `lastExpiredToken` residue after a failed sign-in                                                         | `lib/api.ts:162`; `auth.tsx` sign-in path                                   | `auth-transport.test.ts`                   | ☐      |
+| L-10 | Auth               | `refreshUser` has no in-flight guard, so N bare-403 listeners cause N `/me` calls                         | `auth.tsx` refresh path                                                     | `auth-hardening.test.tsx`                  | ☐      |
+| L-11 | Auth               | `endReason` is sticky across later non-authenticated restores                                             | `auth.tsx:135-138`                                                          | `require-auth.test.ts`                     | ☐      |
+| L-12 | Sections           | SectionGuard is default-allow for unmapped paths; all current routes are registered                       | `SectionGuard.tsx:24-28`; `app/router.tsx:28-35`                            | `sections.test.ts`                         | ☐      |
+| L-13 | Restriction drafts | Restore does not validate that the restored `selectedId`/`detourId` still exists                          | `lib/draft.ts` restriction path                                             | `draft.test.ts`                            | ☐      |
+| L-14 | Detour drafts      | Restore skips re-projection/`reentryMode` and validates against the draft's stale `basePolyline`          | detour restore path                                                         | `detour-store.test.ts`                     | ☐      |
+| L-15 | Restriction store  | `enter` force-clears `saving`, bypassing the request gates during restore/direction change                | `restrictionStore.ts:81-82`                                                 | `restriction-store.test.ts`                | ☐      |
+| L-16 | Detour/restriction | `saving` is derived from observers keyed by the live direction, so a switch re-enables editors mid-write  | `useDetourSave.ts:44-47`; `useRestrictionSave.ts:34-36`                     | save ownership suites                      | ☐      |
+| L-17 | Workspace          | Shortcut handlers ignore `anyDialogOpen` for conflict/deleted dialogs                                     | `RouteWorkspace.tsx:209-241`                                                | `navigationGuards.test.tsx`                | ☐      |
+| L-18 | Workspace          | `routeEpochRef` bumps in an effect, not in `openRoute`, so at most a same-tick A→B→A escapes `stillOwned` | `Provider` epoch effect                                                     | `workspaceHarness.test.tsx`                | ☐      |
+| L-19 | Workspace          | `NavConfirmDialog` Esc does not clear `pendingNavRef`                                                     | leave dialog                                                                | `leaveNav.test.tsx`                        | ☐      |
+| L-20 | Workspace          | `applyMerged` does not patch `routeKeys.detail`, causing a redundant metadata PUT next save               | `Provider:623-641`                                                          | `merge.test.ts` / `saveOwnership.test.tsx` | ☐      |
+| L-21 | Drafts             | A cache-seeded draft can carry `version:0`; the refusal has no Load Latest affordance                     | `lib/draft.ts`; save refusal                                                | `draft.test.ts`                            | ☐      |
+| L-22 | New route          | Dialog keeps the abandoned name/short name; `submit` has no `isPending` early return                      | `NewRouteDialog.tsx:43-51, 78-85, 103-108`                                  | new `newRouteDialog.test.tsx`              | ☐      |
+| L-23 | Fares              | Fare create does not enforce a default; only reachable with zero existing configs                         | `fare-configs.ts:148`; `FareConfigForm.tsx:206-214`                         | `fare-validation.test.ts`                  | ☐      |
+| L-24 | Queries            | Hook success toasts can fire after the store refuses the result; a late create can leave an orphan row    | `useRouteQueries.ts:262, 278, 331, 349`                                     | `queryError.test.tsx`                      | ☐      |
+| L-25 | Detours            | `setTargetStops` only fills an empty list, so a restored target keeps a stale stop list                   | `detourStore.ts:827-831`                                                    | `detour-store.test.ts`                     | ☐      |
+| L-26 | Detours            | Preview is route-bound, not direction-bound; the CTA can no-op after hiding the popup                     | `detourPreviewStore.ts:21-28`                                               | `detour-store.test.ts`                     | ☐      |
+
+---
+
+## 5. Test-integrity gaps
+
+The suite is green, but these transitions are not actually asserted. Inherited IDs T3/T4/T6/T7/T9/T10
+keep their meaning from `reaudit-2`; T11+ are the new requirements from this audit.
+
+| ID  | Coverage                                                                                                  | Proposed location                                                | Findings  | Status |
+| --- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | --------- | ------ |
+| T3  | Identity change actually clears client state (caches, status, user, latches), not just `data-user`        | `auth-hardening.test.tsx`                                        | — (debt)  | ☐      |
+| T4  | Real `changePassword`/`isCurrent` path (no module mock): rotation, supersede, `/me` throwing              | `auth-hardening.test.tsx` + `auth-transport.test.ts`             | M-16      | ☐      |
+| T6  | Real `FareConfigForm` in the gated picker; load failure and disabled picker                               | `farePickerGate.test.tsx`, `fareLifecycle.test.tsx`              | — (debt)  | ☐      |
+| T7  | Direction cache patching, stops and `return_direction`                                                    | `directionCache.test.tsx`                                        | — (debt)  | ☐      |
+| T9  | Provider-level `restoreDraft`, `discardDraft`, `deletedSession`, `applyMerged`                            | `workspaceHarness.test.tsx` or new `workspaceOwnership.test.tsx` | M-7, M-11 | ☐      |
+| T10 | `popstate` and `beforeunload` with a dirty draft                                                          | `leaveNav.test.tsx` / `navigationGuards.test.tsx`                | — (debt)  | ☐      |
+| T11 | Metadata 409 re-base with disjoint fields: colleague's field survives, local field lands                  | new `metadataConflictMerge.test.tsx`                             | H-A       | ☐      |
+| T12 | Late area-search answer after exit: no state, no candidates, no ghost panel                               | `searchSession.test.tsx`                                         | H-B       | ☐      |
+| T13 | Detour failure after a branch switch: the error lands on the editor it belongs to, or nowhere             | new `detourSaveOwnership.test.tsx`                               | M-1       | ☐      |
+| T14 | Detour edit save resolving after a newer session reopened the same detour does not clear the new draft    | new `detourDraftClear.test.tsx`                                  | M-2       | ☐      |
+| T15 | Failed sign-in with a foreign token stored: the foreign token survives                                    | `auth-hardening.test.tsx`                                        | M-3       | ☐      |
+| T16 | Login POST transport failure with no token: status is unauthenticated, not unreachable                    | `auth-transport.test.ts`                                         | M-4       | ☐      |
+| T17 | Restriction range is persisted on change and survives a remount/reload                                    | `restrictionDraftPersistence.test.tsx`                           | M-6       | ☐      |
+| T18 | Same-route restore over dirty prompts; cancelled pending restore never fires later                        | `workspaceHarness.test.tsx` / `draftAdoption.test.tsx`           | M-7, M-11 | ☐      |
+| T19 | Save during an abandoned batch: Save is visibly unavailable or the leave is refused, never a silent no-op | `saveLifecycle.test.tsx` / `saveOwnership.test.tsx`              | M-5       | ☐      |
+| T20 | Net-zero snap stays clean; Load Latest inside the debounce cannot accept the old snap                     | `plotting-store.test.ts`                                         | M-9, M-10 | ☐      |
+| T21 | History cap; quota failure does not throw out of the edit action; expired slots are deleted               | `plottingHistory.test.ts`, `draft.test.ts`                       | M-12      | ☐      |
+| T22 | Rewire then undo: Save remains available and the chain is not reported clean                              | `plotting-store.test.ts`                                         | M-13      | ☐      |
+| T23 | Clean detail draft follows a newer server version; dirty draft does not                                   | `workspaceHarness.test.tsx`                                      | M-8       | ☐      |
+| T24 | Status confirm against a row changed elsewhere is refused or re-derived                                   | `account-status.test.ts`                                         | M-15      | ☐      |
+| T25 | Password change succeeds but `/me` fails; superseded change does not claim success in this tab            | `auth-hardening.test.tsx`, `forced-password-change.test.ts`      | M-16      | ☐      |
+| T26 | Fare update with a stale expected version is refused (server integration)                                 | `apps/server` integration suite                                  | M-14      | ☐      |
+
+T26 is deferred with M-14; it cannot be closed from the SPA alone.
+
+---
+
+## 6. Reclassified and dropped (do not re-open without new evidence)
+
+| Item                                                                | Verdict                | Reason                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace F3 — “save-as-new dead end after deleting all directions” | ⊘ Not reachable today  | `assertCreateAllowed` (`apps/server/src/api/directions.ts:232-246`) permits creation when no direction is active; route delete is a hard cascade (`routes.ts:396+`); no admin caller deactivates a single direction. Latent note for a future withdraw-and-replot UI. |
+| Auth — “capability closed set is incomplete”                        | ⊘ Not a defect today   | `lib/capabilities.ts` covers exactly the five Permissions in `packages/shared/src/authorization.ts:11-19`. Revisit when a sixth Permission is added.                                                                                                                  |
+| UI — “search results stay interactive after the session ends”       | ⊘ Corrected            | The plate is `pointer-events-none`; the real defect is that it is unexitable (H-B).                                                                                                                                                                                   |
+| SectionGuard default-allow                                          | ⊘ Not a current escape | Every route nested under the guard is registered in `app/router.tsx:28-35`; the catch-all is outside it. Tracked as L-12 future hazard.                                                                                                                               |
+
+---
+
+## 7. Decisions to make before the affected batch
+
+1. **H-A metadata merge.** Choose between a partial metadata PUT (diff from base), a refetch-and-reapply
+   merge, or a per-field API. Check the actual PUT schema and zod contract first; the choice must be
+   consistent with ADR-0020 line 47. Do not start H-A until this is written in **Notes**.
+2. **M-14 fare version.** Is the schema + API + migration in scope for this pass, or deferred to the
+   roadmap? It is a real concurrency gap but not a regression from M27.
+3. **M-16 password handover.** Decide the copy and the state when the password changed but `/me` did not
+   answer: adopt the rotated token and re-read `/me`, or tell the operator to reload, or both.
+4. **L-11 `endReason`.** Decide whether a plain sign-out clears the revoked/expired latch, or whether the
+   login screen should derive its copy from the latest event instead of the sticky field.
+5. **Lows.** Decide whether the whole Low table is in this pass or only the ones that touch a Medium's
+   file (cheaper to fix together).
+
+---
+
+## 8. Suggested batches
+
+1. **Small and isolated:** H-B, M-1, M-2, M-3, M-4. One file each (or two), tests T12–T16.
+2. **Integrity:** H-A, then M-5, M-7, M-11. Tests T11, T19, T18.
+3. **Persistence:** M-6, M-8. Tests T17, T23.
+4. **Plotting:** M-9, M-10, M-12, M-13. Tests T20, T21, T22.
+5. **CRUD/auth:** M-15, M-16. Tests T24, T25.
+6. **Deferred design:** M-14 + T26 (schema/API), after decision 2.
+7. **Test debt:** close T3, T4, T6, T7, T9, T10 alongside or immediately after the batches above.
+8. **Lows:** grouped by file, after the Mediums in that file, so each file is opened once.
+
+Tests land with their fix, not in a final test-only commit, except the inherited debt (T3/T4/T6/T7/T9/T10),
+which may need its own commit if a fix does not naturally touch that suite.
+
+---
+
+## 9. Progress log
+
+| Date       | Item | Commit | Verification | Notes                                        |
+| ---------- | ---- | ------ | ------------ | -------------------------------------------- |
+| 2026-12-06 | —    | —      | —            | Tracker created; implementation not started. |
+
+---
+
+## 10. Per-commit checklist
+
+- [ ] The finding is addressed at the state-machine source (store/provider/hook), not only at the call site.
+- [ ] The test fails on the parent commit and passes on this one.
+- [ ] `corepack pnpm --filter admin test`
+- [ ] `corepack pnpm --filter admin typecheck`
+- [ ] `corepack pnpm lint`
+- [ ] `corepack pnpm format:check`
+- [ ] Server/shared gates if touched.
+- [ ] Tracker row updated (status, commit, notes).
+- [ ] No drive-by refactor, no second finding smuggled into the same commit.
