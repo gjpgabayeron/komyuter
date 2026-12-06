@@ -58,22 +58,21 @@ export function useDetourSave() {
     const live = useDetourStore.getState();
     // R4: two new detours on the same Direction share `editDetourId === null`.
     // The session id is what tells the save's own editor from a newer one.
-    if (
-      live.target?.directionId !== expected.directionId ||
-      live.editDetourId !== expected.detourId ||
-      live.draftSessionId !== expected.sessionId
-    ) {
-      return;
-    }
-    // M18/R4: only the still-open editor's draft may be cleared; a newer
-    // editor uses the same direction-scoped key for a new detour.
+    const sameSession =
+      live.target?.directionId === expected.directionId &&
+      live.editDetourId === expected.detourId &&
+      live.draftSessionId === expected.sessionId;
     if (userId) {
+      // R6: a per-detour draft key is unique, so a late save may always clear
+      // its own stale slot. A new detour's key is direction-scoped and shared,
+      // so it may only be cleared by the session that still owns it.
       if (expected.detourId) {
         clearDetourDraftFor(userId, expected.directionId, expected.detourId);
-      } else {
+      } else if (sameSession) {
         clearDetourDraft(userId, expected.directionId);
       }
     }
+    if (!sameSession) return;
     live.close();
   };
 
