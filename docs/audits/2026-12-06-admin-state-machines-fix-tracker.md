@@ -72,7 +72,7 @@ larger problem, add a new row rather than silently widening the scope.
 | High   |     2 |    0 |
 | Medium |    16 |    0 |
 | Low    |    26 |   26 |
-| Test   |    22 |    5 |
+| Test   |    22 |    4 |
 
 Test count = 6 inherited gaps (T3, T4, T6, T7, T9, T10) + 16 new requirements (T11–T26).
 
@@ -198,7 +198,7 @@ keep their meaning from `reaudit-2`; T11+ are the new requirements from this aud
 | --- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | --------- | ------ |
 | T3  | Identity change actually clears client state (caches, status, user, latches), not just `data-user`        | `auth-hardening.test.tsx`                                        | — (debt)  | ☑      |
 | T4  | Real `changePassword`/`isCurrent` path (no module mock): rotation, supersede, `/me` throwing              | `forced-password-change.test.ts`, `auth-hardening.test.tsx`      | M-16      | ☑      |
-| T6  | Real `FareConfigForm` in the gated picker; load failure and disabled picker                               | `farePickerGate.test.tsx`, `fareLifecycle.test.tsx`              | — (debt)  | ☐      |
+| T6  | Real `FareConfigForm` in the gated picker; load failure and disabled picker                               | `farePickerStates.test.tsx`, `farePickerGate.test.tsx`           | — (debt)  | ☑      |
 | T7  | Direction cache patching, stops and `return_direction`                                                    | `directionCache.test.tsx`                                        | — (debt)  | ☐      |
 | T9  | Provider-level `restoreDraft`, `discardDraft`, `deletedSession`, `applyMerged`                            | `workspaceHarness.test.tsx` or new `workspaceOwnership.test.tsx` | M-7, M-11 | ☐      |
 | T10 | `popstate` and `beforeunload` with a dirty draft                                                          | `leaveNav.test.tsx` / `navigationGuards.test.tsx`                | — (debt)  | ☐      |
@@ -285,6 +285,7 @@ which may need its own commit if a fix does not naturally touch that suite.
 | 2026-12-06 | M-15       | fix(admin): refuse a status change against a stale row             | 81 files / 747 tests green; admin tsc clean; eslint clean on changed files; Prettier clean                                       | T24 added (6 tests), red on the parent. The confirm re-derives the action from the live row and refuses with a toast plus a close when it no longer matches, so a row flipped elsewhere cannot be written blind.                                                                                                                     |
 | 2026-12-06 | M-16       | `fix(admin): report a password change by what actually happened`   | 81 files / 753 tests green; admin `tsc --noEmit` clean; eslint clean on changed files (2 pre-existing warnings); Prettier clean  | T25 added (6 tests), all 6 red on the parent. `changePassword` now answers a three-way outcome: a superseded result never stores its rotated token nor claims success; a changed password whose `/me` read failed keeps the rotated token and tells the operator to reload rather than re-entering a password that no longer exists. |
 | 2026-12-06 | T3 + T4    | `test(admin): cover the identity swap and the password handover`   | 81 files / 754 tests green; admin `tsc --noEmit` clean; eslint clean on changed files; Prettier clean                            | T3 asserts the token swap drops the warm React Query cache, the plotted draft and its route, and clears the ending latches, not just the rendered user id. T4 is covered by the real `changePassword` adapter tests (rotation, supersede, `/me` throwing) with no module mock.                                                       |
+| 2026-12-06 | T6         | `test(admin): cover the fare picker states and its real form`      | 82 files / 758 tests green; admin `tsc --noEmit` clean; eslint clean on changed files; Prettier clean                            | The picker is now exercised with the real `FareConfigForm` (which needs `reset` on both mutations), its disabled trigger, and a failed config list that reports inside the popup and retries from there without offering a create entry.                                                                                             |
 
 ---
 
