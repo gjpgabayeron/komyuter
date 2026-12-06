@@ -259,9 +259,9 @@ export function useCreateDetourMutation(directionId: string) {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.detours(directionId),
       });
-      toast.success("Detour saved.");
     },
-    // X2: the detour editor shows the refusal inline; the hook stays quiet.
+    // X2/L-24: the detour editor shows the refusal inline, and the workspace
+    // says "saved" only once it accepts the result it asked for.
   });
 }
 
@@ -275,10 +275,9 @@ export function useUpdateDetourMutation(directionId: string) {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.detours(directionId),
       });
-      toast.success("Detour updated.");
     },
-    // X2: the detour editor owns the refusal (inline) and the RouteHeader
-    // toggle decides its own message.
+    // X2/L-24: the detour editor owns the refusal (inline) and the RouteHeader
+    // toggle decides its own message, so the hook claims nothing.
   });
 }
 
@@ -328,9 +327,9 @@ export function useCreateRestrictionMutation(directionId: string) {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.restrictions(directionId),
       });
-      toast.success("Restriction saved.");
     },
-    // X2: the restriction editor shows the refusal inline.
+    // X2/L-24: the restriction editor shows the refusal inline, and the
+    // workspace speaks for the save it accepts.
   });
 }
 
@@ -346,9 +345,9 @@ export function useUpdateRestrictionMutation(directionId: string) {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.restrictions(directionId),
       });
-      toast.success("Restriction updated.");
     },
-    // X2: the restriction editor shows the refusal inline.
+    // X2/L-24: the restriction editor shows the refusal inline; a later save
+    // of the same editor speaks for itself.
   });
 }
 

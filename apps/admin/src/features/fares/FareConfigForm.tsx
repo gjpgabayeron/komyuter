@@ -22,6 +22,7 @@ import {
   useUpdateFareConfig,
 } from "./queries";
 import {
+  validateDefaultRequired,
   validateDefaultUnset,
   validateFareConfigForm,
   type FareConfigFormErrors,
@@ -210,6 +211,13 @@ export function FareConfigForm({
       );
       if (defaultUnset) {
         nextErrors.form = defaultUnset;
+      }
+    } else {
+      // L-23: the create half of the same invariant — the first configuration
+      // has to be the default, or the dataset ends up with none.
+      const defaultRequired = validateDefaultRequired(values, configs ?? []);
+      if (defaultRequired) {
+        nextErrors.form = defaultRequired;
       }
     }
     setErrors(nextErrors);

@@ -41,10 +41,14 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
   // A fresh random colour on EVERY open — not just first mount — so each new
   // route gets a distinct identity even if the dialog stays mounted between
   // opens (or the previous create was cancelled). Also clears the "the admin
-  // has chosen a fare config" flag so the next open prefills cleanly.
+  // has chosen a fare config" flag so the next open prefills cleanly, and the
+  // typed identity, so an abandoned attempt does not name the next Route
+  // (L-22).
   useEffect(() => {
     if (!open) return;
     const next = randomColor();
+    setName("");
+    setShortName("");
     setColor(next);
     setHexText(next);
     setFareTouched(false);
@@ -76,6 +80,9 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    // L-22: the plate stays open while the write is in flight behind a disabled
+    // action, but Enter or a second click can still reach this handler.
+    if (createMutation.isPending) return;
     if (!name.trim() || !shortName.trim()) return;
     if (fareFailed) {
       toast.error(
