@@ -104,6 +104,13 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
   const moveStop = usePlottingStore((s) => s.moveStop);
   const setSelection = usePlottingStore((s) => s.setSelection);
   const setMapViewport = usePlottingStore((s) => s.setMapViewport);
+  const setEditAllowed = usePlottingStore((s) => s.setEditAllowed);
+  // L-6: the store refuses a POI-to-stop add for a read-only Account, so it has
+  // to be told which Account is working. It is set here, next to the read-only
+  // answer the map already draws from, and survives a `reset` between routes.
+  useEffect(() => {
+    setEditAllowed(!readOnly);
+  }, [readOnly, setEditAllowed]);
   // The picked marker tracks the camera's zoom, so it keeps its proportion to
   // the streets; candidate pins use the same scale, one step smaller.
   const pickedPx = pinSizeForZoom(mapViewport?.zoom) + 6;

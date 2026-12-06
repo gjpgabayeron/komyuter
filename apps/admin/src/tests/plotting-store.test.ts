@@ -2055,3 +2055,39 @@ describe("rewired chain and the clean predicate (M-13)", () => {
     expect(usePlottingStore.getState().draftDirty).toBe(true);
   });
 });
+
+describe("adding a place as a stop (L-6)", () => {
+  const HIT = {
+    id: "poi-1",
+    name: "Iloilo Market",
+    description: "Stall 12",
+    location: [122.56, 10.69] as [number, number],
+  };
+
+  function openHit() {
+    usePlottingStore.getState().setSearchActive(true);
+    usePlottingStore.getState().setPoiSelection(HIT as never);
+  }
+
+  it("refuses the add for an Account that may not edit routes", () => {
+    usePlottingStore.getState().setEditAllowed(false);
+    openHit();
+    usePlottingStore.getState().addPoiAsStop("waiting_area");
+
+    expect(usePlottingStore.getState().stops).toHaveLength(0);
+    // The session the Account is browsing stays open: nothing happened.
+    expect(usePlottingStore.getState().searchActive).toBe(true);
+    expect(usePlottingStore.getState().poiSelection).not.toBeNull();
+    usePlottingStore.getState().setEditAllowed(true);
+  });
+
+  it("adds the stop once the Account may edit", () => {
+    openHit();
+    usePlottingStore.getState().addPoiAsStop("waiting_area");
+
+    const state = usePlottingStore.getState();
+    expect(state.stops).toHaveLength(1);
+    expect(state.stops[0].name).toBe("Iloilo Market");
+    expect(state.searchActive).toBe(false);
+  });
+});

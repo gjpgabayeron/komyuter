@@ -5,6 +5,13 @@ import {
   assignableRoles,
   type RoleActor,
 } from "@/features/accounts/roles";
+import {
+  displayedRoleId,
+  roleChangePending,
+  roleChoices,
+  settleRoleChange,
+  startRoleChange,
+} from "@/features/accounts/rolePicker";
 
 /**
  * The Role catalogue `supabase/migrations/0007_authorization.sql` seeds, plus a
@@ -174,5 +181,47 @@ describe("assignableRoleChanges — a row's Role picker", () => {
         ROLES,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("the role picker while a change is in flight (L-3)", () => {
+  const account = {
+    userId: "target-1",
+    role: { roleId: "plotter", name: "Plotter" },
+  };
+
+  it("shows the Role it is being moved to while that write is pending", () => {
+    const pending = startRoleChange({}, "target-1", "viewer");
+    expect(displayedRoleId(pending, account as never)).toBe("viewer");
+    expect(roleChangePending(pending, account)).toBe(true);
+  });
+
+  it("keeps one entry per Account, so a second change cannot hide the first", () => {
+    const first = startRoleChange({}, "target-1", "viewer");
+    const both = startRoleChange(first, "target-2", "manager");
+    expect(roleChangePending(both, account)).toBe(true);
+    expect(roleChangePending(both, { userId: "target-2" } as never)).toBe(true);
+  });
+
+  it("falls back to the Role the server reported once the write settles", () => {
+    const pending = settleRoleChange(
+      startRoleChange({}, "target-1", "viewer"),
+      "target-1",
+    );
+    expect(displayedRoleId(pending, account as never)).toBe("plotter");
+    expect(roleChangePending(pending, account)).toBe(false);
+    expect(settleRoleChange(pending, "target-1")).toBe(pending);
+  });
+
+  it("offers the current Role first and each other Role once", () => {
+    expect(
+      roleChoices(account as never, [
+        { roleId: "viewer", name: "Viewer" },
+        { roleId: "plotter", name: "Plotter" },
+      ]),
+    ).toEqual([
+      { roleId: "plotter", name: "Plotter" },
+      { roleId: "viewer", name: "Viewer" },
+    ]);
   });
 });

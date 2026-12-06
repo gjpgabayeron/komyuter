@@ -412,6 +412,12 @@ export interface PlottingState {
   draftDirty: boolean;
   /** True while a save is in flight â€” interactive actions are locked. */
   saving: boolean;
+  /**
+   * May this Account change the draft at all? Set from the workspace's
+   * capability answer (L-6); the store refuses the actions that would
+   * otherwise create work a read-only Account cannot save.
+   */
+  editAllowed: boolean;
   /** Route focused in overview mode (clicked on the map); null otherwise. */
   focusedRouteId: string | null;
   /** Incremented whenever the map should reframe to the whole route. */
@@ -510,6 +516,8 @@ export interface PlottingState {
   setDraftDirty: (dirty: boolean) => void;
   /** Locks/unlocks interactions while a save is in flight. */
   setSaving: (saving: boolean) => void;
+  /** Records whether this Account may change the draft (L-6). */
+  setEditAllowed: (editAllowed: boolean) => void;
   /** Focuses/clears a route in overview mode. */
   setFocusedRouteId: (routeId: string | null) => void;
   /** Opens a route for viewing (default), clearing any draft edits. */
@@ -780,6 +788,9 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     connections: [],
     draftDirty: false,
     saving: false,
+    // Until the workspace says otherwise the editing surface is whole; the map
+    // sets this from the Account's capability answer as soon as it mounts.
+    editAllowed: true,
     focusedRouteId: null,
     fitCounter: 0,
     stops: [],
@@ -865,7 +876,10 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         searchActive: false,
       }),
     addPoiAsStop: (type) => {
-      if (get().saving) return;
+      // L-6: the popup hides the control for a read-only Account, but the store
+      // is where the work would actually happen. A refused press must leave no
+      // phantom stop and must not close the search the Account is browsing.
+      if (!get().editAllowed || get().saving) return;
       const { poiSelection, selection, stops } = get();
       if (!poiSelection) return;
       const anchorStopId =
@@ -921,6 +935,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       })),
     setDraftDirty: (draftDirty) => set({ draftDirty }),
     setSaving: (saving) => set({ saving }),
+    setEditAllowed: (editAllowed) => set({ editAllowed }),
     setFocusedRouteId: (focusedRouteId) => set({ focusedRouteId }),
 
     openRoute: (routeId) => {

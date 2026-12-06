@@ -113,8 +113,13 @@ export function SearchResultsPanel() {
   const snapshotRef = useRef<SearchSnapshot | null>(null);
   const [, setTransitionTick] = useState(0);
   // Only a live session may update the snapshot. A late answer that lands
-  // after the session ended must not resurrect the plate.
-  if (searchActive && liveState !== "absent") snapshotRef.current = live;
+  // after the session ended must not resurrect the plate. L-4: this is written
+  // after the commit, not during render — a render that React interrupts never
+  // reaches the screen, and its snapshot would replay a skeleton the operator
+  // never saw for an answer that had already arrived.
+  useEffect(() => {
+    if (searchActive && liveState !== "absent") snapshotRef.current = live;
+  });
   const closing = !searchActive && snapshotRef.current !== null;
   const view = closing ? snapshotRef.current! : live;
   const state = panelStateOf(view);

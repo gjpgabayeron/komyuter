@@ -5,6 +5,7 @@ import {
   type Capabilities,
 } from "@/lib/capabilities";
 import {
+  canOpenPath,
   canSeeSection,
   getSectionByPath,
   sections,
@@ -129,5 +130,25 @@ describe("declared Permissions on navigation entries", () => {
         ADMINISTRATOR,
       ),
     ).toBe(false);
+  });
+});
+
+describe("the section guard answers for the address (L-12)", () => {
+  it("opens every registered path an Account may see", () => {
+    expect(canOpenPath("/", noCapabilities())).toBe(true);
+    expect(canOpenPath("/routes/abc", PLOTTER)).toBe(true);
+    expect(canOpenPath("/accounts", ADMINISTRATOR)).toBe(true);
+  });
+
+  it("refuses a registered path the Account may not see", () => {
+    expect(canOpenPath("/accounts", PLOTTER)).toBe(false);
+    expect(canOpenPath("/export", VIEWER)).toBe(false);
+  });
+
+  it("refuses an address the registry does not describe", () => {
+    // Default-allow here would make a page added inside the guarded layout
+    // visible to every Account the day it is routed.
+    expect(canOpenPath("/unknown", ADMINISTRATOR)).toBe(false);
+    expect(canOpenPath("/fares/extra/segment", VIEWER)).toBe(true);
   });
 });

@@ -195,3 +195,38 @@ describe("a search session ends with its answers (T12)", () => {
     expect(container.querySelector("aside")).toBeNull();
   });
 });
+
+describe("the closing plate replays only what committed (L-4)", () => {
+  it("keeps the answer that was on screen, not a load that replaced it", () => {
+    vi.useFakeTimers();
+    const store = usePlottingStore.getState();
+    store.setPoiSearch("city hall", null);
+    store.setPoiCandidates([HIT]);
+    store.setSearchActive(true);
+
+    const { container } = render(<SearchResultsPanel />);
+    expect(
+      screen.queryAllByRole("button", { name: /city hall/i }).length,
+    ).toBeGreaterThan(0);
+
+    // The store moves on to a fresh load; the panel must show the skeleton now
+    // and, when the session closes, replay that committed state � a snapshot
+    // taken during an abandoned render would instead replay the old rows.
+    act(() => {
+      usePlottingStore.getState().setPoiLoading(true);
+      usePlottingStore.getState().setPoiCandidates([]);
+    });
+    act(() => {
+      usePlottingStore.getState().setSearchActive(false);
+    });
+
+    expect(container.querySelector("aside")).not.toBeNull();
+    expect(
+      screen.queryAllByRole("button", { name: /city hall/i }),
+    ).toHaveLength(0);
+    act(() => {
+      vi.advanceTimersByTime(REVEAL_DURATION_MS + 10);
+    });
+    vi.useRealTimers();
+  });
+});
