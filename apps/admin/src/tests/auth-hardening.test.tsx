@@ -461,3 +461,50 @@ describe("Sign-in failure ownership (M-3, M-4)", () => {
     expect(getStoredToken()).toBeNull();
   });
 });
+
+describe("Identity change clears client state (T3)", () => {
+  it("drops the previous Account's caches, workspace and latches", async () => {
+    mocks.me.mockResolvedValue(mocks.userA);
+    setStoredToken("token-1");
+    renderAuth();
+    await flush();
+
+    const probe = screen.getByTestId("auth-probe");
+    expect(probe.dataset.user).toBe("user-a");
+    expect(probe.dataset.status).toBe("authenticated");
+
+    // The previous Account's data: a warm React Query cache and a workspace
+    // draft in the plotting store.
+    queryClient.setQueryData(["admin", "routes"], [{ id: "route-a" }]);
+    usePlottingStore.getState().openRoute("route-a");
+    usePlottingStore.getState().addStop([122.5, 10.6], "Stop A");
+    expect(queryClient.getQueryCache().getAll()).not.toHaveLength(0);
+    expect(usePlottingStore.getState().stops).toHaveLength(1);
+    expect(usePlottingStore.getState().routeId).toBe("route-a");
+
+    // Another tab signs in as someone else and the shared token changes.
+    mocks.me.mockResolvedValue(mocks.userB);
+    setStoredToken("token-2");
+    await act(async () => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "komyuter.admin.token",
+          newValue: "token-2",
+        }),
+      );
+    });
+    await flush();
+
+    const next = screen.getByTestId("auth-probe");
+    expect(next.dataset.user).toBe("user-b");
+    expect(next.dataset.status).toBe("authenticated");
+    // A successful restore is a new session: the previous ending is cleared.
+    expect(next.dataset.endReason).toBe("none");
+    expect(next.dataset.expired).toBe("false");
+    expect(next.dataset.revoked).toBe("false");
+    // Nothing the previous Account fetched or plotted survives the swap.
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+    expect(usePlottingStore.getState().stops).toHaveLength(0);
+    expect(usePlottingStore.getState().routeId).toBeNull();
+  });
+});
