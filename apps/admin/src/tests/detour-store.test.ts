@@ -323,7 +323,7 @@ describe("detour store — sidebar visibility toggles (display-only)", () => {
 });
 
 describe("detour store — late-bound stops (target context still supplied)", () => {
-  it("binds stops into the target once they arrive, and only once", () => {
+  it("binds stops into the target once they arrive, and ignores an identical list", () => {
     const store = createDetourStore(stubSnap);
     store.getState().openNew({ ...TARGET, stops: [] });
     const get = () => store.getState();
@@ -332,9 +332,42 @@ describe("detour store — late-bound stops (target context still supplied)", ()
     get().setTargetStops(STOPS);
     expect(get().target?.stops).toHaveLength(3);
 
-    const replaced = [...STOPS.slice(0, 1)];
-    get().setTargetStops(replaced);
-    expect(get().target?.stops).toHaveLength(3); // already bound — ignored
+    const bound = get().target?.stops;
+    get().setTargetStops(STOPS.map((stop) => ({ ...stop })));
+    expect(get().target?.stops).toBe(bound);
+  });
+
+  it("replaces the stop list a restored target arrived with (L-25)", () => {
+    const store = createDetourStore(stubSnap);
+    // A saved detour restored from the server carries the stops it was built
+    // with; the Direction has since been edited.
+    store.getState().openEdit(
+      {
+        detour_id: "det-1",
+        direction_id: TARGET.directionId,
+        label: "Flood",
+        entry: { type: "Point", coordinates: [122.5, 10.7] },
+        exit: { type: "Point", coordinates: [122.51, 10.71] },
+        detour_polyline: { type: "LineString", coordinates: [] },
+        additional_distance_meters: 400,
+        commuter_instruction: "",
+        driver_instruction: null,
+        is_active: true,
+        detour_stops: [],
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+        created_by: { userId: "user-1", name: "Owner" },
+        updated_by: { userId: "user-1", name: "Owner" },
+      },
+      TARGET,
+    );
+    const get = () => store.getState();
+    const stale = STOPS.slice(0, 1);
+    get().setTargetStops(STOPS);
+    expect(get().target?.stops).toHaveLength(3);
+    get().setTargetStops(stale);
+    expect(get().target?.stops).toHaveLength(1);
+    expect(get().target?.stops[0]?.stop_id).toBe(STOPS[0]?.stop_id);
   });
 });
 

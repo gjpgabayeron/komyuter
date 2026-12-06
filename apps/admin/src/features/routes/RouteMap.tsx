@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { GitBranch, Merge, X } from "lucide-react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import Map, { Marker, Popup } from "react-map-gl/maplibre";
@@ -34,7 +34,10 @@ import {
 } from "./map/constants";
 import { useDetourStore } from "@/features/detours/detourStore";
 import { splitBaseForDetour } from "@/features/detours/detourSplit";
-import { useDetourPreviewStore } from "@/features/detours/detourPreviewStore";
+import {
+  previewOwnedBy,
+  useDetourPreviewStore,
+} from "@/features/detours/detourPreviewStore";
 import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
 import { nearestVertexIndex } from "@/features/restrictions/restrictionHelpers";
 import {
@@ -127,6 +130,14 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
   const { data: directionStops } = useDirectionStopsQuery(openDirectionId);
   const openDirection =
     directions?.find((d) => d.direction_id === openDirectionId) ?? null;
+
+  // L-26: a preview names one Direction's saved alternative. Once another
+  // Direction is open, its Edit CTA would rebuild the wrong target, so the
+  // preview is withdrawn rather than left with a button that cannot act.
+  const previewOwned = previewOwnedBy(detourPreview, openDirectionId);
+  useEffect(() => {
+    if (detourPreview && !previewOwned) hideDetourPreview();
+  }, [detourPreview, previewOwned, hideDetourPreview]);
 
   const handleMapClick = (event: { lngLat: { lng: number; lat: number } }) => {
     // W2: the save owns the draft until it answers; a mid-save click would be
@@ -339,7 +350,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
         <PoiFocuser padding={padding} />
         <PoiCandidatesLayer />
         <PoiPopup />
-        {!detourOpen && detourPreview && (
+        {!detourOpen && detourPreview && previewOwned && (
           <Popup
             longitude={detourPreview.longitude}
             latitude={detourPreview.latitude}

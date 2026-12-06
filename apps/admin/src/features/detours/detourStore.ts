@@ -826,7 +826,24 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
 
       setTargetStops: (stops) => {
         const { target } = get();
-        if (!target || target.stops.length > 0) return;
+        if (!target) return;
+        // L-25: the Direction's stop query is the authority once it resolves.
+        // A target restored from a saved detour arrives with the list it was
+        // built from, so "fill only when empty" left it addressing stops that
+        // may since have been renamed, moved or removed.
+        const unchanged =
+          target.stops.length === stops.length &&
+          target.stops.every((stop, index) => {
+            const next = stops[index];
+            return (
+              next !== undefined &&
+              stop.stop_id === next.stop_id &&
+              stop.name === next.name &&
+              stop.location[0] === next.location[0] &&
+              stop.location[1] === next.location[1]
+            );
+          });
+        if (unchanged) return;
         set({ target: { ...target, stops } });
       },
 
