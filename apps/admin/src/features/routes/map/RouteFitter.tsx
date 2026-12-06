@@ -14,7 +14,9 @@ import type { CameraPadding } from "@/features/routes/workspace/geometry";
  * maths accounts for the plates and the route can never land underneath one.
  *
  * P4: the move goes through the camera queue, so a selection pan or a search
- * focus requested in the same commit wins. A fit requested before the stops
+ * focus requested in the same commit wins. L-1: a fit it outranks is deferred
+ * by the queue to the next commit rather than dropped, so consuming the
+ * pending flag here cannot lose the fit. A fit requested before the stops
  * arrived stays pending until they do, instead of consuming the counter and
  * framing nothing.
  */

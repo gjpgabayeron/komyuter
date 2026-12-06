@@ -74,3 +74,57 @@ describe("camera queue (P4)", () => {
     );
   });
 });
+
+describe("a request a higher priority outranks (L-1)", () => {
+  /** Lets the deferred macrotask flush run. */
+  async function flushDeferred() {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  it("runs the refused move after the winner instead of dropping it", async () => {
+    const applied: string[] = [];
+    scheduleCameraMove("selection", () => applied.push("selection"));
+    expect(scheduleCameraMove("routeFit", () => applied.push("routeFit"))).toBe(
+      false,
+    );
+
+    await flushCameraQueue();
+    expect(applied).toEqual(["selection"]);
+
+    // The refused fit is owed, not lost: it runs after the winning commit.
+    await flushDeferred();
+    expect(applied).toEqual(["selection", "routeFit"]);
+  });
+
+  it("keeps the most important of several refused moves", async () => {
+    const applied: string[] = [];
+    scheduleCameraMove("selection", () => applied.push("selection"));
+    scheduleCameraMove("padding", () => applied.push("padding"));
+    scheduleCameraMove("routeFit", () => applied.push("routeFit"));
+
+    await flushCameraQueue();
+    await flushDeferred();
+
+    expect(applied).toEqual(["selection", "routeFit"]);
+  });
+
+  it("accepts the request that owns the commit", async () => {
+    const applied: string[] = [];
+    expect(scheduleCameraMove("poiFocus", () => applied.push("poiFocus"))).toBe(
+      true,
+    );
+    await flushCameraQueue();
+    expect(applied).toEqual(["poiFocus"]);
+  });
+
+  it("forgets a refused move when the queue is reset", async () => {
+    const applied: string[] = [];
+    scheduleCameraMove("selection", () => applied.push("selection"));
+    scheduleCameraMove("padding", () => applied.push("padding"));
+    resetCameraQueue();
+
+    await flushCameraQueue();
+    await flushDeferred();
+    expect(applied).toEqual([]);
+  });
+});

@@ -48,8 +48,10 @@ export function PoiFocuser({ padding }: { padding: CameraPadding }) {
 
   useEffect(() => {
     if (!map || !focus) return;
-    // Consumed here, not in the applied callback: if a selection pan outranks
-    // this focus, the request is answered by being dropped, not replayed later.
+    // Consumed here, not in the applied callback: the request is answered
+    // exactly once. L-1: if a selection pan outranks this focus, the queue
+    // defers the focus to the next commit instead of dropping it, so a
+    // re-render never has to replay the movement.
     usePlottingStore.getState().clearPoiFocus();
     const target = paddingRef.current;
     scheduleCameraMove("poiFocus", () => {

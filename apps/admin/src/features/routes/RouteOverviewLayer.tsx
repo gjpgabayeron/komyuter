@@ -391,6 +391,11 @@ export function RouteOverviewLayer({
     (
       map as MapLibreMap & { __komyuterOverviewMount?: object }
     ).__komyuterOverviewMount = myToken;
+    // L-2: this setup owns the layers now, so the outgoing teardown's fade-out
+    // is cancelled here instead of surviving until its first rAF notices the
+    // superseded token.
+    teardownFadeCancelRef.current?.();
+    teardownFadeCancelRef.current = null;
     let removed = false;
     const removeAll = () => {
       if (removed) return;
