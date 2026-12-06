@@ -8,9 +8,10 @@ name: Server integration
 # seed, the deploy tooling, and the lockfile.
 #
 # This closes the "server regressions merge green" gap recorded in
-# docs/ROADMAP.md (M4, "The CI gap"). Required-check configuration is a
-# repository setting: add `Server integration` to the branch protection for
-# `dev` and `main` after the first green run.
+# docs/ROADMAP.md (M4, "The CI gap"); it went green on 2026-12-06, once
+# supabase/seed.sql was brought back in step with migration 0007. Adding
+# `Server integration` to the branch protection for `dev` and `main` is a
+# repository setting, not a workflow one.
 on:
   push:
     paths:

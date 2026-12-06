@@ -378,6 +378,14 @@ declined. State this honestly in the thesis rather than claiming CI covers both 
 `packages/shared/**`, `supabase/**`, `deploy/**` and `pnpm-lock.yaml`. Unrelated PRs stay Docker-free.
 The remaining repository step is adding the workflow to required checks on the protected branch.
 
+**Verified green on 2026-12-06** (run `47616231623`, 3m35s). Until then the job had never passed, and
+it failed in `supabase start` rather than in the suite: `supabase/seed.sql` still wrote the dev
+Account the way it did before M2a, so a clean database refused the row on `admin_users.role_id NOT
+NULL`. The backfill in migration 0007 only reaches rows that already exist, and a local stack seeded
+before that migration hid the drift — the seed now names the Account's Role and the ownership
+property, which is the state `bootstrap:owner` leaves behind. The lesson worth keeping: a CI job that
+has never gone green is unverified, not passing.
+
 ### Out of scope by existing decision
 
 - ETA anywhere in navigation output (ADR-0009).
