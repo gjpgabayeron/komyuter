@@ -69,10 +69,10 @@ larger problem, add a new row rather than silently widening the scope.
 
 | Bucket | Count | Open |
 | ------ | ----: | ---: |
-| High   |     2 |    2 |
-| Medium |    16 |   16 |
+| High   |     2 |    0 |
+| Medium |    16 |   12 |
 | Low    |    26 |   26 |
-| Test   |    22 |   22 |
+| Test   |    22 |   16 |
 
 Test count = 6 inherited gaps (T3, T4, T6, T7, T9, T10) + 16 new requirements (T11–T26).
 
@@ -99,7 +99,12 @@ Test count = 6 inherited gaps (T3, T4, T6, T7, T9, T10) + 16 new requirements (T
   coding; record the choice in **Notes**.
 - **Test:** T11 — two versions with disjoint field changes; assert the second PUT neither contains nor
   overwrites the colleague's field, and that the local field lands.
-- **Status:** ☐ · **Commit:** — · **Notes:** design choice pending (see §7).
+- **Status:** ☑ · **Commit:** `fix(admin): re-base only the metadata fields this save changed` · **Notes:** the
+  server's partial Route update accepts a diff, so a metadata save now sends only the fields that differ from
+  its base; a re-base at the winner's version therefore leaves the colleague's fields alone. The T11 test also
+  exposed a deep-link seeding bug this fix depended on: the Route open cleared `baseMetaRef` after the seeding
+  effect had run, so the base stayed null and the local edit was adopted away. The effect now waits until the
+  store has opened the Route and re-runs on that open.
 
 ### H-B · A late “Search this area” answer resurrects a dead session as a stuck plate
 
@@ -197,7 +202,7 @@ keep their meaning from `reaudit-2`; T11+ are the new requirements from this aud
 | T7  | Direction cache patching, stops and `return_direction`                                                    | `directionCache.test.tsx`                                        | — (debt)  | ☐      |
 | T9  | Provider-level `restoreDraft`, `discardDraft`, `deletedSession`, `applyMerged`                            | `workspaceHarness.test.tsx` or new `workspaceOwnership.test.tsx` | M-7, M-11 | ☐      |
 | T10 | `popstate` and `beforeunload` with a dirty draft                                                          | `leaveNav.test.tsx` / `navigationGuards.test.tsx`                | — (debt)  | ☐      |
-| T11 | Metadata 409 re-base with disjoint fields: colleague's field survives, local field lands                  | new `metadataConflictMerge.test.tsx`                             | H-A       | ☐      |
+| T11 | Metadata 409 re-base with disjoint fields: colleague's field survives, local field lands                  | new `metadataConflictMerge.test.tsx`                             | H-A       | ☑      |
 | T12 | Late area-search answer after exit: no state, no candidates, no ghost panel                               | `searchSession.test.tsx`                                         | H-B       | ☑      |
 | T13 | Detour failure after a branch switch: the error lands on the editor it belongs to, or nowhere             | new `detourSaveOwnership.test.tsx`                               | M-1       | ☑      |
 | T14 | Detour edit save resolving after a newer session reopened the same detour does not clear the new draft    | new `detourDraftClear.test.tsx`                                  | M-2       | ☑      |
@@ -263,12 +268,13 @@ which may need its own commit if a fix does not naturally touch that suite.
 
 ## 9. Progress log
 
-| Date       | Item      | Commit                                                  | Verification                                                                                          | Notes                                                                                                                                                                                                          |
-| ---------- | --------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-06 | —         | —                                                       | —                                                                                                     | Tracker created; implementation not started.                                                                                                                                                                   |
-| 2026-12-06 | H-B       | `fix(admin): end a search session with its answers`     | 76 files / 715 tests green; admin `tsc --noEmit` clean; eslint clean on changed files; Prettier clean | T12 added (2 tests), both red on the parent commit.                                                                                                                                                            |
-| 2026-12-06 | M-1 + M-2 | `fix(admin): scope a detour save to its editor`         | 78 files / 720 tests green; admin `tsc --noEmit` clean; eslint clean on changed files; Prettier clean | T13/T14 added (5 tests); 3 failed on the parent (the two failure-ownership cases and the late-draft case). All failure writes and the draft clear are gated on the editor session captured before the request. |
-| 2026-12-06 | M-3 + M-4 | `fix(admin): scope a failed sign-in to its own session` | 78 files / 722 tests green; admin `tsc --noEmit` clean; eslint clean on changed files; Prettier clean | T15/T16 added (2 tests), both red on the parent. A failed sign-in clears only the token it started with; `unreachable` is entered only when a token exists to recover.                                         |
+| Date       | Item      | Commit                                                           | Verification                                                                                                                     | Notes                                                                                                                                                                                                          |
+| ---------- | --------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-06 | —         | —                                                                | —                                                                                                                                | Tracker created; implementation not started.                                                                                                                                                                   |
+| 2026-12-06 | H-B       | `fix(admin): end a search session with its answers`              | 76 files / 715 tests green; admin `tsc --noEmit` clean; eslint clean on changed files; Prettier clean                            | T12 added (2 tests), both red on the parent commit.                                                                                                                                                            |
+| 2026-12-06 | M-1 + M-2 | `fix(admin): scope a detour save to its editor`                  | 78 files / 720 tests green; admin `tsc --noEmit` clean; eslint clean on changed files; Prettier clean                            | T13/T14 added (5 tests); 3 failed on the parent (the two failure-ownership cases and the late-draft case). All failure writes and the draft clear are gated on the editor session captured before the request. |
+| 2026-12-06 | M-3 + M-4 | `fix(admin): scope a failed sign-in to its own session`          | 78 files / 722 tests green; admin `tsc --noEmit` clean; eslint clean on changed files; Prettier clean                            | T15/T16 added (2 tests), both red on the parent. A failed sign-in clears only the token it started with; `unreachable` is entered only when a token exists to recover.                                         |
+| 2026-12-06 | H-A       | `fix(admin): re-base only the metadata fields this save changed` | 79 files / 723 tests green; admin `tsc --noEmit` clean; eslint clean on changed files (one pre-existing warning); Prettier clean | T11 added (1 test), red on the parent. Metadata saves now send only the fields that differ from the base; the test also exposed the deep-link base-seeding bug, fixed by waiting for the store's `routeId`.    |
 
 ---
 

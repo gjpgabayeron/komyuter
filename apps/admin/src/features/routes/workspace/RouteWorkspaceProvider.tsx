@@ -115,6 +115,60 @@ function isRouteMetaDirty(
   );
 }
 
+/** The metadata fields this batch changed relative to the persisted base.
+ *
+ * H-A: after a conflict the next Save re-bases to the winner's version. Sending
+ * the whole draft at that version would silently overwrite fields the other
+ * Administrator changed while this draft only touched *different* ones. The
+ * server accepts a partial Route update, so send exactly the local diff —
+ * ADR-0020's field-by-field rule. When the base is unknown, fall back to the
+ * current row: only fields that differ from it are local changes.
+ */
+function routeMetaPatch(
+  meta: RouteMetaDraft,
+  base: RouteMetaDraft | null,
+  current: {
+    name: string;
+    short_name: string;
+    color: string | null;
+    is_active: boolean;
+    fare_config_id: string | null;
+  },
+): {
+  name?: string;
+  short_name?: string;
+  color?: string;
+  is_active?: boolean;
+  fare_config_id?: string | null;
+} {
+  const baseMeta = base ?? {
+    name: current.name,
+    shortName: current.short_name,
+    color: current.color ?? ROUTE_COLORS[0],
+    isActive: current.is_active,
+    fareConfigId: current.fare_config_id ?? null,
+  };
+  const patch: {
+    name?: string;
+    short_name?: string;
+    color?: string;
+    is_active?: boolean;
+    fare_config_id?: string | null;
+  } = {};
+  if (meta.name !== baseMeta.name) {
+    patch.name = meta.name.trim() || current.name;
+  }
+  if (meta.shortName !== baseMeta.shortName) {
+    patch.short_name = meta.shortName.trim() || current.short_name;
+  }
+  if (meta.color !== baseMeta.color) patch.color = meta.color;
+  if (meta.isActive !== baseMeta.isActive) patch.is_active = meta.isActive;
+  if ((meta.fareConfigId ?? null) !== (baseMeta.fareConfigId ?? null)) {
+    patch.fare_config_id = meta.fareConfigId ?? null;
+  }
+  return patch;
+}
+
 /** H4: value equality for the metadata draft, so a refetch can be told apart
  *  from a local edit without comparing against the (possibly newer) query. */
 function sameRouteMeta(
@@ -421,6 +475,11 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   // of silently overwriting the colleague's change.
   useEffect(() => {
     if (!routeQuery.data) return;
+    // On a deep link the URL opens the Route *after* this effect would first
+    // run, and the open resets the store. Seeding then would freeze the base
+    // against a Route that is not open yet (and the next render would drop it).
+    // Wait until the store has actually opened this Route.
+    if (routeId !== routeQuery.data.route_id) return;
     const loaded = routeMetaFromRoute(routeQuery.data);
     const storeMeta = usePlottingStore.getState().routeMeta;
     const hasLocalEdits =
@@ -433,7 +492,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     if (storeMeta === null || !sameRouteMeta(storeMeta, loaded)) {
       usePlottingStore.getState().setRouteMeta(loaded);
     }
-  }, [routeQuery.data]);
+  }, [routeQuery.data, routeId]);
 
   // Persist the Draft whenever there are unsaved changes and a route is open.
   // The Draft is never sent to the server.
@@ -1472,45 +1531,64 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         const meta = startMeta;
         const current = startRoute;
         if (current && meta && isRouteMetaDirty(meta, current)) {
-          const updated = await updateMeta.mutateAsync({
-            name: meta.name.trim() || current.name,
-            short_name: meta.shortName.trim() || current.short_name,
-            color: meta.color,
-            is_active: meta.isActive,
-            fare_config_id: meta.fareConfigId,
-            // W5: the Route Version frozen when the batch began, not a cache
-            // read after the direction write (which may have refreshed it).
-            // RA-24: a conflict recorded the server's current version, so the
-            // retry re-bases rather than resending the lost one. H4: otherwise
-            // send the version the metadata base was read at, not a refetched
-            // version that would silently overwrite a colleague's edit.
-            base_version:
-              metaVersionRef.current ??
-              baseMetaVersionRef.current ??
-              current.version,
-          });
-          metaVersionRef.current = null;
-          const updatedMeta: RouteMetaDraft = {
-            name: updated.name,
-            shortName: updated.short_name,
-            color: updated.color ?? ROUTE_COLORS[0],
-            isActive: updated.is_active,
-            fareConfigId: updated.fare_config_id ?? null,
-          };
-          baseMetaRef.current = updatedMeta;
-          baseMetaVersionRef.current = updated.version;
-          if (usePlottingStore.getState().routeId === startRouteId) {
-            usePlottingStore.getState().setRouteMeta(updatedMeta);
-          }
-          // M4: the metadata-only slot is now the persisted content.
-          if (userId && startRouteId) {
-            clearDraft(
-              userId,
-              startRouteId,
-              usePlottingStore.getState().directionId,
-            );
-            draftWriterRef.current?.cancel();
-            refreshDrafts();
+          // H-A: send only the fields this batch changed, so a re-base at the
+          // winner's version cannot overwrite fields the other Administrator
+          // changed while this draft touched different ones (ADR-0020).
+          const patch = routeMetaPatch(meta, baseMetaRef.current, current);
+          if (Object.keys(patch).length > 0) {
+            const updated = await updateMeta.mutateAsync({
+              ...patch,
+              // W5: the Route Version frozen when the batch began, not a cache
+              // read after the direction write (which may have refreshed it).
+              // RA-24: a conflict recorded the server's current version, so the
+              // retry re-bases rather than resending the lost one. H4: otherwise
+              // send the version the metadata base was read at, not a refetched
+              // version that would silently overwrite a colleague's edit.
+              base_version:
+                metaVersionRef.current ??
+                baseMetaVersionRef.current ??
+                current.version,
+            });
+            metaVersionRef.current = null;
+            const updatedMeta: RouteMetaDraft = {
+              name: updated.name,
+              shortName: updated.short_name,
+              color: updated.color ?? ROUTE_COLORS[0],
+              isActive: updated.is_active,
+              fareConfigId: updated.fare_config_id ?? null,
+            };
+            baseMetaRef.current = updatedMeta;
+            baseMetaVersionRef.current = updated.version;
+            if (usePlottingStore.getState().routeId === startRouteId) {
+              usePlottingStore.getState().setRouteMeta(updatedMeta);
+            }
+            // M4: the metadata-only slot is now the persisted content.
+            if (userId && startRouteId) {
+              clearDraft(
+                userId,
+                startRouteId,
+                usePlottingStore.getState().directionId,
+              );
+              draftWriterRef.current?.cancel();
+              refreshDrafts();
+            }
+          } else {
+            // Every local field already equals the base, so only the other
+            // Administrator's fields differ. Adopt their row; a write here
+            // would put this stale copy over their changes.
+            metaVersionRef.current = null;
+            const adopted: RouteMetaDraft = {
+              name: current.name,
+              shortName: current.short_name,
+              color: current.color ?? ROUTE_COLORS[0],
+              isActive: current.is_active,
+              fareConfigId: current.fare_config_id ?? null,
+            };
+            baseMetaRef.current = adopted;
+            baseMetaVersionRef.current = current.version;
+            if (usePlottingStore.getState().routeId === startRouteId) {
+              usePlottingStore.getState().setRouteMeta(adopted);
+            }
           }
         }
         if (usePlottingStore.getState().routeId === startRouteId) {
