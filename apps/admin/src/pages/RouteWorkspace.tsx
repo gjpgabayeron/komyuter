@@ -19,11 +19,7 @@ import { useDetourStore } from "@/features/detours/detourStore";
 import { DetourLayer } from "@/features/detours/DetourLayer";
 import { RestrictionLayer } from "@/features/restrictions/RestrictionLayer";
 import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
-import {
-  persistRestrictionDraft,
-  restoreRestrictionDraft,
-  takeRestrictionDraft,
-} from "@/features/restrictions/restrictionDraft";
+import { useRestrictionDraftPersistence } from "@/features/restrictions/useRestrictionDraftPersistence";
 import { RestrictionList } from "@/features/restrictions/RestrictionList";
 import { RestrictionPanel } from "@/features/restrictions/RestrictionPanel";
 import { PropertiesPanel } from "@/features/routes/PropertiesPanel";
@@ -122,24 +118,7 @@ function RouteWorkspaceInner() {
   const routeId = usePlottingStore((s) => s.routeId);
   const directionId = usePlottingStore((s) => s.directionId);
 
-  useEffect(() => {
-    const route = routeId;
-    const direction = directionId;
-    // M25/R2: the detail load fills the Direction after the Route opens, so
-    // this effect must react to it; reading once on route change left the
-    // saved range stranded in sessionStorage.
-    if (route && direction) {
-      const saved = takeRestrictionDraft(route, direction);
-      if (saved) restoreRestrictionDraft(saved);
-      else useRestrictionStore.getState().exit();
-    } else {
-      useRestrictionStore.getState().exit();
-    }
-    return () => {
-      if (route && direction) persistRestrictionDraft(route, direction);
-      useRestrictionStore.getState().exit();
-    };
-  }, [routeId, directionId]);
+  useRestrictionDraftPersistence(routeId, directionId);
 
   // Restriction editing follows the focused path. Switching alternatives or
   // returning to Main must re-scope the editor instead of leaving markers and
