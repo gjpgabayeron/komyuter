@@ -200,6 +200,13 @@ export function AccountTable({
       <AccountStatusDialog
         account={pending?.account ?? null}
         action={pending?.action ?? null}
+        current={
+          pending
+            ? (accounts.find((row) => row.userId === pending.account.userId) ??
+              null)
+            : null
+        }
+        actor={actor}
         onOpenChange={(open) => {
           if (!open) {
             setPending(null);

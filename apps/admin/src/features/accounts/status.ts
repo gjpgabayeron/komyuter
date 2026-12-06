@@ -42,6 +42,20 @@ export function lifecycleActionFor(
   return account.isActive ? "deactivate" : "reactivate";
 }
 
+/**
+ * True when the row the confirmation was opened for no longer offers the same
+ * lifecycle action: it flipped, moved out of reach, or vanished from the list.
+ * The table's rows are a snapshot, so the confirm re-derives the action from
+ * the live row instead of writing the intent the operator reviewed.
+ */
+export function statusConfirmStale(
+  action: AccountLifecycleAction,
+  current: AccountStatusView | null,
+  actor: RoleActor,
+): boolean {
+  return current === null || lifecycleActionFor(current, actor) !== action;
+}
+
 /** The active state as the dashboard names it (CONTEXT.md, Deactivated Account). */
 export function statusLabel(isActive: boolean): string {
   return isActive ? "Active" : "Deactivated";

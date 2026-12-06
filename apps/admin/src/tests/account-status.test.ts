@@ -8,6 +8,7 @@ import {
   filterAccountsByStatus,
   lastSignInLabel,
   lifecycleActionFor,
+  statusConfirmStale,
   statusLabel,
 } from "@/features/accounts/status";
 
@@ -126,6 +127,45 @@ describe("lifecycleActionFor", () => {
     expect(lifecycleActionFor(account({ role: plotter }), actor())).toBe(
       "deactivate",
     );
+  });
+});
+
+describe("statusConfirmStale", () => {
+  it("confirms while the live row still offers the same action", () => {
+    expect(statusConfirmStale("deactivate", account(), actor())).toBe(false);
+    expect(
+      statusConfirmStale("reactivate", account({ isActive: false }), actor()),
+    ).toBe(false);
+  });
+
+  it("is stale once the row flipped while the dialog sat open", () => {
+    expect(
+      statusConfirmStale("deactivate", account({ isActive: false }), actor()),
+    ).toBe(true);
+    expect(statusConfirmStale("reactivate", account(), actor())).toBe(true);
+  });
+
+  it("is stale once the row moved out of reach", () => {
+    // A peer Administrator: the live row is now at the actor's own level, so
+    // the server would refuse the write the dialog still offers.
+    expect(
+      statusConfirmStale(
+        "deactivate",
+        account({ role: ADMINISTRATOR_ROLE }),
+        actor(),
+      ),
+    ).toBe(true);
+    expect(
+      statusConfirmStale(
+        "deactivate",
+        account({ isSuperAdmin: true }),
+        actor(),
+      ),
+    ).toBe(true);
+  });
+
+  it("is stale once the row is gone from the list", () => {
+    expect(statusConfirmStale("deactivate", null, actor())).toBe(true);
   });
 });
 

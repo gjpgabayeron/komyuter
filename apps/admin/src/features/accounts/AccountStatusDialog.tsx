@@ -1,4 +1,5 @@
 import type { AccountSummary } from "@komyuter/shared";
+import { toast } from "sonner";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -9,12 +10,17 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { useSetAccountStatus } from "./queries";
-import type { AccountLifecycleAction } from "./status";
+import type { RoleActor } from "./roles";
+import { statusConfirmStale, type AccountLifecycleAction } from "./status";
 
 interface AccountStatusDialogProps {
   /** The Account pending a status change; null hides the dialog. */
   account: AccountSummary | null;
   action: AccountLifecycleAction | null;
+  /** The same Account as the list holds it now (null once it is gone). */
+  current: AccountSummary | null;
+  /** The acting Account, to re-derive whether the action still applies. */
+  actor: RoleActor;
   onOpenChange: (open: boolean) => void;
 }
 
@@ -28,6 +34,8 @@ interface AccountStatusDialogProps {
 export function AccountStatusDialog({
   account,
   action,
+  current,
+  actor,
   onOpenChange,
 }: AccountStatusDialogProps) {
   const setStatus = useSetAccountStatus();
@@ -37,6 +45,16 @@ export function AccountStatusDialog({
 
   const handleConfirm = async () => {
     if (!account || !action || pending) {
+      return;
+    }
+    // The row was captured when the dialog opened. If the live row no longer
+    // offers this action (flipped, out of reach, gone), writing the reviewed
+    // intent would apply it to a state the operator never saw — refuse instead.
+    if (statusConfirmStale(action, current, actor)) {
+      toast.error(
+        "This Account changed since the dialog opened. Review the row and try again.",
+      );
+      onOpenChange(false);
       return;
     }
     try {

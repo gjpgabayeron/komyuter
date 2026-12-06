@@ -16,8 +16,12 @@ const mocks = vi.hoisted(() => ({
   roles: [] as unknown[],
   invite: { isPending: false, mutateAsync: vi.fn() },
   reset: { isPending: false, mutateAsync: vi.fn() },
+  status: { isPending: false, mutateAsync: vi.fn() },
+  toast: { error: vi.fn() },
   noop: vi.fn(),
 }));
+
+vi.mock("sonner", () => ({ toast: mocks.toast }));
 
 vi.mock("@/features/accounts/queries", () => ({
   useRolesQuery: () => ({
@@ -27,10 +31,12 @@ vi.mock("@/features/accounts/queries", () => ({
   }),
   useInviteAccount: () => mocks.invite,
   useResetAccountPassword: () => mocks.reset,
+  useSetAccountStatus: () => mocks.status,
 }));
 
 import { InviteAccountDialog } from "@/features/accounts/InviteAccountDialog";
 import { ResetPasswordDialog } from "@/features/accounts/ResetPasswordDialog";
+import { AccountStatusDialog } from "@/features/accounts/AccountStatusDialog";
 
 const ADMINISTRATOR_ROLE = {
   roleId: "administrator",
@@ -72,6 +78,8 @@ beforeEach(() => {
   mocks.roles = [ADMINISTRATOR_ROLE];
   mocks.invite = { isPending: false, mutateAsync: vi.fn() };
   mocks.reset = { isPending: false, mutateAsync: vi.fn() };
+  mocks.status = { isPending: false, mutateAsync: vi.fn() };
+  mocks.toast.error.mockClear();
 });
 
 afterEach(() => {
@@ -247,6 +255,56 @@ describe("Issued Temporary Password is acknowledgement-only (RA-08)", () => {
     expect(screen.getByDisplayValue("temp-pass-9")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /done/i }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
+
+describe("AccountStatusDialog against a changed row (M-15)", () => {
+  const active: AccountSummary = { ...target, isActive: true };
+
+  it("refuses the confirm when the row flipped while the dialog sat open", () => {
+    const onOpenChange = vi.fn();
+    render(
+      <AccountStatusDialog
+        account={active}
+        current={{ ...active, isActive: false }}
+        action="deactivate"
+        actor={owner}
+        onOpenChange={onOpenChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
+
+    expect(mocks.status.mutateAsync).not.toHaveBeenCalled();
+    expect(mocks.toast.error).toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("writes the reviewed action while the live row still offers it", async () => {
+    const onOpenChange = vi.fn();
+    mocks.status.mutateAsync.mockResolvedValue({
+      ...active,
+      isActive: false,
+    });
+    render(
+      <AccountStatusDialog
+        account={active}
+        current={active}
+        action="deactivate"
+        actor={owner}
+        onOpenChange={onOpenChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
+
+    await waitFor(() =>
+      expect(mocks.status.mutateAsync).toHaveBeenCalledWith({
+        userId: active.userId,
+        isActive: false,
+      }),
+    );
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
