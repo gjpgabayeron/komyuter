@@ -439,7 +439,22 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   // instead of resending the version that already lost.
   const metaVersionRef = useRef<number | null>(null);
   const pendingRestoreRef = useRef<DraftPayload | null>(null);
+  // M-11: the route-visit epoch that asked for the pending restore, captured
+  // right before opening the target.
+  const pendingRestoreEpochRef = useRef<number | null>(null);
   const restoredRef = useRef<string | null>(null);
+
+  // M-7: one definition of "the live draft differs from its base". The offer
+  // filter and the restore guard must not disagree about whether work is at
+  // risk.
+  const isLiveDraftDirty = () => {
+    const live = usePlottingStore.getState();
+    const liveMeta =
+      live.routeMeta !== null &&
+      baseMetaRef.current !== null &&
+      !sameRouteMeta(live.routeMeta, baseMetaRef.current);
+    return live.draftDirty || liveMeta;
+  };
 
   const refreshDrafts = () => {
     if (!userId || !canWriteDraft) {
@@ -450,11 +465,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     // R1: an open-but-clean Route must still be offered its own saved draft,
     // or reopening after a reload silently strands the work until the TTL.
     const live = usePlottingStore.getState();
-    const liveMeta =
-      live.routeMeta !== null &&
-      baseMetaRef.current !== null &&
-      !sameRouteMeta(live.routeMeta, baseMetaRef.current);
-    const liveDirty = live.draftDirty || liveMeta;
+    const liveDirty = isLiveDraftDirty();
     setDraftOffers(
       listDrafts(userId).filter(
         (draft) =>
@@ -528,7 +539,17 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         state.routeMeta !== null &&
         baseMetaRef.current !== null &&
         !sameRouteMeta(state.routeMeta, baseMetaRef.current);
-      if (state.draftDirty || metaChanged) {
+      const dirtyNow = state.draftDirty || metaChanged;
+      const prevMetaChanged =
+        prevState.routeMeta !== null &&
+        baseMetaRef.current !== null &&
+        !sameRouteMeta(prevState.routeMeta, baseMetaRef.current);
+      // M-7: once this Route's own draft becomes dirty its saved slot must
+      // stop being offered as restorable — the operator is already editing it.
+      if (dirtyNow && !(prevState.draftDirty || prevMetaChanged)) {
+        refreshDrafts();
+      }
+      if (dirtyNow) {
         writer.save({
           routeId: state.routeId,
           directionId: state.directionId,
@@ -547,10 +568,6 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       // — drop the stored Draft so a stale copy is never offered again. N2: a
       // slot change (route switch / foreign restore) also turns the draft clean,
       // but that must never clear the slot the writer did not write.
-      const prevMetaChanged =
-        prevState.routeMeta !== null &&
-        baseMetaRef.current !== null &&
-        !sameRouteMeta(prevState.routeMeta, baseMetaRef.current);
       if (
         (prevState.draftDirty || prevMetaChanged) &&
         prevState.routeId === state.routeId &&
@@ -619,12 +636,22 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       // confirmation; its writer flushes only after the guard says yes.
       pendingRestoreRef.current = draft;
       if (showSave) {
-        requestCloseEdit(() =>
-          usePlottingStore.getState().openRoute(entry.routeId),
-        );
+        requestCloseEdit(() => {
+          // M-11: capture the visit after the leave sequence has closed the
+          // outgoing Route; the open below must be its next epoch.
+          pendingRestoreEpochRef.current = routeEpochRef.current;
+          usePlottingStore.getState().openRoute(entry.routeId);
+        });
         return;
       }
+      pendingRestoreEpochRef.current = routeEpochRef.current;
       usePlottingStore.getState().openRoute(entry.routeId);
+      return;
+    }
+    // M-7: offers are filtered while the live draft is dirty, but a stale
+    // offer (or a direct call) must never replace work that is not saved.
+    if (isLiveDraftDirty()) {
+      toast("Save or discard the current edits before restoring this draft.");
       return;
     }
     applyDraft(draft);
@@ -635,11 +662,26 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     const pending = pendingRestoreRef.current;
     if (!pending || !routeQuery.data) return;
     if (routeQuery.data.route_id !== pending.routeId) return;
+    const requestedEpoch = pendingRestoreEpochRef.current;
+    // M-11: adopt only on the visit that asked for it. If the operator moved
+    // again, or edited the target before its detail arrived, the saved draft
+    // stays in storage instead of overwriting the live work.
+    if (
+      routeId !== pending.routeId ||
+      requestedEpoch === null ||
+      routeEpochRef.current !== requestedEpoch + 1 ||
+      isLiveDraftDirty()
+    ) {
+      pendingRestoreRef.current = null;
+      pendingRestoreEpochRef.current = null;
+      return;
+    }
     pendingRestoreRef.current = null;
+    pendingRestoreEpochRef.current = null;
     const t = window.setTimeout(() => applyDraft(pending), 0);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeQuery.data]);
+  }, [routeQuery.data, routeId]);
 
   const discardDraft = (entry: DraftSummary) => {
     if (!userId) return;
@@ -1705,6 +1747,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
           if (!open) {
             pendingAfterLeaveRef.current = null;
             pendingRestoreRef.current = null;
+            pendingRestoreEpochRef.current = null;
             pendingUrlTargetRef.current = null;
           }
         }}

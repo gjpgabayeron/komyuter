@@ -1,4 +1,5 @@
 ﻿/* eslint-disable react-refresh/only-export-components -- test utility, not app code */
+import { useEffect } from "react";
 import type { ReactNode } from "react";
 import { render, type RenderResult } from "@testing-library/react";
 import {
@@ -17,6 +18,7 @@ import {
   RouteWorkspaceProvider,
   useRouteWorkspace,
 } from "@/features/routes/workspace/RouteWorkspaceProvider";
+
 import type { RouteDetail } from "@/features/routes/routesApi";
 
 /**
@@ -214,6 +216,27 @@ export interface HarnessOptions {
   children?: ReactNode;
   /** Use the real History API so the patched pushState is exercised (RA-09). */
   browser?: boolean;
+}
+
+export type CapturedWorkspace = ReturnType<typeof useRouteWorkspace>;
+
+/**
+ * Exposes the live workspace value to tests that need to call a handler with
+ * an offer captured earlier. Tests consume the hook through the harness so the
+ * harness's `vi.mock` registrations are in force; a direct provider import
+ * evaluates the real auth module first and fails with "useAuth must be used
+ * within an AuthProvider".
+ */
+export function WorkspaceCapture({
+  onValue,
+}: {
+  onValue: (value: CapturedWorkspace) => void;
+}) {
+  const value = useRouteWorkspace();
+  useEffect(() => {
+    onValue(value);
+  }, [onValue, value]);
+  return null;
 }
 
 export function Probe(): ReactNode {
