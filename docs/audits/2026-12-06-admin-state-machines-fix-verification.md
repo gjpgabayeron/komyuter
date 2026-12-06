@@ -146,3 +146,18 @@ not exercised by the suite. The green run does not close them.
 R1–R4 are fixed in the working tree on top of `9a96070`; `draftOfferOwnRoute.test.tsx` covers R1 and
 `detour-store.test.ts` covers the R4 session identity. R2's round-trip and R4's late-close behaviour
 still lack a dedicated render/hook test. T3, T4, T6, T7, T9 and T10 remain open test-integrity gaps.
+
+## 8. Second follow-up (R5/R6)
+
+A verification at `43c4e5a` confirmed R1–R4 and found two residual issues:
+
+- **R5 (Medium):** the saved restriction draft omitted `selectedId`; restoring a re-range created a
+  duplicate instead of updating the existing restriction. The draft record now carries it, and the
+  restore/persist helpers were extracted to `features/restrictions/restrictionDraft.ts` for a direct
+  round-trip test (`restrictionDraftPersistence.test.tsx`).
+- **R6 (Low):** a late detour save returned before clearing its draft when the editor had moved on.
+  Per-detour keys are now cleared regardless of session; the shared direction-scoped new-detour key
+  and the editor close still require the full session identity.
+
+Current verification: **76 files / 713 tests passed**, shared 22 tests, admin/server `tsc`, format
+green.

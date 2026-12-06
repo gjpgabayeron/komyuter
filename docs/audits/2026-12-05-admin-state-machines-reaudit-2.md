@@ -466,3 +466,18 @@ introduced or left by the fix pass. They are tracked here and were fixed on top 
 
 R1–R4 are fixed in the working tree on top of `9a96070`; the grouped commits are recorded in the
 repository history. T3, T4, T6, T7, T9 and T10 remain the test-integrity gaps noted in §11.2.
+
+## 13. Second fix-verification reaudit (2026-12-06)
+
+The verification at `43c4e5a` confirmed R1–R4 and found two residual issues.
+
+| Done | ID  | Severity | Finding and fix                                                                                                                                                                                                                              | Tests                                  |
+| ---- | --- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| [x]  | R5  | Medium   | A restored restriction draft did not carry `selectedId`, so saving took the create path and duplicated the range. The draft record now includes `selectedId`; restore and persist preserve it.                                               | `restrictionDraftPersistence.test.tsx` |
+| [x]  | R6  | Low      | A late detour save whose session identity no longer matched returned before clearing its draft. Per-detour keys are now cleared regardless of session; the shared new-detour key and the editor close still require the full identity match. | Code; no dedicated hook test           |
+
+The restriction draft helpers now live in `apps/admin/src/features/restrictions/restrictionDraft.ts`, so
+the round-trip is covered without mounting the page.
+
+Current verification after R5/R6: `corepack pnpm --filter admin test` — **76 files / 713 tests passed**;
+shared 22 tests, admin/server `tsc`, and format remain green.
