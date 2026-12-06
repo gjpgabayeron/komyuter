@@ -272,4 +272,43 @@ describe("Save lifecycle (WP2)", () => {
     });
     expect(screen.getByTestId("probe").dataset.conflict).toBe("false");
   });
+
+  it("keeps the next route locked while an abandoned save is in flight (M-5)", async () => {
+    const pending = deferred<unknown>();
+    workspaceMocks().replaceDirection.mockReturnValueOnce(pending.promise);
+    renderWorkspaceHarness({ path: ROUTE_PATH });
+
+    act(() => {
+      seedDirtyDirection();
+    });
+    fireEvent.click(screen.getByTestId("save"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(usePlottingStore.getState().saving).toBe(true);
+
+    // Leaving mid-save opens another Route. The batch is still running and
+    // `saveAll` refuses a second one, so the new Route must stay locked.
+    act(() => {
+      usePlottingStore
+        .getState()
+        .openRoute("33333333-3333-4333-8333-333333333333");
+    });
+
+    expect(usePlottingStore.getState().routeId).toBe(
+      "33333333-3333-4333-8333-333333333333",
+    );
+    expect(usePlottingStore.getState().saving).toBe(true);
+    expect(screen.getByTestId("probe").dataset.saving).toBe("true");
+
+    await act(async () => {
+      pending.resolve(savedDirectionFixture());
+      await pending.promise;
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(usePlottingStore.getState().saving).toBe(false);
+  });
 });

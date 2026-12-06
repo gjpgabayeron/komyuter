@@ -915,7 +915,11 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         routeMeta: null,
         connections: [],
         draftDirty: false,
-        saving: false,
+        // A save already in flight keeps the next Route locked: `saveAll`
+        // refuses a second batch through `saveInFlightRef`, so reporting
+        // `saving: false` here would leave Save looking available but inert
+        // until the old batch settles.
+        saving: get().saving,
         focusedRouteId: null,
         seedSource: null,
         history: emptyHistory(),
