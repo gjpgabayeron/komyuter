@@ -635,10 +635,17 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
               lastEntry.kind === "stop_dragged" ||
               lastEntry.kind === "stop_props_changed") &&
             lastEntry.path === undefined;
+          // M-9: a snap can restore the baseline (drag away and back); only a
+          // real content change is dirty.
+          const nextPolyline = samePath ? polyline : result.polyline;
           set({
-            polyline: samePath ? polyline : result.polyline,
+            polyline: nextPolyline,
             pathStopIds: snapStopIds,
-            draftDirty: true,
+            draftDirty: !draftMatchesBaseline(
+              get().stops,
+              nextPolyline,
+              get().savedBaseline,
+            ),
             history: samePath
               ? history
               : mergeable
@@ -1333,7 +1340,11 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       lastEditEntry = null;
       get().requestSnapPreview();
     },
-    setStops: (stops, polyline?: GeoLineString | null) =>
+    setStops: (stops, polyline?: GeoLineString | null) => {
+      // M-10: a bulk replacement must invalidate a snap requested for the old
+      // stops; otherwise its debounced answer can commit onto the new draft.
+      cancelPendingSnap();
+      snapGeneration += 1;
       set((state) => ({
         stops,
         // The provided path IS the draft: when a caller loads a saved route
@@ -1347,7 +1358,8 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         // A loaded path was derived for these stops.
         pathStopIds:
           polyline === undefined ? state.pathStopIds : stops.map((s) => s.id),
-      })),
+      }));
+    },
     setPolyline: (polyline) => set({ polyline }),
     setSnap: (snap) => set((state) => ({ snap: { ...state.snap, ...snap } })),
     // A map click closes the popup card. During a search session it leaves the

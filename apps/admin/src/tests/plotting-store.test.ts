@@ -1860,3 +1860,84 @@ describe("cache seed (Phase 2 — instant edit paint)", () => {
     expect(usePlottingStore.getState().seedSource).toBeNull();
   });
 });
+
+describe("snap commit honesty (M-9/M-10)", () => {
+  it("keeps a snap that restores the baseline clean", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(
+      async (coordinates: CoordinatePair[]): Promise<SnappedPath> => ({
+        polyline: { type: "LineString", coordinates },
+        distanceMeters: 100,
+        snapped: true,
+        warning: null,
+      }),
+    );
+    bindSnapFetcher(fetcher);
+
+    usePlottingStore.getState().addStop([122.5, 10.6], "A");
+    usePlottingStore.getState().addStop([122.51, 10.61], "B");
+    await vi.advanceTimersByTimeAsync(SNAP_DEBOUNCE_MS);
+    expect(usePlottingStore.getState().polyline).not.toBeNull();
+
+    // The committed value is the baseline; another snapshot of the same value
+    // must not turn Save on.
+    usePlottingStore.getState().captureSavedBaseline(3);
+    usePlottingStore.getState().requestSnapPreview();
+    await vi.advanceTimersByTimeAsync(SNAP_DEBOUNCE_MS);
+
+    expect(usePlottingStore.getState().draftDirty).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it("cancels a pending snap when setStops replaces the draft", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(
+      async (coordinates: CoordinatePair[]): Promise<SnappedPath> => ({
+        polyline: { type: "LineString", coordinates },
+        distanceMeters: 100,
+        snapped: true,
+        warning: null,
+      }),
+    );
+    bindSnapFetcher(fetcher);
+
+    usePlottingStore.getState().addStop([122.5, 10.6], "A");
+    usePlottingStore.getState().addStop([122.51, 10.61], "B");
+
+    // Load Latest / a draft restore replaces the stops before the debounce
+    // fires; the pending request belongs to the old draft and must not run.
+    const replacement: GeoLineString = {
+      type: "LineString",
+      coordinates: [
+        [122.6, 10.7],
+        [122.61, 10.71],
+      ],
+    };
+    usePlottingStore.getState().setStops(
+      [
+        {
+          id: "n1",
+          name: "New A",
+          type: "waiting_area",
+          location: [122.6, 10.7],
+        },
+        {
+          id: "n2",
+          name: "New B",
+          type: "waiting_area",
+          location: [122.61, 10.71],
+        },
+      ],
+      replacement,
+    );
+    await vi.advanceTimersByTimeAsync(SNAP_DEBOUNCE_MS + 100);
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(usePlottingStore.getState().polyline).toEqual(replacement);
+    expect(usePlottingStore.getState().stops.map((stop) => stop.id)).toEqual([
+      "n1",
+      "n2",
+    ]);
+    vi.useRealTimers();
+  });
+});
