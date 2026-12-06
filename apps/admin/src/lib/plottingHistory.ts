@@ -111,6 +111,29 @@ export interface DraftSlice {
   polyline: GeoLineString | null;
 }
 
+/**
+ * How many undo steps are kept. Deliberately small: a merged snap entry can
+ * carry two full polylines, and the whole stack is serialized into the
+ * localStorage draft on every autosave — an unbounded stack eventually exceeds
+ * the storage quota and the draft write is lost (M-12).
+ */
+export const HISTORY_LIMIT = 50;
+
+/** Trims a stack to its most recent HISTORY_LIMIT undo/redo steps. The oldest
+ *  entries are the ones dropped, so undo depth is bounded, not corrupted. */
+export function capHistory(stack: HistoryStack): HistoryStack {
+  const past =
+    stack.past.length > HISTORY_LIMIT
+      ? stack.past.slice(-HISTORY_LIMIT)
+      : stack.past;
+  const future =
+    stack.future.length > HISTORY_LIMIT
+      ? stack.future.slice(-HISTORY_LIMIT)
+      : stack.future;
+  if (past === stack.past && future === stack.future) return stack;
+  return { past, future };
+}
+
 export function emptyHistory(): HistoryStack {
   return { past: [], future: [] };
 }
@@ -120,7 +143,7 @@ export function pushHistory(
   stack: HistoryStack,
   entry: HistoryEntry,
 ): HistoryStack {
-  return { past: [...stack.past, entry], future: [] };
+  return capHistory({ past: [...stack.past, entry], future: [] });
 }
 
 export function canUndo(stack: HistoryStack): boolean {

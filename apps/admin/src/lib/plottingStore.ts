@@ -25,6 +25,7 @@ import {
 } from "./coords";
 import type { DraftDraft } from "./draft";
 import {
+  capHistory,
   coalesceDragEntry,
   coalescePropsEntry,
   emptyHistory,
@@ -1562,7 +1563,9 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         stops: payload.stops,
         polyline: payload.polyline,
         connections: payload.connections,
-        history: payload.history ?? emptyHistory(),
+        // M-12: a draft written before the cap could carry an oversized stack;
+        // trim it so the next autosave does not re-serialize it whole.
+        history: capHistory(payload.history ?? emptyHistory()),
         routeMeta: payload.routeMeta ?? null,
         directionId: payload.directionId,
         draftDirty: true,

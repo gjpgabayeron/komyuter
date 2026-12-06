@@ -143,12 +143,51 @@ function readIndex(userId: string, storage: StorageLike): DraftSummary[] {
   }
 }
 
+/**
+ * A localStorage write at the ~5 MB quota throws. A lost draft must never throw
+ * out of the edit action that triggered the autosave: the write is dropped, the
+ * editor stays usable, and the next autosave tries again (M-12).
+ */
+function writeSlot(storage: StorageLike, key: string, value: string): boolean {
+  try {
+    storage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function writeIndex(
   userId: string,
   entries: DraftSummary[],
   storage: StorageLike,
 ): void {
-  storage.setItem(draftIndexKey(userId), JSON.stringify(entries));
+  writeSlot(storage, draftIndexKey(userId), JSON.stringify(entries));
+}
+
+/**
+ * Drops this Account's expired draft slots and their index rows. Called before
+ * a write (to reclaim quota) and when the list is read, so a stale slot is
+ * deleted rather than lingering invisibly until its next load (M-12).
+ */
+function pruneExpiredDrafts(
+  userId: string,
+  storage: StorageLike,
+  now = Date.now(),
+): DraftSummary[] {
+  const entries = readIndex(userId, storage);
+  const live: DraftSummary[] = [];
+  let removed = 0;
+  for (const entry of entries) {
+    if (isDraftExpired(entry, now)) {
+      storage.removeItem(draftKey(userId, entry.routeId, entry.directionId));
+      removed += 1;
+    } else {
+      live.push(entry);
+    }
+  }
+  if (removed > 0) writeIndex(userId, live, storage);
+  return live;
 }
 
 function upsertIndex(
@@ -213,7 +252,11 @@ export function saveDraft(
     schemaVersion: DRAFT_SCHEMA_VERSION,
     savedAt: Date.now(),
   };
-  storage.setItem(key, JSON.stringify(stamped));
+  // Reclaim any expired slots first: they may be what filled the quota.
+  pruneExpiredDrafts(userId, storage, stamped.savedAt);
+  // A dropped write leaves the index untouched, so it never advertises a draft
+  // that is not there.
+  if (!writeSlot(storage, key, JSON.stringify(stamped))) return null;
   upsertIndex(userId, stamped, storage);
   return key;
 }
@@ -300,13 +343,18 @@ export function listDrafts(
   storage: StorageLike = defaultStorage(),
   now = Date.now(),
 ): DraftSummary[] {
-  const entries = readIndex(userId, storage);
+  const entries = pruneExpiredDrafts(userId, storage, now);
 
   if (entries.length === 0 && storage.key && storage.length !== undefined) {
     const prefix = `${DRAFT_KEY_PREFIX}.${userId}.`;
+    // Collect first: removing keys while enumerating shifts the indices and
+    // would skip the next slot.
+    const keys: string[] = [];
     for (let index = 0; index < storage.length; index++) {
       const key = storage.key(index);
-      if (!key || !key.startsWith(prefix)) continue;
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys) {
       const raw = storage.getItem(key);
       if (!raw) continue;
       try {
@@ -316,6 +364,10 @@ export function listDrafts(
           null,
           now,
         );
+        if (isDraftExpired(parsed, now)) {
+          storage.removeItem(key);
+          continue;
+        }
         entries.push({
           routeId: parsed.routeId,
           directionId: parsed.directionId,
@@ -330,9 +382,7 @@ export function listDrafts(
     writeIndex(userId, entries, storage);
   }
 
-  return entries
-    .filter((entry) => !isDraftExpired(entry, now))
-    .sort((a, b) => b.savedAt - a.savedAt);
+  return entries.sort((a, b) => b.savedAt - a.savedAt);
 }
 
 /**
@@ -360,7 +410,8 @@ function writeDetourDraft<T>(
   payload: T,
   storage: StorageLike,
 ): void {
-  storage.setItem(
+  writeSlot(
+    storage,
     key,
     JSON.stringify({ savedAt: Date.now(), directionId, detour: payload }),
   );

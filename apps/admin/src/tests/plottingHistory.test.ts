@@ -5,9 +5,11 @@ import { edgeId } from "@/lib/connections";
 import {
   canRedo,
   canUndo,
+  capHistory,
   coalesceDragEntry,
   coalescePropsEntry,
   emptyHistory,
+  HISTORY_LIMIT,
   pushHistory,
   redoChanges,
   undoChanges,
@@ -411,4 +413,57 @@ it("coalesces edits to DIFFERENT fields in one session without losing data", () 
   // Both fields' original and final values survive the merge.
   expect(last.before).toEqual({ name: "Old", type: "major_stop" });
   expect(last.after).toEqual({ name: "New", type: "terminal" });
+});
+
+describe("bounded history (M-12)", () => {
+  const drag = (stopId: string): HistoryEntry => ({
+    kind: "stop_dragged",
+    stopId,
+    from: L,
+    to: [122.51, 10.71],
+  });
+
+  it("pushHistory keeps only the newest HISTORY_LIMIT edits", () => {
+    let stack = emptyHistory();
+    for (let index = 0; index < HISTORY_LIMIT + 10; index++) {
+      stack = pushHistory(stack, drag(`s${index}`));
+    }
+
+    expect(stack.past).toHaveLength(HISTORY_LIMIT);
+    // The newest edit is still the last undo step; the oldest are the ones cut.
+    expect(stack.past[stack.past.length - 1]).toMatchObject({
+      stopId: `s${HISTORY_LIMIT + 9}`,
+    });
+    expect(stack.past[0]).toMatchObject({ stopId: "s10" });
+    expect(canUndo(stack)).toBe(true);
+  });
+
+  it("capHistory trims an oversized restored stack to the nearest steps", () => {
+    const past = Array.from({ length: HISTORY_LIMIT + 20 }, (_, index) =>
+      drag(`p${index}`),
+    );
+    const future = Array.from({ length: HISTORY_LIMIT + 5 }, (_, index) =>
+      drag(`f${index}`),
+    );
+
+    const capped = capHistory({ past, future });
+
+    expect(capped.past).toHaveLength(HISTORY_LIMIT);
+    expect(capped.future).toHaveLength(HISTORY_LIMIT);
+    // Undo pops the end of `past`; redo pops the end of `future` — both kept.
+    expect(capped.past[capped.past.length - 1]).toMatchObject({
+      stopId: `p${HISTORY_LIMIT + 19}`,
+    });
+    expect(capped.future[capped.future.length - 1]).toMatchObject({
+      stopId: `f${HISTORY_LIMIT + 4}`,
+    });
+  });
+
+  it("capHistory returns the same stack when it is already within the limit", () => {
+    const stack: HistoryStack = {
+      past: [drag("a")],
+      future: [drag("b")],
+    };
+    expect(capHistory(stack)).toBe(stack);
+  });
 });
