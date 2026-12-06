@@ -70,4 +70,34 @@ describe("Leave-anyway navigation (RA-09)", () => {
     expect(usePlottingStore.getState().routeId).toBeNull();
     expect(screen.queryByText(/unsaved changes/i)).toBeNull();
   });
+
+  it("treats a dismissed prompt as Stay and keeps the editor", async () => {
+    renderWithLink();
+    act(() => seedDirtyDirection());
+    await waitFor(() =>
+      expect(screen.getByTestId("probe").dataset.showSave).toBe("true"),
+    );
+
+    fireEvent.click(screen.getByTestId("to-overview"));
+    await screen.findByRole("button", { name: /leave anyway/i });
+
+    // L-19: Esc is the same answer as Stay. The pending navigation must be
+    // abandoned, not left armed behind a closed plate.
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    await waitFor(() => {
+      expect(screen.queryByText(/unsaved changes/i)).toBeNull();
+    });
+    expect(window.location.pathname).toBe(PATH_A);
+    expect(usePlottingStore.getState().routeId).toBe(ROUTE_A);
+    expect(screen.getByTestId("probe").dataset.showSave).toBe("true");
+
+    // A second leave request must still ask: the abandoned one was not replayed.
+    fireEvent.click(screen.getByTestId("to-overview"));
+    const again = await screen.findByRole("button", { name: /leave anyway/i });
+    fireEvent.click(again);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/accounts");
+    });
+  });
 });

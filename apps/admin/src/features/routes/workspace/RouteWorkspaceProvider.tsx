@@ -323,7 +323,6 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     const previous = previousRouteRef.current;
     previousRouteRef.current = routeId;
     if (previous === routeId) return;
-    routeEpochRef.current += 1;
     if (useDetourStore.getState().open) useDetourStore.getState().close();
     // RA-06: a preview pins one saved alternative; it cannot outlive the Route
     // whose Direction it belongs to.
@@ -374,10 +373,6 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   const urlChangeRef = useRef(false);
   const pendingUrlTargetRef = useRef<string | null>(null);
   const previousRouteRef = useRef<string | null>(routeId);
-  // M9: route id alone cannot distinguish A -> B -> A from the same visit.
-  // Every Route change bumps this epoch; an in-flight save captures it and
-  // refuses to write when the workspace has moved on.
-  const routeEpochRef = useRef(0);
   const editOriginRef = useRef<{ routeId: string; focused: boolean } | null>(
     null,
   );
@@ -639,12 +634,13 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         requestCloseEdit(() => {
           // M-11: capture the visit after the leave sequence has closed the
           // outgoing Route; the open below must be its next epoch.
-          pendingRestoreEpochRef.current = routeEpochRef.current;
+          pendingRestoreEpochRef.current =
+            usePlottingStore.getState().routeVisit;
           usePlottingStore.getState().openRoute(entry.routeId);
         });
         return;
       }
-      pendingRestoreEpochRef.current = routeEpochRef.current;
+      pendingRestoreEpochRef.current = usePlottingStore.getState().routeVisit;
       usePlottingStore.getState().openRoute(entry.routeId);
       return;
     }
@@ -669,7 +665,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     if (
       routeId !== pending.routeId ||
       requestedEpoch === null ||
-      routeEpochRef.current !== requestedEpoch + 1 ||
+      usePlottingStore.getState().routeVisit !== requestedEpoch + 1 ||
       isLiveDraftDirty()
     ) {
       pendingRestoreRef.current = null;
@@ -802,13 +798,13 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     // and refuse to apply a merge to whatever Route is open when it lands.
     const ownerRouteId = routeId;
     const ownerDirectionId = usePlottingStore.getState().directionId;
-    const ownerEpoch = routeEpochRef.current;
+    const ownerEpoch = usePlottingStore.getState().routeVisit;
     const stillOwned = (): boolean => {
       const live = usePlottingStore.getState();
       return (
         live.routeId === ownerRouteId &&
         live.directionId === ownerDirectionId &&
-        routeEpochRef.current === ownerEpoch
+        usePlottingStore.getState().routeVisit === ownerEpoch
       );
     };
 
@@ -905,13 +901,13 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     const beforeAwait = usePlottingStore.getState();
     const saveRouteId = beforeAwait.routeId;
     const editingIdBefore = beforeAwait.directionId;
-    const saveEpoch = routeEpochRef.current;
+    const saveEpoch = usePlottingStore.getState().routeVisit;
     const stillOwned = (): boolean => {
       const live = usePlottingStore.getState();
       return (
         live.routeId === saveRouteId &&
         live.directionId === editingIdBefore &&
-        routeEpochRef.current === saveEpoch
+        usePlottingStore.getState().routeVisit === saveEpoch
       );
     };
     await usePlottingStore.getState().resolvePendingSnap();
@@ -1211,7 +1207,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     // unconditionally afterwards. Capture the Route it belongs to; if the
     // admin leaves, discard the answer instead of re-seeding the new Route.
     const ownerRouteId = routeId;
-    const ownerEpoch = routeEpochRef.current;
+    const ownerEpoch = usePlottingStore.getState().routeVisit;
     setLoadLatestOpen(false);
     let detail: RouteDetail;
     try {
@@ -1225,7 +1221,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     }
     if (
       usePlottingStore.getState().routeId !== ownerRouteId ||
-      routeEpochRef.current !== ownerEpoch
+      usePlottingStore.getState().routeVisit !== ownerEpoch
     )
       return;
     const base = detail.directions[0];
@@ -1471,7 +1467,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     // Every post-await write compares against these, never the live store.
     const startStore = usePlottingStore.getState();
     const startRouteId = startStore.routeId;
-    const startEpoch = routeEpochRef.current;
+    const startEpoch = usePlottingStore.getState().routeVisit;
     const startMeta = startStore.routeMeta;
     const startRoute = routeQuery.data;
     // M9: ids alone cannot tell A -> B -> A apart. The epoch changes on every
@@ -1479,7 +1475,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     // is stale.
     const stillOwned = (): boolean =>
       usePlottingStore.getState().routeId === startRouteId &&
-      routeEpochRef.current === startEpoch;
+      usePlottingStore.getState().routeVisit === startEpoch;
     // WP7: every positional write bumps the aggregate Direction Version. The
     // batch threads the bump from one step to the next so the half after it is
     // based on what the half before it actually wrote.
@@ -1760,7 +1756,13 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       />
       <NavConfirmDialog
         open={navConfirmOpen}
-        onOpenChange={setNavConfirmOpen}
+        // Dismissing the plate (Esc, an overlay click, the close button) is the
+        // same answer as Stay: the pending navigation is abandoned rather than
+        // left armed for a later confirmation to carry out.
+        onOpenChange={(open) => {
+          if (open) setNavConfirmOpen(true);
+          else cancelLeaveNav();
+        }}
         onStay={cancelLeaveNav}
         onLeaveAnyway={confirmLeaveNav}
       />

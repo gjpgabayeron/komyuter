@@ -345,6 +345,14 @@ function poiDismissalFor(searchActive: boolean) {
 export interface PlottingState {
   /** Route being plotted (null = no route open). */
   routeId: string | null;
+  /**
+   * How many times a Route has been opened. The Route id cannot tell A → B → A
+   * from staying on A, so an in-flight save captures this counter and refuses
+   * to write once it has moved. It lives here rather than in a component ref so
+   * it advances inside `openRoute` itself: an effect would only notice after
+   * the render that batched both changes together.
+   */
+  routeVisit: number;
   /** Existing base direction being edited (null = a new direction will be POSTed). */
   directionId: string | null;
   /** Edit-mode pointer tool (Select vs Add). */
@@ -749,6 +757,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
 
   return {
     routeId: null,
+    routeVisit: 0,
     directionId: null,
     tool: "select",
     poi: null,
@@ -915,8 +924,9 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       cancelPendingSnap();
       snapGeneration += 1;
       lastEditEntry = null;
-      set({
+      set((state) => ({
         routeId,
+        routeVisit: state.routeVisit + 1,
         directionId: null,
         stops: [],
         polyline: null,
@@ -956,7 +966,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         pathStopIds: null,
         conflictPreview: null,
         poiFocus: null,
-      });
+      }));
       if (routeId !== null) {
         get().requestFit();
       }
@@ -1634,8 +1644,9 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       cancelPendingSnap();
       snapGeneration += 1;
       lastEditEntry = null;
-      set({
+      set((state) => ({
         routeId: null,
+        routeVisit: state.routeVisit + 1,
         directionId: null,
         tool: "select",
         poi: null,
@@ -1674,7 +1685,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         conflictPreview: null,
         poiFocus: null,
         mapViewport: null,
-      });
+      }));
     },
   };
 });

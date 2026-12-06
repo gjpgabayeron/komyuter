@@ -4,6 +4,7 @@ import { SaveIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { usePlottingStore } from "@/lib/plottingStore";
+import { dialogOwnsKeyboard } from "@/lib/keyboardGate";
 import { clearSelection } from "@/lib/selection";
 import { RouteMap } from "@/features/routes/RouteMap";
 import { MapProvider } from "react-map-gl/maplibre";
@@ -100,10 +101,7 @@ function RouteWorkspaceInner() {
   // Child dialogs (route delete, stop delete) are detected via the DOM — any
   // open role=dialog/alertdialog owns Esc. (The provider's own dialogs are
   // covered by the reactive `anyDialogOpen` from the hook.)
-  const childDialogOpen = () =>
-    document.querySelector(
-      '[role="dialog"], [role="alertdialog"], [role="menu"]',
-    ) !== null;
+  const childDialogOpen = () => dialogOwnsKeyboard(false, document);
 
   // Everything this page offers comes from the Account's effective set: a
   // read-only Account keeps the layout, the map, the lists and the selection,
@@ -197,6 +195,8 @@ function RouteWorkspaceInner() {
   useHotkeys(
     "mod+z",
     () => {
+      // L-17: a dialog owns the keyboard while it is open.
+      if (dialogOwnsKeyboard(anyDialogOpen, document)) return;
       const detour = useDetourStore.getState();
       if (detour.open) detour.undo();
       else usePlottingStore.getState().undo();
@@ -209,6 +209,7 @@ function RouteWorkspaceInner() {
   useHotkeys(
     "mod+shift+z",
     () => {
+      if (dialogOwnsKeyboard(anyDialogOpen, document)) return;
       const detour = useDetourStore.getState();
       if (detour.open) detour.redo();
       else usePlottingStore.getState().redo();
@@ -227,7 +228,9 @@ function RouteWorkspaceInner() {
   useHotkeys(
     "esc",
     () => {
-      if (childDialogOpen()) return;
+      if (childDialogOpen()) {
+        return;
+      }
       const el = document.activeElement;
       if (
         el instanceof HTMLInputElement ||

@@ -1962,6 +1962,19 @@ describe("snap commit honesty (M-9/M-10)", () => {
   });
 });
 
+describe("route visits (L-18)", () => {
+  it("advances on every open and reset, so A to B to A is a new visit", () => {
+    const start = usePlottingStore.getState().routeVisit;
+    usePlottingStore.getState().openRoute("route-a");
+    expect(usePlottingStore.getState().routeVisit).toBe(start + 1);
+    usePlottingStore.getState().openRoute("route-b");
+    usePlottingStore.getState().openRoute("route-a");
+    expect(usePlottingStore.getState().routeVisit).toBe(start + 3);
+    usePlottingStore.getState().reset();
+    expect(usePlottingStore.getState().routeVisit).toBe(start + 4);
+  });
+});
+
 describe("rewired chain and the clean predicate (M-13)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
