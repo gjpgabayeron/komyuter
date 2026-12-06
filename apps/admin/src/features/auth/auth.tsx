@@ -68,12 +68,15 @@ export interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 /**
- * Startup session restoration. Distinguishes three outcomes:
+ * Startup session restoration. Distinguishes four outcomes:
  *  - valid session            → `authenticated`
  *  - 401 (expired/invalid)    → `unauthenticated`, token cleared
  *  - unreachable backend      → `unreachable`, token KEPT so a retry (or a
  *    later reload) can resume the session without re-signing in. The token is
  *    only ever dropped for an actual UNAUTHORIZED response.
+ *  - anything else            → `unreachable` too (L-8): the answer says nothing
+ *    about the token, so claiming signed-out while still holding it would be a
+ *    lie and the next request could well succeed.
  */
 export async function restoreSession(): Promise<RestoreResult> {
   if (!getStoredToken()) {
@@ -97,7 +100,13 @@ export async function restoreSession(): Promise<RestoreResult> {
     if (isUnreachable(error)) {
       return { status: "unreachable", user: null };
     }
-    return { status: "unauthenticated", user: null };
+    // L-8: anything else (an unexpected 4xx, a malformed answer) leaves the
+    // session's validity unknown, and the token is still stored. Reporting
+    // `unauthenticated` while holding that token would send the operator to the
+    // sign-in plate with a session Secret still in storage — and the next
+    // request could well succeed. `unreachable` is the honest state: it keeps
+    // the token and retries, and signing out is available from that plate.
+    return { status: "unreachable", user: null };
   }
 }
 
@@ -128,12 +137,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retryingRef = useRef(false);
   const retryAttemptRef = useRef(0);
   const lastFocusRefreshRef = useRef(0);
+  /**
+   * L-10: the identity read is shared while one is in flight. Several 403s can
+   * land together (a page firing parallel requests, plus a focus refresh), and
+   * N independent `/me` calls would each resolve with a different Permission
+   * set — the last one wins, so the screen could briefly show a set the server
+   * has already moved past.
+   */
+  const refreshInFlightRef = useRef<{
+    epoch: number;
+    promise: Promise<void>;
+  } | null>(null);
 
   const applyRestore = useCallback((result: RestoreResult, epoch: number) => {
     if (epoch !== epochRef.current) return;
     // H5: a successful restore is a new session. Clear the latch left by an
     // earlier revocation, or its next real expiry is swallowed forever.
-    if (result.status === "authenticated") {
+    // L-11: an `unauthenticated` answer is the identity layer's final word on
+    // the session too — the latch described a session that no longer exists, so
+    // leaving it set would caption the sign-in plate with an ending the operator
+    // has already moved past. `unreachable` says nothing about the session, so
+    // the explanation stays until a reading actually lands.
+    if (result.status !== "unreachable") {
       endReasonRef.current = "none";
       setEndReason("none");
     }
@@ -200,6 +225,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearClientState();
       epochRef.current += 1;
       const epoch = epochRef.current;
+      // L-7: the stored token no longer names the identity on screen, and the
+      // restore below is a network round trip. Showing the previous Account
+      // until it lands (and leaving its Permissions usable) would act on an
+      // identity this tab can no longer vouch for.
+      setUser(null);
+      setStatus("loading");
       void restoreSession()
         .then((result) => applyRestore(result, epoch))
         .catch(() => {});
@@ -217,6 +248,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus("authenticating");
     setEndReason("none");
     setUser(null);
+    // L-9: the residue exists so a late refusal for the token that just expired
+    // is still attributed to that session (RA-38). A new attempt is a new
+    // session: request health from the old one must not relabel this one.
+    forgetExpiredToken();
     // M-3: what this attempt starts with. A failed attempt may only clear that
     // token; another tab may have stored a fresh one while it was in flight.
     const startingToken = getStoredToken();
@@ -270,9 +305,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /** Re-reads the identity the server currently resolves for this session. */
   const refreshUser = useCallback(async () => {
     const epoch = epochRef.current;
-    const currentUser = await me();
-    if (epoch === epochRef.current && currentUser) {
-      setUser(currentUser);
+    const inFlight = refreshInFlightRef.current;
+    if (inFlight && inFlight.epoch === epoch) return inFlight.promise;
+    const promise = (async () => {
+      const currentUser = await me();
+      if (epoch === epochRef.current && currentUser) {
+        setUser(currentUser);
+      }
+    })();
+    refreshInFlightRef.current = { epoch, promise };
+    try {
+      await promise;
+    } finally {
+      if (refreshInFlightRef.current?.promise === promise) {
+        refreshInFlightRef.current = null;
+      }
     }
   }, []);
 

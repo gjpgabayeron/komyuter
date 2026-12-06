@@ -93,6 +93,15 @@ function Probe(): ReactNode {
         Sign out
       </button>
       <button
+        data-testid="refresh-twice"
+        onClick={() => {
+          void auth.refreshUser().catch(() => {});
+          void auth.refreshUser().catch(() => {});
+        }}
+      >
+        Refresh twice
+      </button>
+      <button
         data-testid="change-password"
         onClick={() => {
           void auth
@@ -506,5 +515,102 @@ describe("Identity change clears client state (T3)", () => {
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
     expect(usePlottingStore.getState().stops).toHaveLength(0);
     expect(usePlottingStore.getState().routeId).toBeNull();
+  });
+});
+
+describe("Session edges (L-7, L-8, L-10, L-11)", () => {
+  it("stops vouching for the old identity the moment the token is swapped (L-7)", async () => {
+    mocks.me.mockResolvedValue(mocks.userA);
+    setStoredToken("token-1");
+    renderAuth();
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("user-a");
+
+    // The restore for the new token has not answered yet: the tab must not keep
+    // showing (and acting as) the Account the old token named.
+    const pending = deferred<typeof mocks.userA | null>();
+    mocks.me.mockReturnValue(pending.promise);
+    act(() => {
+      setStoredToken("token-2");
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "komyuter.admin.token",
+          newValue: "token-2",
+        }),
+      );
+    });
+
+    const during = screen.getByTestId("auth-probe");
+    expect(during.dataset.status).toBe("loading");
+    expect(during.dataset.user).toBe("");
+
+    await act(async () => {
+      pending.resolve(mocks.userB);
+      await pending.promise;
+    });
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("user-b");
+  });
+
+  it("keeps the token and retries when the identity read fails unexpectedly (L-8)", async () => {
+    mocks.me.mockRejectedValue(new ApiError("INTERNAL", "boom", 400));
+    setStoredToken("token-1");
+    renderAuth();
+    await flush();
+
+    const probe = screen.getByTestId("auth-probe");
+    // Reporting a signed-out state while the token is still stored would send
+    // the operator to the sign-in plate holding a session that may be valid.
+    expect(probe.dataset.status).toBe("unreachable");
+    expect(getStoredToken()).toBe("token-1");
+  });
+
+  it("shares one identity read between simultaneous requests (L-10)", async () => {
+    mocks.me.mockResolvedValue(mocks.userA);
+    setStoredToken("token-1");
+    renderAuth();
+    await flush();
+
+    const pending = deferred<typeof mocks.userA | null>();
+    mocks.me.mockReturnValue(pending.promise);
+    mocks.me.mockClear();
+    fireEvent.click(screen.getByTestId("refresh-twice"));
+
+    expect(mocks.me).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve(mocks.userA);
+      await pending.promise;
+    });
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.user).toBe("user-a");
+  });
+
+  it("clears an earlier ending once a newer restore says the session is gone (L-11)", async () => {
+    mocks.me.mockResolvedValue(mocks.userA);
+    setStoredToken("token-1");
+    renderAuth();
+    await flush();
+
+    act(() => emitAccessRevoked());
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.endReason).toBe("revoked");
+
+    // A fresh reading that finds no session supersedes that explanation; the
+    // sign-in plate must not keep captioning an ending the operator left behind.
+    act(() => {
+      clearStoredToken();
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "komyuter.admin.token",
+          newValue: null,
+        }),
+      );
+    });
+    await flush();
+
+    const probe = screen.getByTestId("auth-probe");
+    expect(probe.dataset.endReason).toBe("none");
+    expect(probe.dataset.revoked).toBe("false");
+    expect(probe.dataset.status).toBe("unauthenticated");
   });
 });

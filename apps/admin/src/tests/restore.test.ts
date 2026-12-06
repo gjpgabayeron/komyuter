@@ -117,12 +117,14 @@ describe("restoreSession", () => {
     expect(getStoredToken()).toBe("still-good-token");
   });
 
-  it("treats other non-401 failures as a sign-out but keeps the token", async () => {
+  it("keeps an unexpected refusal unreachable, not signed out", async () => {
     setStoredToken("odd-token");
     mockedMe.mockRejectedValue(new ApiError("FORBIDDEN", "Not allowed", 403));
 
     const result = await restoreSession();
-    expect(result.status).toBe("unauthenticated");
+    // L-8: the token is still stored, so the identity layer has not said the
+    // session ended. Only a 401 may claim that.
+    expect(result.status).toBe("unreachable");
     expect(getStoredToken()).toBe("odd-token");
   });
 });
