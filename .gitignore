@@ -12,6 +12,10 @@ public/dist
 
 # AI Related Files
 .opencode/*
+# ...except the audit procedure: it is the repo's shared method, and skills are
+# instructions rather than machine-local state. `opencode.json` stays ignored —
+# it carries a provider credential.
+!.opencode/skills/
 .reasonix/*
 
 # navbench — benchmark harness outputs (timings/artifacts, not source)

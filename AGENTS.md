@@ -36,7 +36,9 @@
 
 ## Agent skills
 
-The engineering workflow is driven by skills. Installed here: `grilling`, `domain-modeling`, `codebase-design`, `code-review`, `improve-codebase-architecture`, `handoff`. The issue-workflow skills (`to-spec`, `to-tickets`, `triage`) are not installed yet; install them before relying on an issue-driven flow. Their per-repo configuration lives in `docs/agents/` and is already in place.
+The engineering workflow is driven by skills. Installed here: `audit`, `grilling`, `domain-modeling`, `codebase-design`, `code-review`, `improve-codebase-architecture`, `handoff`. The issue-workflow skills (`to-spec`, `to-tickets`, `triage`) are not installed yet; install them before relying on an issue-driven flow. Their per-repo configuration lives in `docs/agents/` and is already in place.
+
+Audits run under `.opencode/skills/audit/SKILL.md`: report-only, graded `High` / `Medium` / `Low` / `Test` (there is no `Critical`; reachable corruption of data or identity state is flagged stop-ship instead), with a bounded budget and a severity-based exit rather than "nothing found". Reports stay in `docs/audits/`; accepted risk and the closed defect classes live in `docs/audits/accepted-risk.md` and `docs/audits/classes.md`.
 
 ### Issue tracker
 
