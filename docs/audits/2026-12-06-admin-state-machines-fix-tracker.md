@@ -1,4 +1,7 @@
-# Admin state-machine fix tracker
+#
+
+M-14 and T26 are deliberately open: the fare-edit precondition needs a `fare_configs.version` column and a server-side check, so it is scheduled with the schema work rather than the SPA pass.
+Admin state-machine fix tracker
 
 **Created:** 2026-12-06
 **Baseline:** `fix/admin-state-machine` at `35f00a7` (`fix(admin): clear a late detour save's own draft`)
@@ -70,9 +73,9 @@ larger problem, add a new row rather than silently widening the scope.
 | Bucket | Count | Open |
 | ------ | ----: | ---: |
 | High   |     2 |    0 |
-| Medium |    16 |    0 |
+| Medium |    16 |    1 |
 | Low    |    26 |    0 |
-| Test   |    22 |    0 |
+| Test   |    22 |    1 |
 
 Test count = 6 inherited gaps (T3, T4, T6, T7, T9, T10) + 16 new requirements (T11–T26).
 
