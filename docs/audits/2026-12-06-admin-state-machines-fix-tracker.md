@@ -118,8 +118,10 @@ Test count = 6 inherited gaps (T3, T4, T6, T7, T9, T10) + 16 new requirements (T
   `searchActive` rather than row count alone.
 - **Test:** T12 — deferred area-search promise, exit, resolve; assert no search state/candidates and
   no panel.
-- **Status:** ☐ · **Commit:** — · **Notes:** the subagent's “still interactive” claim was wrong; the
-  defect is the ghost plate, not live controls.
+- **Status:** ☑ · **Commit:** `fix(admin): end a search session with its answers` · **Notes:** every
+  session end (exit, clear, sub-3-character query, searchActive false) bumps the epoch and aborts the
+  area controller; both query paths require a live session at commit. T12 covers the late area answer
+  and the ghost plate; both tests were red on the parent and are green now.
 
 ---
 
@@ -196,7 +198,7 @@ keep their meaning from `reaudit-2`; T11+ are the new requirements from this aud
 | T9  | Provider-level `restoreDraft`, `discardDraft`, `deletedSession`, `applyMerged`                            | `workspaceHarness.test.tsx` or new `workspaceOwnership.test.tsx` | M-7, M-11 | ☐      |
 | T10 | `popstate` and `beforeunload` with a dirty draft                                                          | `leaveNav.test.tsx` / `navigationGuards.test.tsx`                | — (debt)  | ☐      |
 | T11 | Metadata 409 re-base with disjoint fields: colleague's field survives, local field lands                  | new `metadataConflictMerge.test.tsx`                             | H-A       | ☐      |
-| T12 | Late area-search answer after exit: no state, no candidates, no ghost panel                               | `searchSession.test.tsx`                                         | H-B       | ☐      |
+| T12 | Late area-search answer after exit: no state, no candidates, no ghost panel                               | `searchSession.test.tsx`                                         | H-B       | ☑      |
 | T13 | Detour failure after a branch switch: the error lands on the editor it belongs to, or nowhere             | new `detourSaveOwnership.test.tsx`                               | M-1       | ☐      |
 | T14 | Detour edit save resolving after a newer session reopened the same detour does not clear the new draft    | new `detourDraftClear.test.tsx`                                  | M-2       | ☐      |
 | T15 | Failed sign-in with a foreign token stored: the foreign token survives                                    | `auth-hardening.test.tsx`                                        | M-3       | ☐      |
@@ -261,9 +263,10 @@ which may need its own commit if a fix does not naturally touch that suite.
 
 ## 9. Progress log
 
-| Date       | Item | Commit | Verification | Notes                                        |
-| ---------- | ---- | ------ | ------------ | -------------------------------------------- |
-| 2026-12-06 | —    | —      | —            | Tracker created; implementation not started. |
+| Date       | Item | Commit                                              | Verification                                                                                          | Notes                                               |
+| ---------- | ---- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| 2026-12-06 | —    | —                                                   | —                                                                                                     | Tracker created; implementation not started.        |
+| 2026-12-06 | H-B  | `fix(admin): end a search session with its answers` | 76 files / 715 tests green; admin `tsc --noEmit` clean; eslint clean on changed files; Prettier clean | T12 added (2 tests), both red on the parent commit. |
 
 ---
 
@@ -272,8 +275,8 @@ which may need its own commit if a fix does not naturally touch that suite.
 - [ ] The finding is addressed at the state-machine source (store/provider/hook), not only at the call site.
 - [ ] The test fails on the parent commit and passes on this one.
 - [ ] `corepack pnpm --filter admin test`
-- [ ] `corepack pnpm --filter admin typecheck`
-- [ ] `corepack pnpm lint`
+- [ ] `corepack pnpm exec tsc --noEmit -p apps/admin/tsconfig.json`
+- [ ] `corepack pnpm lint` (or eslint on the changed files while the ignored `.security-audit/` artifact is present)
 - [ ] `corepack pnpm format:check`
 - [ ] Server/shared gates if touched.
 - [ ] Tracker row updated (status, commit, notes).

@@ -112,9 +112,11 @@ export function SearchResultsPanel() {
   // snapshot instead: that answer never had a plate to animate.
   const snapshotRef = useRef<SearchSnapshot | null>(null);
   const [, setTransitionTick] = useState(0);
-  if (liveState !== "absent") snapshotRef.current = live;
+  // Only a live session may update the snapshot. A late answer that lands
+  // after the session ended must not resurrect the plate.
+  if (searchActive && liveState !== "absent") snapshotRef.current = live;
   const closing = !searchActive && snapshotRef.current !== null;
-  const view = closing && liveState === "absent" ? snapshotRef.current! : live;
+  const view = closing ? snapshotRef.current! : live;
   const state = panelStateOf(view);
 
   useEffect(() => {
@@ -164,6 +166,10 @@ export function SearchResultsPanel() {
     const clamped = Math.max(0, Math.min(index, view.candidates.length - 1));
     rowRefs.current[clamped]?.focus();
   };
+
+  // Once a session is over and its slide-out has finished, the plate is gone —
+  // whatever a late answer may have published to the store.
+  if (!searchActive && snapshotRef.current === null) return null;
 
   // A confident single hit is shown by the map marker and its popup; the plate
   // is deliberately absent (frame spec, five states).
