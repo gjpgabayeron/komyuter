@@ -19,6 +19,11 @@ import { useDetourStore } from "@/features/detours/detourStore";
 import { DetourLayer } from "@/features/detours/DetourLayer";
 import { RestrictionLayer } from "@/features/restrictions/RestrictionLayer";
 import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import {
+  persistRestrictionDraft,
+  restoreRestrictionDraft,
+  takeRestrictionDraft,
+} from "@/features/restrictions/restrictionDraft";
 import { RestrictionList } from "@/features/restrictions/RestrictionList";
 import { RestrictionPanel } from "@/features/restrictions/RestrictionPanel";
 import { PropertiesPanel } from "@/features/routes/PropertiesPanel";
@@ -55,23 +60,6 @@ const SNAP_WARNING_COPY: Record<string, string> = {
   upstream_error:
     "Road following is unavailable right now — showing a straight line. Place another stop to retry.",
 };
-
-/** M25: a dirty restriction range is not a route Draft; Back/unmount would
- *  drop it silently. Session storage keeps it for this tab and this route. */
-interface SavedRestrictionDraft {
-  routeId: string;
-  directionId: string;
-  fromIndex: number | null;
-  toIndex: number | null;
-  mode: "picking" | "idle";
-  kind: string;
-  detourId: string | null;
-  note: string;
-  isActive: boolean;
-}
-
-const restrictionDraftKey = (routeId: string, directionId: string) =>
-  `komyuter.restriction-draft.${routeId}.${directionId}`;
 
 /**
  * The Route Workspace — a three-column, four-state orchestrator (ADR-0014).
@@ -141,59 +129,14 @@ function RouteWorkspaceInner() {
     // this effect must react to it; reading once on route change left the
     // saved range stranded in sessionStorage.
     if (route && direction) {
-      try {
-        const raw = window.sessionStorage.getItem(
-          restrictionDraftKey(route, direction),
-        );
-        if (raw) {
-          const saved = JSON.parse(raw) as SavedRestrictionDraft;
-          window.sessionStorage.removeItem(
-            restrictionDraftKey(route, direction),
-          );
-          useRestrictionStore.getState().enter();
-          useRestrictionStore.setState({
-            dirty: true,
-            fromIndex: saved.fromIndex,
-            toIndex: saved.toIndex,
-            mode: saved.fromIndex === null ? "picking" : saved.mode,
-            kind: saved.kind as never,
-            detourId: saved.detourId,
-            note: saved.note,
-            isActive: saved.isActive,
-          });
-        } else {
-          useRestrictionStore.getState().exit();
-        }
-      } catch {
-        useRestrictionStore.getState().exit();
-      }
+      const saved = takeRestrictionDraft(route, direction);
+      if (saved) restoreRestrictionDraft(saved);
+      else useRestrictionStore.getState().exit();
     } else {
       useRestrictionStore.getState().exit();
     }
     return () => {
-      const state = useRestrictionStore.getState();
-      if (route && direction && state.editing && state.dirty) {
-        try {
-          const saved: SavedRestrictionDraft = {
-            routeId: route,
-            directionId: direction,
-            fromIndex: state.fromIndex,
-            toIndex: state.toIndex,
-            mode: state.mode,
-            kind: state.kind,
-            detourId: state.detourId,
-            note: state.note,
-            isActive: state.isActive,
-          };
-          window.sessionStorage.setItem(
-            restrictionDraftKey(route, direction),
-            JSON.stringify(saved),
-          );
-        } catch {
-          // Session storage is best-effort; the leave guard still covers the
-          // in-app navigation paths that can show a dialog.
-        }
-      }
+      if (route && direction) persistRestrictionDraft(route, direction);
       useRestrictionStore.getState().exit();
     };
   }, [routeId, directionId]);
