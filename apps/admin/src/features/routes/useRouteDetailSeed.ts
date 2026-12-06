@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { baselineMatchesServer } from "@/lib/baselineContent";
 import { readOverviewCache } from "@/lib/overviewCache";
 import { usePlottingStore } from "@/lib/plottingStore";
 import type { RouteDetail } from "./routesApi";
@@ -42,6 +43,21 @@ export function useRouteDetailSeed(
         store.captureSavedBaseline(base.version);
         store.requestFit();
         usePlottingStore.setState({ seedSource: "detail" });
+      } else if (
+        state.draftDirty &&
+        state.savedBaseline !== null &&
+        (state.savedBaseline.version ?? 0) < 1 &&
+        baselineMatchesServer(
+          state.savedBaseline,
+          base.stops,
+          base.base_polyline,
+        )
+      ) {
+        // L-21: the draft was seeded from the cached overview, which carries no
+        // Version, and it was edited before this detail landed. Its ancestor is
+        // exactly this Direction, so the Version is adopted rather than leaving
+        // a save the server would have to refuse.
+        store.adoptBaselineVersion(base.version);
       }
       return; // dirty draft — never clobber
     }

@@ -1881,6 +1881,36 @@ describe("cache seed (Phase 2 — instant edit paint)", () => {
   });
 });
 
+describe("baseline version adoption (L-21)", () => {
+  it("fills a baseline captured without a version and leaves the edit dirty", () => {
+    const store = usePlottingStore.getState();
+    store.openRoute("route-1");
+    store.addStop([122.5, 10.6], "A");
+    store.captureSavedBaseline();
+    store.updateStop(usePlottingStore.getState().stops[0].id, {
+      name: "A edited",
+    });
+
+    usePlottingStore.getState().adoptBaselineVersion(7);
+
+    const after = usePlottingStore.getState();
+    expect(after.savedBaseline?.version).toBe(7);
+    expect(after.savedBaseline?.stops[0]?.name).toBe("A");
+    expect(after.draftDirty).toBe(true);
+  });
+
+  it("does not move a baseline that already knows its version", () => {
+    const store = usePlottingStore.getState();
+    store.openRoute("route-1");
+    store.addStop([122.5, 10.6], "A");
+    store.captureSavedBaseline(3);
+
+    usePlottingStore.getState().adoptBaselineVersion(9);
+
+    expect(usePlottingStore.getState().savedBaseline?.version).toBe(3);
+  });
+});
+
 describe("snap commit honesty (M-9/M-10)", () => {
   it("keeps a snap that restores the baseline clean", async () => {
     vi.useFakeTimers();

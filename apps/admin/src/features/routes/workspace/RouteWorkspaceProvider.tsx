@@ -893,6 +893,18 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   const replaceSave = useReplaceDirectionMutation(directionId ?? "");
   const updateMeta = useUpdateRouteMutation(routeId ?? "");
 
+  /**
+   * L-21: a save whose base version is unknown cannot be written without
+   * last-write-wins. The only honest way out is the server's current state, so
+   * the refusal offers the same Load Latest the conflict resolver does instead
+   * of a dead-end toast the operator can only stare at.
+   */
+  const offerReload = () => {
+    toast.error("Reload the route before saving.", {
+      action: { label: "Load latest", onClick: () => setLoadLatestOpen(true) },
+    });
+  };
+
   /** Persists the plotting draft (stops + path). Returns true on success. */
   const savePlot = async (retried = false): Promise<boolean> => {
     // RA-05: capture ownership BEFORE the snap await. The admin can switch a
@@ -1047,12 +1059,12 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       ? routeQuery.data?.directions.find((d) => d.direction_id === editingId)
       : undefined;
     if (editingId && !currentDirection) {
-      toast.error("Reload the route before saving.");
+      offerReload();
       return false;
     }
     const baseVersion = baseRef.current?.version ?? 0;
     if (editingId && baseVersion < 1) {
-      toast.error("Reload the route before saving.");
+      offerReload();
       return false;
     }
 
@@ -1491,7 +1503,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       // silently behind.
       if (useDetourStore.getState().open) {
         if (directionVersion === null || directionVersion < 1) {
-          toast.error("Reload the route before saving.");
+          offerReload();
           return;
         }
         const result = await saveDetour(directionVersion);
@@ -1522,7 +1534,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       }
       if (restrictionDirty) {
         if (directionVersion === null || directionVersion < 1) {
-          toast.error("Reload the route before saving.");
+          offerReload();
           return;
         }
         const result = await saveRestriction(directionVersion);

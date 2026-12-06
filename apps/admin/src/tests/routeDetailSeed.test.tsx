@@ -117,4 +117,77 @@ describe("route detail seeding (M-8)", () => {
     expect(after.stops[0]?.name).toBe("One edited");
     expect(after.savedBaseline?.version).toBe(3);
   });
+
+  it("adopts the version of a cache seed edited before the detail landed (L-21)", () => {
+    const store = usePlottingStore.getState();
+    store.openRoute(ROUTE_ID);
+    // The overview cache carries no Direction Version, so this baseline has
+    // none: `version` stays null while the operator edits.
+    store.seedFromOverview({
+      polyline: {
+        type: "LineString",
+        coordinates: [
+          [121, 14],
+          [121.01, 14.01],
+        ],
+      },
+      stops: [
+        { id: "s1", name: "One", type: "major_stop", location: [121, 14] },
+      ],
+    });
+    store.setDirectionId(DIRECTION_ID);
+    store.updateStop("s1", { name: "One edited" });
+    expect(usePlottingStore.getState().savedBaseline?.version).toBeNull();
+
+    const { rerender } = renderHook(
+      ({ route }: { route: RouteDetail }) =>
+        useRouteDetailSeed(ROUTE_ID, route),
+      {
+        initialProps: {
+          route: detail(5, [{ id: "s1", name: "One", location: [121, 14] }]),
+        },
+      },
+    );
+    rerender({
+      route: detail(5, [{ id: "s1", name: "One", location: [121, 14] }]),
+    });
+
+    const after = usePlottingStore.getState();
+    expect(after.savedBaseline?.version).toBe(5);
+    // Adopting the version is not a save: the edit is still the operator's.
+    expect(after.draftDirty).toBe(true);
+    expect(after.stops[0]?.name).toBe("One edited");
+  });
+
+  it("leaves the version unknown when the ancestor is not the server's content (L-21)", () => {
+    const store = usePlottingStore.getState();
+    store.openRoute(ROUTE_ID);
+    store.seedFromOverview({
+      polyline: {
+        type: "LineString",
+        coordinates: [
+          [121, 14],
+          [121.01, 14.01],
+        ],
+      },
+      stops: [
+        { id: "s1", name: "One", type: "major_stop", location: [121, 14] },
+      ],
+    });
+    store.setDirectionId(DIRECTION_ID);
+    store.updateStop("s1", { name: "One edited" });
+
+    renderHook(
+      () =>
+        useRouteDetailSeed(
+          ROUTE_ID,
+          detail(5, [{ id: "s9", name: "Nine", location: [121.02, 14.02] }]),
+        ),
+      {},
+    );
+
+    const after = usePlottingStore.getState();
+    expect(after.savedBaseline?.version).toBeNull();
+    expect(after.stops.map((stop) => stop.id)).toEqual(["s1"]);
+  });
 });

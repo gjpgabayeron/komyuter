@@ -556,6 +556,10 @@ export interface PlottingState {
    *  `version` is the Direction Version that content was read at; pass it
    *  whenever it is known so the baseline stays one coherent tuple (RA-01). */
   captureSavedBaseline: (version?: number | null) => void;
+  /** L-21: gives a baseline captured without one its Direction Version. The
+   *  content and the dirty flag stay as they are, so a draft edited before the
+   *  detail arrived can still be saved against the ancestor it was built on. */
+  adoptBaselineVersion: (version: number) => void;
   /** Seeds an empty draft from the cached overview payload (Phase 2: instant
    *  paint on edit â€” no network round-trip). Marks seedSource = "cache" so
    *  the detail fetch can upgrade it; only acts on a still-empty draft. */
@@ -1570,6 +1574,12 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         },
         draftDirty: false,
       });
+    },
+
+    adoptBaselineVersion: (version) => {
+      const { savedBaseline } = get();
+      if (!savedBaseline || (savedBaseline.version ?? 0) >= 1) return;
+      set({ savedBaseline: { ...savedBaseline, version } });
     },
 
     seedFromOverview: (payload) => {
