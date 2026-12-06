@@ -1119,6 +1119,7 @@ describe("save-baseline dirty tracking (undo hides the save button)", () => {
     const baseline = {
       stops: [baselineStop("a")],
       polyline: polyline(),
+      pathStopIds: ["a"],
     };
     const sameStops = [baselineStop("a")];
     const movedStop = [
@@ -1132,15 +1133,34 @@ describe("save-baseline dirty tracking (undo hides the save button)", () => {
         [122.52, 10.72],
       ],
     };
-    expect(draftMatchesBaseline(sameStops, polyline(), baseline)).toBe(true);
-    expect(draftMatchesBaseline(movedStop, polyline(), baseline)).toBe(false);
-    expect(draftMatchesBaseline(differentName, polyline(), baseline)).toBe(
+    expect(draftMatchesBaseline(sameStops, polyline(), ["a"], baseline)).toBe(
+      true,
+    );
+    expect(draftMatchesBaseline(movedStop, polyline(), ["a"], baseline)).toBe(
       false,
     );
-    expect(draftMatchesBaseline(sameStops, differentPolyline, baseline)).toBe(
+    expect(
+      draftMatchesBaseline(differentName, polyline(), ["a"], baseline),
+    ).toBe(false);
+    expect(
+      draftMatchesBaseline(sameStops, differentPolyline, ["a"], baseline),
+    ).toBe(false);
+    expect(draftMatchesBaseline(sameStops, polyline(), ["a"], null)).toBe(
       false,
     );
-    expect(draftMatchesBaseline(sameStops, polyline(), null)).toBe(false);
+    // A nulled association (a rewire whose re-snap never landed) is not clean,
+    // even when the old road path still equals the baseline value.
+    expect(draftMatchesBaseline(sameStops, polyline(), null, baseline)).toBe(
+      false,
+    );
+    // No path at all is a truthful match for a baseline with no path.
+    expect(
+      draftMatchesBaseline(sameStops, null, null, {
+        stops: [baselineStop("a")],
+        polyline: null,
+        pathStopIds: null,
+      }),
+    ).toBe(true);
   });
 });
 
@@ -1939,5 +1959,56 @@ describe("snap commit honesty (M-9/M-10)", () => {
       "n2",
     ]);
     vi.useRealTimers();
+  });
+});
+
+describe("rewired chain and the clean predicate (M-13)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    usePlottingStore.getState().reset();
+  });
+
+  afterEach(() => {
+    cancelPendingSnap();
+    bindSnapFetcher(null);
+    usePlottingStore.getState().reset();
+    vi.useRealTimers();
+  });
+
+  it("keeps Save available when a rewire never re-snaps and the edit is undone", async () => {
+    const fetcher = vi.fn(
+      async (coordinates: CoordinatePair[]): Promise<SnappedPath> => ({
+        polyline: { type: "LineString", coordinates },
+        distanceMeters: 100,
+        snapped: true,
+        warning: null,
+      }),
+    );
+    bindSnapFetcher(fetcher);
+    const { addStop, setStopLinks, updateStop, undo } =
+      usePlottingStore.getState();
+    addStop([122.5, 10.6], "A");
+    addStop([122.51, 10.61], "B");
+    addStop([122.52, 10.62], "C");
+    await vi.advanceTimersByTimeAsync(SNAP_DEBOUNCE_MS);
+    usePlottingStore.getState().captureSavedBaseline(3);
+    expect(usePlottingStore.getState().draftDirty).toBe(false);
+
+    // The rewire's re-snap never lands (no token / upstream down): the old
+    // committed road path is kept on purpose while the association is nulled.
+    bindSnapFetcher(null);
+    const b = usePlottingStore.getState().stops[1];
+    setStopLinks(b.id, { from: null });
+    await vi.advanceTimersByTimeAsync(SNAP_DEBOUNCE_MS);
+    expect(usePlottingStore.getState().polyline).not.toBeNull();
+    expect(usePlottingStore.getState().pathStopIds).toBeNull();
+
+    // An unrelated edit, undone, brings the stop values and the old path back
+    // to the baseline value — but the chain no longer matches that path, so the
+    // draft must stay dirty and Save must stay available.
+    updateStop(usePlottingStore.getState().stops[0].id, { name: "Depot" });
+    undo();
+    expect(usePlottingStore.getState().pathStopIds).toBeNull();
+    expect(usePlottingStore.getState().draftDirty).toBe(true);
   });
 });

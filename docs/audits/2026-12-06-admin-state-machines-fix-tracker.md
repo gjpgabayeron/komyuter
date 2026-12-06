@@ -70,9 +70,9 @@ larger problem, add a new row rather than silently widening the scope.
 | Bucket | Count | Open |
 | ------ | ----: | ---: |
 | High   |     2 |    0 |
-| Medium |    16 |    3 |
+| Medium |    16 |    2 |
 | Low    |    26 |   26 |
-| Test   |    22 |   10 |
+| Test   |    22 |    9 |
 
 Test count = 6 inherited gaps (T3, T4, T6, T7, T9, T10) + 16 new requirements (T11–T26).
 
@@ -146,7 +146,7 @@ Test count = 6 inherited gaps (T3, T4, T6, T7, T9, T10) + 16 new requirements (T
 | M-10 | `setStops` / `loadLatest` do not invalidate the pending snap                                  | `plottingStore.ts:1332-1346`; `Provider:1107-1175`                                               | `cancelPendingSnap()` and bump `snapGeneration` in both                                              | T20  | ☑      |
 | M-11 | Restore adoption has no route-visit or dirty guard; a cancelled confirm can fire much later   | `Provider:536-548, 561-569, 575-583`; contrast `applyMerged` at `623-635`                        | Capture the restore epoch at request, require the intended route and a clean live draft on apply     | T18  | ☑      |
 | M-12 | History is unbounded and localStorage writes are unguarded                                    | `plottingHistory.ts:44-46, 119-124`; `Provider:473-484`; `draft.ts:210-217`                      | Cap history, try/catch `setItem`, delete expired slots                                               | T21  | ☑      |
-| M-13 | “Clean” ignores the connection chain, so a rewire can be stranded                             | `plottingStore.ts:187-223, 992`; `Provider:1177-1180`                                            | Include `pathStopIds`/connections in the clean test                                                  | T22  | ☐      |
+| M-13 | “Clean” ignores the connection chain, so a rewire can be stranded                             | `plottingStore.ts:187-223, 992`; `Provider:1177-1180`                                            | Include `pathStopIds`/connections in the clean test                                                  | T22  | ☑      |
 | M-14 | Fare edits have no read precondition (M27 is only the diff payload)                           | `FareConfigForm.tsx:233-262`; `apps/server/src/api/fare-configs.ts:162-225`; `schema.ts:111-157` | Version column + expected-version predicate; client sends it                                         | T26  | ☐ ⏸    |
 | M-15 | Account status writes against the row captured when the dialog opened                         | `AccountTable.tsx:187`; `AccountStatusDialog.tsx:36-46`                                          | Re-derive at confirm or send the expected current state and refuse on mismatch                       | T24  | ☐      |
 | M-16 | A successful password change can be reported as a failure; a superseded result is swallowed   | `features/auth/api.ts` (`changePassword`); `auth.tsx:271-286`; `ChangePassword.tsx:53-61`        | Adopt the rotated token before `/me`, distinguish changed-but-`/me`-failed from superseded           | T25  | ☐      |
@@ -213,7 +213,7 @@ keep their meaning from `reaudit-2`; T11+ are the new requirements from this aud
 | T19 | Save during an abandoned batch: Save is visibly unavailable or the leave is refused, never a silent no-op | `saveLifecycle.test.tsx` / `saveOwnership.test.tsx`              | M-5       | ☑      |
 | T20 | Net-zero snap stays clean; Load Latest inside the debounce cannot accept the old snap                     | `plotting-store.test.ts`                                         | M-9, M-10 | ☑      |
 | T21 | History cap; quota failure does not throw out of the edit action; expired slots are deleted               | `plottingHistory.test.ts`, `draft.test.ts`                       | M-12      | ☑      |
-| T22 | Rewire then undo: Save remains available and the chain is not reported clean                              | `plotting-store.test.ts`                                         | M-13      | ☐      |
+| T22 | Rewire then undo: Save remains available and the chain is not reported clean                              | `plotting-store.test.ts`                                         | M-13      | ☑      |
 | T23 | Clean detail draft follows a newer server version; dirty draft does not                                   | `routeDetailSeed.test.tsx`                                       | M-8       | ☑      |
 | T24 | Status confirm against a row changed elsewhere is refused or re-derived                                   | `account-status.test.ts`                                         | M-15      | ☐      |
 | T25 | Password change succeeds but `/me` fails; superseded change does not claim success in this tab            | `auth-hardening.test.tsx`, `forced-password-change.test.ts`      | M-16      | ☐      |
@@ -281,6 +281,7 @@ which may need its own commit if a fix does not naturally touch that suite.
 | 2026-12-06 | M-8        | `fix(admin): refresh a clean draft when the server moves`          | 81 files / 731 tests green; admin `tsc --noEmit` clean; eslint clean on changed files; Prettier clean                            | T23 added (2 tests), the clean-version test red on the old code. The seed effect moved into `useRouteDetailSeed` so it is testable without the page, and a clean draft now follows a newer Direction version while a dirty draft is untouched.                                 |
 | 2026-12-06 | M-9 + M-10 | fix(admin): keep the snap commit honest                            | 81 files / 733 tests green; admin tsc clean; eslint clean on changed files; Prettier clean                                       | T20 added (2 tests), red on the parent. The snap commit derives dirty from draftMatchesBaseline; setStops (which Load Latest calls) cancels the pending snap and bumps the generation.                                                                                         |
 | 2026-12-06 | M-12       | `fix(admin): keep draft history within its means`                  | 81 files / 740 tests green; admin `tsc --noEmit` clean; eslint clean on changed files; Prettier clean                            | T21 added (7 tests), 7/7 red on the parent. History is capped at 50 entries at the append, the restore and the stored stack; a quota-refused slot write is dropped without throwing and leaves the index alone; expired slots are deleted on read and reclaimed before a save. |
+| 2026-12-06 | M-13       | `fix(admin): keep a rewired chain from reading clean`              | 81 files / 741 tests green; admin tsc clean; eslint clean on changed files; Prettier clean                                       | T22 added (1 test), red on the parent. savedBaseline now carries the path's stop association and the clean predicate compares it: a rewire nulls the live association while the old road path stays, so an edit plus undo can no longer read clean and hide Save.              |
 
 ---
 

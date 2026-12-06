@@ -178,6 +178,15 @@ export function reorderStops<T>(
   return next;
 }
 
+/** Ordered-id equality with a distinct "unknown" (`null`) state. */
+function sameStopIds(
+  a: readonly string[] | null,
+  b: readonly string[] | null,
+): boolean {
+  if (a === null || b === null) return a === b;
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
 /**
  * True when the draft (ordered stops + committed path) is value-identical to
  * the last-saved baseline. Used to hide the Save button the moment undo/redo
@@ -188,12 +197,19 @@ export function reorderStops<T>(
 export function draftMatchesBaseline(
   stops: readonly DraftStop[],
   polyline: GeoLineString | null,
+  pathStopIds: readonly string[] | null,
   baseline: {
     stops: readonly DraftStop[];
     polyline: GeoLineString | null;
+    pathStopIds: readonly string[] | null;
   } | null,
 ): boolean {
   if (!baseline) return false;
+  // The association between the committed path and the chain it was derived
+  // for. A chain rewire nulls the live association and asks for a re-snap; when
+  // that snap never lands the OLD road path is kept on purpose, so comparing
+  // values alone would read clean while the chain no longer matches the path.
+  if (!sameStopIds(pathStopIds, baseline.pathStopIds)) return false;
   if (stops.length !== baseline.stops.length) return false;
   const stopsMatch = stops.every((stop, i) => {
     const base = baseline.stops[i];
@@ -407,6 +423,10 @@ export interface PlottingState {
   savedBaseline: {
     stops: DraftStop[];
     polyline: GeoLineString | null;
+    /** The stop association the path was committed with. Part of the tuple so
+     *  a rewire (which nulls the live association) can never read clean just
+     *  because the old road geometry still equals the baseline value. */
+    pathStopIds: string[] | null;
     /** RA-01: the Direction Version the baseline content was read at. It is
      *  part of the tuple, so a refetch cannot pair new content with an old
      *  version or the reverse. */
@@ -645,6 +665,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
             draftDirty: !draftMatchesBaseline(
               get().stops,
               nextPolyline,
+              snapStopIds,
               get().savedBaseline,
             ),
             history: samePath
@@ -1423,6 +1444,17 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       // (re-requesting would auto-commit and re-feed the history stack).
       cancelPendingSnap();
       snapGeneration += 1;
+      // A snap (or merged edit) undo restores the path AND the stop set it was
+      // derived for (its predecessor's association), so a stale path can't pass
+      // the save guard; other entries leave the association alone. `undefined`
+      // (old-format entries) falls back to the current value; an explicit `null`
+      // (first commit, no prior path) stays truthful.
+      const nextPathStopIds =
+        entry.kind === "snap_applied" || entry.previousStops !== undefined
+          ? entry.previousStops === undefined
+            ? state.pathStopIds
+            : entry.previousStops
+          : state.pathStopIds;
       set({
         ...next,
         // Undo that lands exactly on the saved baseline clears the unsaved
@@ -1430,6 +1462,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         draftDirty: !draftMatchesBaseline(
           next.stops,
           next.polyline,
+          nextPathStopIds,
           get().savedBaseline,
         ),
         selection:
@@ -1446,12 +1479,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         // can't pass the save guard; other entries leave the association alone.
         // `undefined` (old-format entries) falls back to the current value;
         // an explicit `null` (first commit, no prior path) stays truthful.
-        pathStopIds:
-          entry.kind === "snap_applied" || entry.previousStops !== undefined
-            ? entry.previousStops === undefined
-              ? state.pathStopIds
-              : entry.previousStops
-            : state.pathStopIds,
+        pathStopIds: nextPathStopIds,
         snap: {
           status: "idle",
           polyline: null,
@@ -1475,11 +1503,18 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       });
       cancelPendingSnap();
       snapGeneration += 1;
+      // Same association rule as undo: a redo that restores a path restores the
+      // stop set it was derived for, so an unassociated path never reads clean.
+      const nextPathStopIds =
+        entry.kind === "snap_applied" || entry.stops !== undefined
+          ? (entry.stops ?? state.pathStopIds)
+          : state.pathStopIds;
       set({
         ...next,
         draftDirty: !draftMatchesBaseline(
           next.stops,
           next.polyline,
+          nextPathStopIds,
           get().savedBaseline,
         ),
         selection:
@@ -1491,10 +1526,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
           past: [...state.history.past, entry],
           future: state.history.future.slice(0, -1),
         },
-        pathStopIds:
-          entry.kind === "snap_applied" || entry.stops !== undefined
-            ? (entry.stops ?? state.pathStopIds)
-            : state.pathStopIds,
+        pathStopIds: nextPathStopIds,
         snap: {
           status: "idle",
           polyline: null,
@@ -1507,7 +1539,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     clearHistory: () => set({ history: emptyHistory() }),
 
     captureSavedBaseline: (version = null) => {
-      const { stops, polyline } = get();
+      const { stops, polyline, pathStopIds } = get();
       set({
         savedBaseline: {
           version,
@@ -1515,6 +1547,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
             ...stop,
             location: [stop.location[0], stop.location[1]] as [number, number],
           })),
+          pathStopIds: pathStopIds ? [...pathStopIds] : null,
           polyline: polyline
             ? {
                 type: "LineString",
