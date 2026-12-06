@@ -9,7 +9,12 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { AuthProvider, useAuth } from "@/features/auth/auth";
-import { ApiError, clearStoredToken, setStoredToken } from "@/lib/api";
+import {
+  ApiError,
+  clearStoredToken,
+  getStoredToken,
+  setStoredToken,
+} from "@/lib/api";
 import { queryClient } from "@/lib/queryClient";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { useDetourStore } from "@/features/detours/detourStore";
@@ -351,5 +356,51 @@ describe("Sign-out clears client state (S5)", () => {
     await flush();
 
     expect(screen.getByTestId("auth-probe").dataset.user).toBe("user-b");
+  });
+});
+
+describe("Sign-in failure ownership (M-3, M-4)", () => {
+  it("does not clear a token another tab stored while this sign-in failed", async () => {
+    const pending = deferred<unknown>();
+    mocks.login.mockReturnValueOnce(pending.promise);
+    renderAuth();
+    fireEvent.click(screen.getByTestId("sign-in"));
+    await flush();
+    expect(screen.getByTestId("auth-probe").dataset.status).toBe(
+      "authenticating",
+    );
+
+    // Another tab signs in while this attempt is still in flight. Same-tab
+    // localStorage writes do not fire a storage event, so this tab keeps its
+    // epoch and still runs the failure branch.
+    setStoredToken("foreign-token");
+
+    await act(async () => {
+      pending.reject(new ApiError("UNAUTHORIZED", "Bad login.", 401));
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(getStoredToken()).toBe("foreign-token");
+    expect(screen.getByTestId("auth-probe").dataset.status).toBe(
+      "unauthenticated",
+    );
+  });
+
+  it("stays unauthenticated when the login request itself is unreachable", async () => {
+    mocks.login.mockRejectedValueOnce(
+      new ApiError("NETWORK", "The API is unreachable."),
+    );
+    renderAuth();
+    await flush();
+    fireEvent.click(screen.getByTestId("sign-in"));
+    await flush();
+
+    // No token was stored, so there is no session for the unreachable plate
+    // to protect; the form keeps the error and the user can retry.
+    expect(screen.getByTestId("auth-probe").dataset.status).toBe(
+      "unauthenticated",
+    );
+    expect(getStoredToken()).toBeNull();
   });
 });

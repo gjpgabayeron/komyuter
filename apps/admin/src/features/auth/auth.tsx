@@ -216,6 +216,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus("authenticating");
     setEndReason("none");
     setUser(null);
+    // M-3: what this attempt starts with. A failed attempt may only clear that
+    // token; another tab may have stored a fresh one while it was in flight.
+    const startingToken = getStoredToken();
     try {
       const currentUser = await login(email, password, () => {
         return epoch === epochRef.current;
@@ -227,13 +230,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (epoch !== epochRef.current) throw error;
       // M26: login stores the token before reading `/me`. A network/5xx failure
       // after a successful sign-in is not an authentication failure — keep the
-      // valid token and let the unreachable retry recover it.
-      if (isUnreachable(error)) {
+      // valid token and let the unreachable retry recover it. M-4: a failure
+      // with no token (the login POST itself) has no session to recover, so it
+      // stays a normal sign-in failure and shows the error on the form.
+      if (isUnreachable(error) && getStoredToken() !== null) {
         setUser(null);
         setStatus("unreachable");
         throw error;
       }
-      clearStoredToken();
+      // M-3: clear only the token this attempt started with. A successful
+      // sign-in in another tab must survive this tab's failure.
+      if (getStoredToken() === startingToken) clearStoredToken();
       setUser(null);
       setStatus("unauthenticated");
       throw error;
