@@ -3,9 +3,11 @@ import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
 import {
   createDetourStore,
   type DetourTarget,
+  type DetourDraftSnapshot,
   type LoopSnapper,
 } from "@/features/detours/detourStore";
 import { detourDraftSignature } from "@/features/detours/target";
+import { projectPointOnPolyline } from "@/lib/coords";
 
 const BASE: GeoLineString = {
   type: "LineString",
@@ -614,5 +616,99 @@ describe("detour store — M2d re-audit (RA-19, RA-31)", () => {
 
     expect(first).toBeGreaterThan(0);
     expect(second).toBeGreaterThan(first);
+  });
+});
+
+describe("restoring a detour draft onto a moved route (L-14)", () => {
+  // The same corridor, re-drawn: the draft was composed against BASE, the
+  // editor is now open on this path.
+  const MOVED: GeoLineString = {
+    type: "LineString",
+    coordinates: [
+      [122.5, 10.6],
+      [122.515, 10.615],
+      [122.52, 10.62],
+    ],
+  };
+  const movedTarget: DetourTarget = { ...TARGET, basePolyline: MOVED };
+
+  function draft() {
+    return {
+      target: TARGET,
+      mode: "waypoint" as const,
+      // Indices that only make sense on BASE; a restore must not trust them.
+      entry: {
+        coordinate: [122.5, 10.6] as CoordinatePair,
+        index: 7,
+        fraction: 0.9,
+        distanceMeters: 12,
+      },
+      exit: {
+        coordinate: [122.52, 10.62] as CoordinatePair,
+        index: 9,
+        fraction: 0.1,
+        distanceMeters: 8,
+      },
+      detourStops: [],
+      loop: {
+        type: "LineString",
+        coordinates: [
+          [122.5, 10.6],
+          [122.52, 10.62],
+        ],
+      } as GeoLineString,
+      label: "Bridge closed",
+      commuterInstruction: "Take the footbridge",
+      driverInstruction: "Turn right at the plaza",
+      isActive: true,
+      additionalDistanceMeters: 420,
+      editDetourId: null,
+      editBaseline: null,
+      baselineDetourCount: 2,
+    } as DetourDraftSnapshot;
+  }
+
+  it("projects the restored nodes onto the route the editor is open on", () => {
+    const store = createDetourStore(stubSnap);
+    store.getState().openNew(movedTarget);
+    store.getState().restoreDraft(draft());
+
+    const state = store.getState();
+    expect(state.target?.basePolyline).toEqual(MOVED);
+    expect(state.entry).toEqual(
+      projectPointOnPolyline([122.5, 10.6], MOVED.coordinates, 5000),
+    );
+    expect(state.exit).toEqual(
+      projectPointOnPolyline([122.52, 10.62], MOVED.coordinates, 5000),
+    );
+    expect(state.entry?.index).not.toBe(7);
+    expect(state.exit?.index).not.toBe(9);
+    expect(state.mode).toBe("waypoint");
+    expect(state.touched).toBe(true);
+    expect(state.label).toBe("Bridge closed");
+  });
+
+  it("drops a node the new path no longer reaches and returns to its phase", async () => {
+    const store = createDetourStore(stubSnap);
+    store.getState().openNew(movedTarget);
+    const gone = draft();
+    // A split left behind when the route was re-drawn 50 km away.
+    gone.entry = {
+      coordinate: [121.0, 14.0] as CoordinatePair,
+      index: 0,
+      fraction: 0,
+      distanceMeters: 0,
+    };
+    store.getState().restoreDraft(gone);
+
+    const state = store.getState();
+    expect(state.entry).toBeNull();
+    expect(state.exit).not.toBeNull();
+    expect(state.mode).toBe("entry");
+    expect(state.loop).toBeNull();
+    expect(state.additionalDistanceMeters).toBeNull();
+    await Promise.resolve();
+    // The dropped node is never snapped into a loop on its own.
+    expect(store.getState().loop).toBeNull();
   });
 });

@@ -907,27 +907,53 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
 
       restoreDraft: (draft) => {
         snapSeq += 1;
+        // L-14: the saved nodes were projected onto the polyline the draft was
+        // composed against, and that polyline goes stale the moment the Route
+        // moves (Load Latest, another admin's edit). Keep the live target when
+        // it names the same Direction and project both nodes onto ITS path, so
+        // a restored draft never saves a split/merge that is not on the route.
+        const liveTarget = get().target;
+        const target =
+          liveTarget && liveTarget.directionId === draft.target.directionId
+            ? liveTarget
+            : draft.target;
+        const base = target.basePolyline.coordinates;
+        const reproject = (point: ProjectedPoint | null) =>
+          point ? projectPointOnPolyline(point.coordinate, base, 5000) : null;
+        const entry = reproject(draft.entry);
+        const exit = reproject(draft.exit);
+        // A node the new path no longer reaches is dropped, and the editor
+        // returns to the phase that needs it rather than reopening mid-way.
+        const mode: DetourPlacementMode = !entry
+          ? "entry"
+          : !exit
+            ? "exit"
+            : "waypoint";
         set({
           ...IDLE_STATE,
           draftSessionId: ++draftSessionCounter,
           open: true,
-          mode: draft.mode,
-          target: draft.target,
-          entry: draft.entry,
-          exit: draft.exit,
+          mode,
+          target,
+          entry,
+          exit,
           detourStops: draft.detourStops.map((stop) => ({ ...stop })),
-          loop: draft.loop,
+          loop: entry && exit ? draft.loop : null,
           label: draft.label,
           commuterInstruction: draft.commuterInstruction,
           driverInstruction: draft.driverInstruction,
           isActive: draft.isActive ?? true,
-          additionalDistanceMeters: draft.additionalDistanceMeters,
+          additionalDistanceMeters:
+            entry && exit ? draft.additionalDistanceMeters : null,
           editDetourId: draft.editDetourId,
           editBaseline: draft.editBaseline ?? null,
           baselineDetourCount: draft.baselineDetourCount,
           draftOffer: false,
           touched: true,
         });
+        // The restored loop followed the old path; re-follow the current one
+        // before it can be saved (the distance is derived from it).
+        if (entry && exit) void rebuildLoop(set, get, snapFn);
       },
 
       markDraftHandled: () => set({ draftOffer: false }),

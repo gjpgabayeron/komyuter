@@ -20,6 +20,21 @@ export interface SavedRestrictionDraft {
 export const restrictionDraftKey = (routeId: string, directionId: string) =>
   `komyuter.restriction-draft.${routeId}.${directionId}`;
 
+/**
+ * What the server currently holds, for validating a restored range. `null`
+ * means "not known yet" and validates nothing: a range must not be thrown away
+ * merely because the lists have not loaded.
+ */
+export interface RestrictionDraftTargets {
+  restrictionIds: readonly string[] | null;
+  detourIds: readonly string[] | null;
+}
+
+const UNKNOWN_TARGETS: RestrictionDraftTargets = {
+  restrictionIds: null,
+  detourIds: null,
+};
+
 /** Reads and consumes the saved range for this Route/Direction. */
 export function takeRestrictionDraft(
   routeId: string,
@@ -37,8 +52,31 @@ export function takeRestrictionDraft(
   }
 }
 
-/** Applies a saved range, preserving the restriction identity (R5). */
-export function restoreRestrictionDraft(saved: SavedRestrictionDraft): void {
+/**
+ * Applies a saved range, preserving the restriction identity (R5).
+ *
+ * L-13: the range outlives the rows it names. If the Restriction it edits has
+ * since been deleted, the range edits nothing and must not be restored — it
+ * would take the create path and duplicate the very range that was removed.
+ * A deleted Detour only costs the link, so the range survives without it.
+ *
+ * Returns false when nothing was restored.
+ */
+export function restoreRestrictionDraft(
+  saved: SavedRestrictionDraft,
+  targets: RestrictionDraftTargets = UNKNOWN_TARGETS,
+): boolean {
+  if (
+    saved.selectedId !== null &&
+    targets.restrictionIds !== null &&
+    !targets.restrictionIds.includes(saved.selectedId)
+  ) {
+    return false;
+  }
+  const detourGone =
+    saved.detourId !== null &&
+    targets.detourIds !== null &&
+    !targets.detourIds.includes(saved.detourId);
   useRestrictionStore.getState().enter();
   useRestrictionStore.setState({
     dirty: true,
@@ -47,10 +85,11 @@ export function restoreRestrictionDraft(saved: SavedRestrictionDraft): void {
     toIndex: saved.toIndex,
     mode: saved.fromIndex === null ? "picking" : saved.mode,
     kind: saved.kind as never,
-    detourId: saved.detourId,
+    detourId: detourGone ? null : saved.detourId,
     note: saved.note,
     isActive: saved.isActive,
   });
+  return true;
 }
 
 /** Persists the live dirty range under the captured Route/Direction. */

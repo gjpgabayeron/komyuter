@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { routeKeys } from "@/lib/queryKeys";
 import {
   persistRestrictionDraft,
   restoreRestrictionDraft,
@@ -17,6 +19,7 @@ export function useRestrictionDraftPersistence(
   routeId: string | null,
   directionId: string | null,
 ) {
+  const queryClient = useQueryClient();
   useEffect(() => {
     const route = routeId;
     const direction = directionId;
@@ -25,8 +28,23 @@ export function useRestrictionDraftPersistence(
     // saved range stranded in sessionStorage.
     if (route && direction) {
       const saved = takeRestrictionDraft(route, direction);
-      if (saved) restoreRestrictionDraft(saved);
-      else useRestrictionStore.getState().exit();
+      // L-13: the saved range may name a Restriction or Detour that has been
+      // deleted since. Validate against what the cache holds; an absent list
+      // (null) validates nothing, so a cold cache never discards work.
+      const restrictions = queryClient.getQueryData<
+        { restriction_id: string }[]
+      >(routeKeys.restrictions(direction));
+      const detours = queryClient.getQueryData<{ detour_id: string }[]>(
+        routeKeys.detours(direction),
+      );
+      const restored =
+        saved !== null &&
+        restoreRestrictionDraft(saved, {
+          restrictionIds:
+            restrictions?.map((row) => row.restriction_id) ?? null,
+          detourIds: detours?.map((row) => row.detour_id) ?? null,
+        });
+      if (!restored) useRestrictionStore.getState().exit();
     } else {
       useRestrictionStore.getState().exit();
     }
@@ -42,5 +60,5 @@ export function useRestrictionDraftPersistence(
       if (route && direction) persistRestrictionDraft(route, direction);
       useRestrictionStore.getState().exit();
     };
-  }, [routeId, directionId]);
+  }, [queryClient, routeId, directionId]);
 }
