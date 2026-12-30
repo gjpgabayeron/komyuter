@@ -207,7 +207,7 @@ Entry criteria: Phase 0 done. Exit criteria: **Gate G1** (PostGIS + PITR + cost 
 image) and **Gate G2** (Better Auth behaviours mapped) both pass, or the plan stops and the
 fallback (Clerk free tier for auth; DB-only rejected) is re-decided in the ADR.
 
-- [ ] T006 Write ADR (next free number on `dev`, expected 0035) superseding ADR-0006, ADR-0018 §4,
+- [x] T006 Write ADR (next free number on `dev`, expected 0035) superseding ADR-0006, ADR-0018 §4,
       ADR-0022 volume/DB non-goals — `docs/adr/0035-railway-postgres-and-in-app-auth.md`
       (verify number at write time; update the three predecessors' status lines).
 - [x] T007 Spike Railway PG 17: `CREATE EXTENSION postgis`, geometry round-trip
@@ -228,10 +228,10 @@ fallback (Clerk free tier for auth; DB-only rejected) is re-decided in the ADR.
       dataset path, ADR-0034); volume backups have no CLI subcommand and were not exercised.
       Cost (1 h window): RAM current 119 MB / avg 18 MB / max 206 MB, CPU ~0, volume 164 MB →
       est. ~$1–2/mo/env always-on (7-day measurement not run inside the 48-hour window).
-      Trial service adopted as the future staging DB (`postgres`
-      `ed1862c4-c7fb-4c7c-8793-28e44ef328b0`, volume `511dfee1-…` at `/var/lib/postgresql/data`);
-      Phase 4 IaC (T021) formalizes it. **ADR #103 decides: Pro upgrade for PITR vs
-      volume-backups + logical dumps.**
+      Trial service removed once its evidence was recorded (the drift gate plans base-branch
+      IaC against live staging, so an undeclared service blocks every PR); IaC provisions both
+      databases at Phase 4 (T021/T027). **ADR-0035 decided PITR: volume backups + logical dumps,
+      PITR deferred** (Pro-gated; revisit trigger recorded there).
 - [x] T008 Spike Better Auth in Fastify: email/password sign-in returning a bearer token usable by
       the existing guard shape, admin create-user + set-password (force-reset), session revocation
       on password change/logout, `lastSignInAt`/name fields, custom password-length floor (12).
@@ -493,3 +493,12 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   `006b3be`, audit+fix commit follows. Next: T006 ADR (#103) — both gates
   now have evidence; the ADR decides PITR (Pro vs volume+logical) and
   records the G2 mapping table.
+- 2026-12-31: T006 ADR-0035 merged to `dev` via PR #112 (docs-only;
+  predecessors ADR-0006/0018/0022 bannered superseded-in-part, both
+  directions). Decisions: Railway PG17+PostGIS per env by IaC (T021),
+  backups = volume + logical dumps with PITR deferred (Pro-gated),
+  Better Auth in-process with the G2 mapping table recorded. Learning:
+  the G1 trial `postgres` service was deleted from staging because the
+  iac-drift PR gate plans base-branch IaC against live — left in place
+  it blocked every PR; IaC recreates the DB at cutover. Next: Phase 2
+  PR-A (#106).
