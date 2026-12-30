@@ -1,4 +1,4 @@
-import type { SupabaseClient, User } from "@supabase/supabase-js";
+import type { AuthIdentity, AuthService } from "../config/auth";
 import { eq } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 import { hasPermission, type Permission } from "@komyuter/shared";
@@ -38,8 +38,8 @@ declare module "fastify" {
     adminUserId?: string;
     /** The resolved Account, Role and effective Permission set. */
     adminAccount?: AdminAccount;
-    /** The validated Supabase identity — used by GET /api/admin/me. */
-    authUser?: User;
+    /** The validated auth identity — used by GET /api/admin/me. */
+    authUser?: AuthIdentity;
   }
 }
 
@@ -87,17 +87,17 @@ export async function loadAdminAccount(
   };
 }
 
-export function createAdminAuthGuard(supabase: SupabaseClient, db: Db) {
+export function createAdminAuthGuard(auth: AuthService, db: Db) {
   return async function adminAuthGuard(request: FastifyRequest): Promise<void> {
     const token = extractBearerToken(request);
     if (!token) {
       throw unauthorized("Missing bearer token");
     }
-    const { data, error } = await supabase.auth.getUser(token);
-    if (error || !data.user) {
+    const identity = await auth.verifyToken(token);
+    if (!identity) {
       throw unauthorized("Invalid or expired token");
     }
-    const account = await loadAdminAccount(db, data.user.id);
+    const account = await loadAdminAccount(db, identity.id);
     if (!account) {
       throw forbidden("User is not an admin");
     }
@@ -116,7 +116,7 @@ export function createAdminAuthGuard(supabase: SupabaseClient, db: Db) {
     }
     request.adminUserId = account.userId;
     request.adminAccount = account;
-    request.authUser = data.user;
+    request.authUser = identity;
   };
 }
 

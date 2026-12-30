@@ -52,7 +52,7 @@ export async function registerRoutes(
   app: AppInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const { db, supabase } = deps;
+  const { db, auth } = deps;
 
   app.get("/routes", async () => {
     const rows = await db
@@ -85,7 +85,7 @@ export async function registerRoutes(
     );
 
     // One identity listing per request, mapped over the rows (ADR-0025 §5).
-    const attribution = await loadAttributionResolver(supabase);
+    const attribution = await loadAttributionResolver(auth);
 
     return {
       success: true,
@@ -146,7 +146,7 @@ export async function registerRoutes(
         })
         .returning();
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
 
       return reply.code(201).send({
         success: true,
@@ -184,7 +184,7 @@ export async function registerRoutes(
       // Keep the previous overview z-order (most recently updated first).
       .orderBy(desc(routesTable.updated_at));
 
-    const attribution = await loadAttributionResolver(supabase);
+    const attribution = await loadAttributionResolver(auth);
 
     const data = await Promise.all(
       rows.map(async (route) => {
@@ -255,7 +255,7 @@ export async function registerRoutes(
         asc(directionsTable.direction_id),
       );
 
-    const attribution = await loadAttributionResolver(supabase);
+    const attribution = await loadAttributionResolver(auth);
     const directions = await Promise.all(
       directionRows.map((d) =>
         loadDirectionFull(db, d.direction_id, attribution),
@@ -372,7 +372,7 @@ export async function registerRoutes(
         `Route ${routeId} not found`,
       );
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
 
       return {
         success: true,

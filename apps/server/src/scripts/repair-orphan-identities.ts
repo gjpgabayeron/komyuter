@@ -1,5 +1,5 @@
-import { loadEnv } from "../config/env";
-import { createSupabaseAdmin } from "../config/supabase";
+import { Pool } from "pg";
+import { loadDatabaseUrl } from "../config/env";
 
 /**
  * Lists (and optionally deletes) auth identities that have no Account row.
@@ -12,15 +12,7 @@ import { createSupabaseAdmin } from "../config/supabase";
  *   pnpm --filter server repair:orphans
  *   pnpm --filter server repair:orphans -- --delete someone@example.com
  */
-const PER_PAGE = 1000;
-
 async function main(): Promise<void> {
-  const env = loadEnv();
-  const supabase = createSupabaseAdmin(
-    env.SUPABASE_URL,
-    env.SUPABASE_SERVICE_ROLE_KEY,
-  );
-
   const deleteRequested = process.argv.includes("--delete");
   const emailFilter = process.argv
     .slice(2)
@@ -28,62 +20,49 @@ async function main(): Promise<void> {
     ?.trim()
     .toLowerCase();
 
-  const accountIds = new Set<string>();
-  // PostgREST caps a response at 1000 rows, so the Account side must page too;
-  // a single read would report every Account beyond the cap as an orphan
-  // (RA-13).
-  for (let page = 0; ; page += 1) {
-    const { data: accountRows, error: accountError } = await supabase
-      .from("admin_users")
-      .select("user_id")
-      .range(page * PER_PAGE, page * PER_PAGE + PER_PAGE - 1);
-    if (accountError) throw accountError;
-    const rows = accountRows ?? [];
-    for (const row of rows) {
-      const id = (row as { user_id?: unknown }).user_id;
-      if (typeof id === "string") accountIds.add(id);
+  const pool = new Pool({ connectionString: loadDatabaseUrl() });
+  try {
+    const { rows } = await pool.query<{ id: string; email: string | null }>(
+      emailFilter
+        ? `select u.id, u.email from "user" u
+           left join admin_users a on a.user_id = u.id
+           where a.user_id is null and lower(u.email) = $1
+           order by u.email`
+        : `select u.id, u.email from "user" u
+           left join admin_users a on a.user_id = u.id
+           where a.user_id is null
+           order by u.email`,
+      emailFilter ? [emailFilter] : undefined,
+    );
+    const orphans = rows.map((row) => ({ id: row.id, email: row.email ?? "" }));
+
+    if (orphans.length === 0) {
+      console.log("No orphan identities found.");
+      return;
     }
-    if (rows.length < PER_PAGE) break;
-  }
 
-  const orphans: Array<{ id: string; email: string }> = [];
-  for (let page = 1; ; page += 1) {
-    const { data, error } = await supabase.auth.admin.listUsers({
-      page,
-      perPage: PER_PAGE,
-    });
-    if (error) throw error;
-    const users = data?.users ?? [];
-    for (const user of users) {
-      const email = user.email ?? "";
-      if (accountIds.has(user.id)) continue;
-      if (emailFilter && email.toLowerCase() !== emailFilter) continue;
-      orphans.push({ id: user.id, email });
+    console.log(
+      `${orphans.length} orphan identit${orphans.length === 1 ? "y" : "ies"} (no Account row):`,
+    );
+    for (const orphan of orphans) {
+      console.log(`  ${orphan.id}  ${orphan.email || "(no email)"}`);
     }
-    if (users.length < PER_PAGE) break;
-  }
 
-  if (orphans.length === 0) {
-    console.log("No orphan identities found.");
-    return;
-  }
+    if (!deleteRequested) {
+      console.log("\nRe-run with --delete to remove them.");
+      return;
+    }
 
-  console.log(
-    `${orphans.length} orphan identit${orphans.length === 1 ? "y" : "ies"} (no Account row):`,
-  );
-  for (const orphan of orphans) {
-    console.log(`  ${orphan.id}  ${orphan.email || "(no email)"}`);
-  }
-
-  if (!deleteRequested) {
-    console.log("\nRe-run with --delete to remove them.");
-    return;
-  }
-
-  for (const orphan of orphans) {
-    const { error } = await supabase.auth.admin.deleteUser(orphan.id);
-    if (error) throw error;
-    console.log(`Deleted ${orphan.email || orphan.id}.`);
+    // FK order: sessions and accounts reference the user row (no cascade in
+    // the 0021/0022 DDL), so children go first.
+    for (const orphan of orphans) {
+      await pool.query('delete from session where "userId" = $1', [orphan.id]);
+      await pool.query('delete from account where "userId" = $1', [orphan.id]);
+      await pool.query('delete from "user" where id = $1', [orphan.id]);
+      console.log(`Deleted ${orphan.email || orphan.id}.`);
+    }
+  } finally {
+    await pool.end();
   }
 }
 

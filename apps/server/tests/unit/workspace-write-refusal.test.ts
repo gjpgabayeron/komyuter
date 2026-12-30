@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { AuthIdentity, AuthService } from "../../src/config/auth";
 import type { Db } from "../../src/config/db";
 import type { Env } from "../../src/config/env";
 import { buildApp } from "../../src/api/app";
@@ -34,24 +34,38 @@ const ENV: Env = {
   DATABASE_URL: "postgres://postgres:postgres@127.0.0.1:54322/postgres",
   SUPABASE_URL: "http://127.0.0.1:54321",
   SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+  AUTH_PROVIDER: "supabase",
   PORT: 3000,
   ALLOW_DEV_CREDENTIAL: false,
   ADMIN_ORIGINS: "http://localhost:5173",
 };
 
 /** A signed-in identity the provider would resolve for the bearer token. */
-function fakeSupabase(): SupabaseClient {
+function fakeAuthService(): AuthService {
+  const identity: AuthIdentity = {
+    id: VIEWER_ID,
+    email: "viewer@komyuter.test",
+    name: "",
+    lastSignInAt: null,
+  };
+  const unused = async (): Promise<never> => {
+    throw new Error("not used by this suite");
+  };
   return {
-    auth: {
-      getUser: async () => ({
-        data: { user: { id: VIEWER_ID, email: "viewer@komyuter.test" } },
-        error: null,
-      }),
-      admin: {
-        listUsers: async () => ({ data: { users: [] }, error: null }),
-      },
-    },
-  } as unknown as SupabaseClient;
+    verifyToken: async (token) => (token === "viewer-token" ? identity : null),
+    signIn: async () => null,
+    verifyPassword: async () => false,
+    replacePassword: unused,
+    issueToken: unused,
+    createUser: unused,
+    deleteUser: unused,
+    setUserPassword: unused,
+    revokeAllSessions: unused,
+    signOutEverywhere: async () => undefined,
+    getIdentity: async () => identity,
+    listIdentities: async () => new Map(),
+    findUserIdByEmail: async () => null,
+  };
 }
 
 /**
@@ -247,7 +261,7 @@ describe("a Viewer's hidden workspace actions are refused by the server", () => 
   let app: FastifyInstance;
 
   beforeAll(async () => {
-    app = buildApp({ db: fakeDb(), supabase: fakeSupabase(), env: ENV });
+    app = buildApp({ db: fakeDb(), auth: fakeAuthService(), env: ENV });
     await app.ready();
   });
 

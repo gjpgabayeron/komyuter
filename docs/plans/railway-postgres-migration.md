@@ -278,27 +278,27 @@ Entry criteria: G2 passes; T005 landed. Exit criteria: server suite green on the
 against compose Postgres; with `AUTH_PROVIDER=supabase` (default) deployed staging behaviour is
 byte-identical; with `=better-auth` locally every auth-ending test passes.
 
-- [ ] T014 Add auth config + `AUTH_PROVIDER` flag; extend env schema (`BETTER_AUTH_SECRET`,
+- [x] T014 Add auth config + `AUTH_PROVIDER` flag; extend env schema (`BETTER_AUTH_SECRET`,
       `BETTER_AUTH_URL`) without removing `SUPABASE_*` yet — `apps/server/src/config/auth.ts`,
       `apps/server/src/config/env.ts`.
-- [ ] T015 Rewire the seam: `AppDeps.supabase` → auth service — `apps/server/src/api/app.ts`,
+- [x] T015 Rewire the seam: `AppDeps.supabase` → auth service — `apps/server/src/api/app.ts`,
       `apps/server/src/api/auth.ts` (guard: verify session, then existing Account read + 403 endings).
-- [ ] T016 Port login/logout/password/accounts flows to the auth service, preserving unified
+- [x] T016 Port login/logout/password/accounts flows to the auth service, preserving unified
       denial + throttler, temp-password-once invite, force-reset-revokes-target —
       `apps/server/src/api/auth-login.ts`, `apps/server/src/api/password.ts`,
       `apps/server/src/api/accounts.ts`, `apps/server/src/domain/identity.ts`,
       `apps/server/src/domain/authorization.ts` (only if identity shape changes).
-- [ ] T017 Retarget identity storage: auth-library user columns (email/name/last sign-in) +
+- [x] T017 Retarget identity storage: auth-library user columns (email/name/last sign-in) +
       `admin_users` FK to the library user table; update `apps/server/src/db/schema.ts`.
-- [ ] T018 Rewrite owner tooling — `apps/server/src/scripts/bootstrap-owner.ts`,
+- [x] T018 Rewrite owner tooling — `apps/server/src/scripts/bootstrap-owner.ts`,
       `apps/server/src/scripts/promote-owner.ts`, `apps/server/src/scripts/repair-orphan-identities.ts`
       (the last becomes a library-vs-`admin_users` orphan check, or is deleted with rationale in ADR).
-- [ ] T019 Port the test harness: delete `auth.users` stub + `auth.ensure_stub_user()` trigger and
+- [x] T019 Port the test harness: delete `auth.users` stub + `auth.ensure_stub_user()` trigger and
       main-DB sweep; `createTestSupabase()` → in-process test auth helper keeping
       `createTestAdmin`/`signInAs`/`buildTestApp` names/signatures —
       `apps/server/tests/integration/test-db.ts`, `apps/server/tests/integration/helpers.ts`,
       `apps/server/tests/integration/global-setup.ts` and all callers.
-- [ ] T020 Switch CI integration to compose/service Postgres; remove Supabase CLI setup, stack
+- [x] T020 Switch CI integration to compose/service Postgres; remove Supabase CLI setup, stack
       start, and `supabase status` parsing — `.github/workflows/server-integration.yml`.
 
 ### Phase 4: Deploy switch (PR-C — merges only inside the Phase 5 window)
@@ -525,3 +525,20 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   fix commit. Live re-proof: scratch dry-run now creates no history table
   and no shim roles; full `db:reset` green; hermetic 16/16. Next: Phase 3
   PR-B (#107).
+- 2026-12-31: Phase 3 PR-B implemented (#107, T014–T020): provider-neutral
+  `AuthService` (`config/auth.ts`) with a byte-identical Supabase
+  implementation (the deployed default until PR-C) and a Better Auth
+  implementation composing the G2 semantics (password replacement revokes
+  every session; force-reset is set-password + revoke; sign-out everywhere
+  is revoke-all). `0022` retargets identity ids to uuid and the
+  `admin_users` FK to BA `"user"`; login/password/accounts/attribution and
+  the owner tooling are ported with endings and messages preserved. The
+  harness now runs in-process Better Auth on the test DB (stub trigger and
+  main-DB sweep deleted) and CI integration uses a service Postgres with no
+  Supabase CLI. Evidence: typecheck green; unit 184/184; full server suite
+  355 passed | 1 skipped against compose — **G3 complete** (the PR-A
+  deviation is closed). Two runtime findings fixed in-cycle: Better Auth
+  must generate uuid ids for the 0022 columns, and `dataset-import.ts`
+  owner resolution joins `"user"`, not `auth.users`. Mode C audit of the
+  provider-selection + token lifecycle follows as its own commit. Next:
+  Phase 4 PR-C (#108).

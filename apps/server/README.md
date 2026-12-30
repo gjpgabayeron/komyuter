@@ -38,11 +38,12 @@ configuration idempotently, `db:up`/`db:down` manage the compose service.
 
 The seed provisions the single admin account — as the Super Admin, holding
 the Administrator Role — and the default fare configuration (FR-015/FR-016),
-created through the Better Auth API locally. Note the running server still
-authenticates against Supabase Auth until PR-B (ADR-0035): for sign-in via
-`POST /api/auth/login` (and for the integration suite), also run the legacy
-local stack with `supabase start` and fill `SUPABASE_SERVICE_ROLE_KEY` from
-`supabase status` in `.env`.
+created through the Better Auth API locally. The server selects its auth
+provider with `AUTH_PROVIDER` (default `supabase`, the deployed behaviour
+until the PR-C cutover — ADR-0035): to sign in locally against the seeded
+compose identity, set `AUTH_PROVIDER=better-auth` (with a
+`BETTER_AUTH_SECRET`) in `.env` before `pnpm --filter server dev`. The
+integration suite forces `better-auth` itself and needs no Supabase stack.
 
 ## Authenticating as admin
 
@@ -56,8 +57,7 @@ access token:
 export TOKEN="..."   # send as: Authorization: Bearer $TOKEN
 ```
 
-(Until PR-B the server forwards this to the local Supabase Auth stack, so
-`supabase start` must be running — see Setup.)
+(Locally this needs `AUTH_PROVIDER=better-auth` — see Setup.)
 
 All admin routes live under `/api/admin` and require this Bearer token
 (`401` if missing/invalid, `403` if the user is not an admin).

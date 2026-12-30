@@ -1,60 +1,37 @@
-import type { SupabaseClient, User } from "@supabase/supabase-js";
+import type { AuthIdentity, AuthService } from "../config/auth";
 import type { AccountIdentity } from "./authorization";
 
-export function fullNameOf(user: {
-  user_metadata?: { full_name?: unknown };
-}): string {
-  const value = user.user_metadata?.full_name;
-  return typeof value === "string" ? value : "";
+/**
+ * Identity summaries over the provider-neutral AuthService (ADR-0035). The
+ * shape is unchanged from the GoTrue era: `{ email, name, lastSignInAt }`,
+ * with an empty identity standing in for a user the provider no longer knows.
+ */
+export function fullNameOf(identity: AuthIdentity | null | undefined): string {
+  return identity?.name ?? "";
 }
 
-export function identityOf(user: User | null | undefined): AccountIdentity {
+export function identityOf(
+  identity: AuthIdentity | null | undefined,
+): AccountIdentity {
+  if (!identity) {
+    return { email: "", name: "", lastSignInAt: null };
+  }
   return {
-    email: user?.email ?? "",
-    name: fullNameOf(user ?? {}),
-    // Supabase records this on every successful sign-in; a freshly invited
-    // Account that has never signed in has no value, and the wire says null.
-    lastSignInAt: user?.last_sign_in_at ?? null,
+    email: identity.email ?? "",
+    name: identity.name ?? "",
+    lastSignInAt: identity.lastSignInAt ?? null,
   };
 }
 
-async function pageUsers(supabase: SupabaseClient) {
-  const perPage = 1000;
-  const users: User[] = [];
-  for (let page = 1; ; page += 1) {
-    const { data, error } = await supabase.auth.admin.listUsers({
-      page,
-      perPage,
-    });
-    if (error) {
-      throw error;
-    }
-    users.push(...data.users);
-    if (data.users.length < perPage) {
-      return users;
-    }
-  }
-}
-
 export async function listAllIdentities(
-  supabase: SupabaseClient,
-): Promise<Map<string, AccountIdentity>> {
-  const identities = new Map<string, AccountIdentity>();
-  for (const user of await pageUsers(supabase)) {
-    identities.set(user.id, identityOf(user));
-  }
-  return identities;
+  auth: AuthService,
+): Promise<Map<string, AuthIdentity>> {
+  return auth.listIdentities();
 }
 
 export async function findUserIdByEmail(
-  supabase: SupabaseClient,
+  auth: AuthService,
   email: string,
 ): Promise<string | null> {
-  const wanted = email.toLowerCase();
-  for (const user of await pageUsers(supabase)) {
-    if (user.email?.toLowerCase() === wanted) {
-      return user.id;
-    }
-  }
-  return null;
+  return auth.findUserIdByEmail(email);
 }

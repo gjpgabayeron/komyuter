@@ -27,33 +27,49 @@ const adminEmail = z.string().min(1);
  */
 const adminPassword = z.string().min(12);
 
-const envSchema = z.object({
-  DATABASE_URL: z.string().min(1),
-  SUPABASE_URL: z.string().url(),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
-  /** Optional to boot — see `loadAdminCredentials` for the contexts that require them (ADR-0022 §9). */
-  ADMIN_EMAIL: adminEmail.optional(),
-  ADMIN_PASSWORD: adminPassword.optional(),
-  PORT: z.coerce.number().int().positive().default(3000),
-  /** Optional: enables real road-network snapping via the Mapbox Directions proxy. Absent → straight-line fallback. */
-  MAPBOX_SECRET_TOKEN: z.string().optional(),
-  /**
-   * Optional: the built admin SPA that this API serves (ADR-0018 §1). The
-   * production image ships build artifacts only, so it sets this explicitly;
-   * unset, the workspace's `apps/admin/dist` is discovered by walking up from
-   * the server module. Absent entirely → the API runs without SPA hosting.
-   */
-  ADMIN_DIST_DIR: z.string().optional(),
-  /** Development credential gate: when false (default), the documented dev credential is refused at login. */
-  ALLOW_DEV_CREDENTIAL: z
-    .enum(["true", "false"])
-    .transform((v) => v === "true")
-    .default(false),
-  /** Comma-separated list of allowed Origin headers for the admin API. */
-  ADMIN_ORIGINS: z
-    .string()
-    .default("http://localhost:5173,http://127.0.0.1:5173"),
-});
+const envSchema = z
+  .object({
+    DATABASE_URL: z.string().min(1),
+    SUPABASE_URL: z.string().url(),
+    SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
+    /** Auth provider seam (ADR-0035): `supabase` until the PR-C cutover flips it. */
+    AUTH_PROVIDER: z.enum(["supabase", "better-auth"]).default("supabase"),
+    /** Required when AUTH_PROVIDER=better-auth (enforced by the refine below). */
+    BETTER_AUTH_SECRET: z.string().min(1).optional(),
+    BETTER_AUTH_URL: z.string().url().optional(),
+    /** Optional to boot — see `loadAdminCredentials` for the contexts that require them (ADR-0022 §9). */
+    ADMIN_EMAIL: adminEmail.optional(),
+    ADMIN_PASSWORD: adminPassword.optional(),
+    PORT: z.coerce.number().int().positive().default(3000),
+    /** Optional: enables real road-network snapping via the Mapbox Directions proxy. Absent → straight-line fallback. */
+    MAPBOX_SECRET_TOKEN: z.string().optional(),
+    /**
+     * Optional: the built admin SPA that this API serves (ADR-0018 §1). The
+     * production image ships build artifacts only, so it sets this explicitly;
+     * unset, the workspace's `apps/admin/dist` is discovered by walking up from
+     * the server module. Absent entirely → the API runs without SPA hosting.
+     */
+    ADMIN_DIST_DIR: z.string().optional(),
+    /** Development credential gate: when false (default), the documented dev credential is refused at login. */
+    ALLOW_DEV_CREDENTIAL: z
+      .enum(["true", "false"])
+      .transform((v) => v === "true")
+      .default(false),
+    /** Comma-separated list of allowed Origin headers for the admin API. */
+    ADMIN_ORIGINS: z
+      .string()
+      .default("http://localhost:5173,http://127.0.0.1:5173"),
+  })
+  .superRefine((value, ctx) => {
+    if (value.AUTH_PROVIDER === "better-auth" && !value.BETTER_AUTH_SECRET) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["BETTER_AUTH_SECRET"],
+        message:
+          "BETTER_AUTH_SECRET is required when AUTH_PROVIDER=better-auth",
+      });
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 
@@ -112,7 +128,7 @@ const databaseUrlSchema = z.object({ DATABASE_URL: z.string().min(1) });
  *
  * The sibling of `loadAdminCredentials` for the same reason: a one-off must not
  * inherit the service's boot contract. `import:dataset` writes to exactly ONE
- * database — resolved owner included, because `admin_users` and `auth.users` are
+ * database — resolved owner included, because `admin_users` and `"user"` are
  * read from the target itself — so demanding `SUPABASE_URL` and a service-role
  * key would tie an operator's shell to whichever Supabase project the local
  * `.env` happens to name. That is precisely the mix-up a cross-environment seed

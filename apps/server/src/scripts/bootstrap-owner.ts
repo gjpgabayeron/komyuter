@@ -1,7 +1,8 @@
+import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import { loadAdminCredentials, loadEnv } from "../config/env";
-import { createSupabaseAdmin } from "../config/supabase";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { createBetterAuthService } from "../config/auth";
+import { loadAdminCredentials, loadDatabaseUrl } from "../config/env";
+import * as schema from "../db/schema";
 
 /**
  * One-off owner bootstrap (ROADMAP M1).
@@ -10,97 +11,77 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * route sits behind the auth guard, which is a membership check against
  * `admin_users`, and the login endpoint refuses any identity that is not
  * already in that table. So the first Account is made out of band, by this
- * script, holding the service-role key.
+ * script, directly against the identity store.
  *
- * Two rows make an Account, and both are needed (ADR-0018 §4: Supabase Cloud is
- * also the production database, because `admin_users.user_id` is a foreign key
- * to `auth.users.id` — no Account can exist without an auth identity):
+ * Two rows make an Account, and both are needed (ADR-0035: `admin_users.user_id`
+ * is a foreign key to the Better Auth `"user"` table's id — no Account can
+ * exist without an auth identity):
  *
- *   1. the auth identity, with `email_confirm: true` — login goes through
- *      `signInWithPassword`, which refuses an unconfirmed email, and
- *      `supabase/seed.sql` (the documented DEV credential) is deliberately never
- *      applied to production; and
+ *   1. the Better Auth identity, created with the owner credential; and
  *   2. the `admin_users` row, which is what every admin gate actually checks.
  *
  * Idempotent by design: re-running adopts the existing identity and does not
  * fail, so the script is safe to run twice.
  *
  * Run with `pnpm --filter server bootstrap:owner` and ADMIN_EMAIL /
- * ADMIN_PASSWORD / SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / DATABASE_URL set.
- * The first two are required by THIS script (and the integration harness), not by
- * the running server, which boots without them (ADR-0022 §9) — so they belong in
- * the operator's shell, never in the deployed service's variables.
+ * ADMIN_PASSWORD / BETTER_AUTH_SECRET / DATABASE_URL set. The first two are
+ * required by THIS script (and the integration harness), not by the running
+ * server, which boots without them (ADR-0022 §9) — so they belong in the
+ * operator's shell, never in the deployed service's variables.
  */
 async function findUserIdByEmail(
-  supabase: SupabaseClient,
+  pool: Pool,
   email: string,
 ): Promise<string | null> {
-  // supabase-js has no get-user-by-email, so page through the admin listing.
-  const perPage = 1000;
-  for (let page = 1; ; page += 1) {
-    const { data, error } = await supabase.auth.admin.listUsers({
-      page,
-      perPage,
-    });
-    if (error) {
-      throw error;
-    }
-    const match = data.users.find(
-      (user) => user.email?.toLowerCase() === email.toLowerCase(),
-    );
-    if (match) {
-      return match.id;
-    }
-    if (data.users.length < perPage) {
-      return null;
-    }
-  }
+  const { rows } = await pool.query<{ id: string }>(
+    'select id from "user" where lower(email) = lower($1)',
+    [email],
+  );
+  return rows[0]?.id ?? null;
 }
 
 async function main(): Promise<void> {
-  const env = loadEnv();
-  // Read through the strict reader: this script cannot do its job without the
-  // owner credentials, while the server deliberately boots without them
-  // (ADR-0022 §9).
   const { ADMIN_EMAIL: email, ADMIN_PASSWORD: password } =
     loadAdminCredentials();
-  const supabase = createSupabaseAdmin(
-    env.SUPABASE_URL,
-    env.SUPABASE_SERVICE_ROLE_KEY,
-  );
-
-  const { data: created, error: createError } =
-    await supabase.auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true,
-      user_metadata: { full_name: "Owner" },
+  const secret = process.env.BETTER_AUTH_SECRET;
+  if (!secret) {
+    throw new Error(
+      "BETTER_AUTH_SECRET is required to run bootstrap:owner (the Better Auth identity store)",
+    );
+  }
+  const pool = new Pool({ connectionString: loadDatabaseUrl() });
+  let userId: string;
+  try {
+    const db = drizzle(pool, { schema });
+    const auth = createBetterAuthService(db, {
+      secret,
+      baseURL: process.env.BETTER_AUTH_URL,
     });
 
-  let userId: string;
-  if (createError) {
-    const existing = await findUserIdByEmail(supabase, email);
-    if (!existing) {
-      throw createError;
+    const existing = await findUserIdByEmail(pool, email);
+    if (existing) {
+      userId = existing;
+      await pool.query('update "user" set role = $1 where id = $2', [
+        "admin",
+        userId,
+      ]);
+      console.log(`Auth identity for ${email} already exists; adopting it.`);
+    } else {
+      const identity = await auth.createUser("", {
+        email,
+        password,
+        name: "Owner",
+      });
+      userId = identity.id;
+      console.log(`Created auth identity for ${email}.`);
     }
-    userId = existing;
-    console.log(`Auth identity for ${email} already exists; adopting it.`);
-  } else if (created.user) {
-    userId = created.user.id;
-    console.log(`Created auth identity for ${email}.`);
-  } else {
-    throw new Error("createUser returned no user");
-  }
 
-  // Raw pg rather than the drizzle client: `createDb` encapsulates its pool, so
-  // this script could not close it and would hang instead of exiting. Mirrors
-  // the insert the integration helpers already perform. The seeded Administrator
-  // Role exists as of migration 0007; ownership is the `is_super_admin` property,
-  // not a Role (ADR-0019). Re-running promotes an existing row rather than
-  // leaving a pre-0007 Account without the ownership flag.
-  const pool = new Pool({ connectionString: env.DATABASE_URL });
-  try {
-    const existing = await pool.query(
+    // Raw pg (the script's own pool, closed below) rather than the drizzle
+    // client. The seeded Administrator Role exists as of migration 0007;
+    // ownership is the `is_super_admin` property, not a Role (ADR-0019).
+    // Re-running promotes an existing row rather than leaving a pre-0007
+    // Account without the ownership flag.
+    const existingAccount = await pool.query(
       "select 1 from admin_users where user_id = $1",
       [userId],
     );
@@ -111,7 +92,7 @@ async function main(): Promise<void> {
       [userId],
     );
     console.log(
-      existing.rowCount === 1
+      existingAccount.rowCount === 1
         ? `Adopted ${email} (${userId}) as the Super Admin.`
         : `Granted the Super Admin ownership to ${email} (${userId}).`,
     );

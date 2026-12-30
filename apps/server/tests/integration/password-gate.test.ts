@@ -5,7 +5,6 @@ import { promoteOwner } from "../../src/domain/owner-promotion";
 import {
   buildTestApp,
   createTestPool,
-  createTestSupabase,
   signInAdmin,
   signInAs,
   testEnv,
@@ -39,7 +38,6 @@ describe("Forced Password Change gate (M2b)", () => {
     try {
       await promoteOwner({
         pool,
-        supabase: createTestSupabase(),
         email: testEnv().ADMIN_EMAIL,
       });
     } finally {

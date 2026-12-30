@@ -21,7 +21,9 @@ import {
   authorityOf,
   effectivePermissions,
 } from "../domain/authorization";
+import { AuthCodedError } from "../config/auth";
 import { identityOf, listAllIdentities } from "../domain/identity";
+import { extractBearerToken } from "./auth";
 import { generateTemporaryPassword } from "../domain/temporary-password";
 
 /**
@@ -37,7 +39,7 @@ export async function registerAccounts(
   app: AppInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const { db, supabase } = deps;
+  const { db, auth } = deps;
 
   app.get("/accounts", { config: { permission: "ADMIN_MANAGE" } }, async () => {
     const rows = await db
@@ -46,7 +48,7 @@ export async function registerAccounts(
       .innerJoin(roles, eq(adminUsers.role_id, roles.role_id))
       .orderBy(desc(roles.position), asc(adminUsers.user_id));
 
-    const identities = await listAllIdentities(supabase);
+    const identities = await listAllIdentities(auth);
     return {
       success: true,
       data: rows.map((row) =>
@@ -98,26 +100,29 @@ export async function registerAccounts(
       // Generated here, never accepted from the client, and returned exactly
       // once: the invite response is the only place the value ever appears.
       const temporaryPassword = generateTemporaryPassword();
-      const { data, error } = await supabase.auth.admin.createUser({
-        email: input.email,
-        password: temporaryPassword,
-        email_confirm: true,
-      });
-      if (error || !data.user) {
+      const actorToken = extractBearerToken(request) ?? "";
+      let identity;
+      try {
+        identity = await auth.createUser(actorToken, {
+          email: input.email,
+          password: temporaryPassword,
+          name: "",
+        });
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "unknown error";
         if (
-          error?.code === "email_exists" ||
-          /already.*(registered|exists)/i.test(error?.message ?? "")
+          (error instanceof AuthCodedError && error.code === "email_exists") ||
+          /already.*(registered|exists)/i.test(message)
         ) {
           throw conflict("An Account with that email already exists");
         }
-        throw internal(
-          `Could not create the Account: ${error?.message ?? "unknown error"}`,
-        );
+        throw internal(`Could not create the Account: ${message}`);
       }
 
       try {
         await db.insert(adminUsers).values({
-          user_id: data.user.id,
+          user_id: identity.id,
           role_id: role.role_id,
           // The generated password is a handover, not a credential: the Account
           // is held on the change screen until it replaces it (ADR-0019 §4).
@@ -127,13 +132,16 @@ export async function registerAccounts(
         // Do not leave an auth identity with no Account behind it. If the
         // compensating delete also fails, name the remedy: the identity blocks
         // the email until the repair command removes it (A8).
-        // supabase-js resolves with `{ data, error }`; it does not throw, so the
-        // error field (not the absence of a rejection) is what decides whether
-        // the identity survived (RA-12).
-        const cleanup = await supabase.auth.admin
-          .deleteUser(data.user.id)
-          .catch((error: unknown) => ({ error }));
-        if (cleanup.error) {
+        // The auth service rejects when the compensating delete fails; that
+        // rejection (not a resolved error field) decides whether the identity
+        // survived (RA-12).
+        const cleanupFailed = await auth
+          .deleteUser(actorToken, identity.id)
+          .then(
+            () => false,
+            () => true,
+          );
+        if (cleanupFailed) {
           throw internal(
             `The Account row could not be created and its identity could not be removed. ` +
               `Run \`pnpm --filter server repair:orphans -- --delete ${input.email}\` before inviting that email again.`,
@@ -147,7 +155,7 @@ export async function registerAccounts(
         data: {
           account: accountSummaryOf(
             {
-              userId: data.user.id,
+              userId: identity.id,
               roleId: role.role_id,
               roleName: role.name,
               position: role.position,
@@ -157,7 +165,7 @@ export async function registerAccounts(
               isActive: true,
               mustChangePassword: true,
             },
-            identityOf(data.user),
+            identityOf(identity),
           ),
           temporaryPassword,
         },
@@ -240,9 +248,7 @@ export async function registerAccounts(
         );
       }
 
-      const { data } = await supabase.auth.admin.getUserById(
-        updated?.userId ?? userId,
-      );
+      const identity = await auth.getIdentity(updated?.userId ?? userId);
 
       return {
         success: true,
@@ -258,7 +264,7 @@ export async function registerAccounts(
             isActive: current.isActive,
             mustChangePassword: current.mustChangePassword,
           },
-          identityOf(data.user),
+          identityOf(identity),
         ),
       };
     },
@@ -339,7 +345,7 @@ export async function registerAccounts(
         );
       }
 
-      const { data } = await supabase.auth.admin.getUserById(userId);
+      const identity = await auth.getIdentity(userId);
 
       return {
         success: true,
@@ -358,7 +364,7 @@ export async function registerAccounts(
             isActive,
             mustChangePassword: current.mustChangePassword,
           },
-          identityOf(data.user),
+          identityOf(identity),
         ),
       };
     },
@@ -374,8 +380,8 @@ export async function registerAccounts(
    * §12) and the Super Admin (unreachable by anyone, including itself).
    *
    * The replacement is a server-generated Temporary Password, returned here and
-   * nowhere else. Setting `must_change_password` — and, because a Supabase
-   * password update ends every existing session on this stack, replacing the
+   * nowhere else. Setting `must_change_password` — and, because a password
+   * update ends every existing session, replacing the
    * credential — revokes the target's live session at its next request and holds
    * it on the change screen until it picks its own password.
    */
@@ -450,21 +456,20 @@ export async function registerAccounts(
         );
       }
 
-      const { error: updateError } = await supabase.auth.admin.updateUserById(
-        userId,
-        {
-          password: temporaryPassword,
-        },
-      );
-      if (updateError) {
+      const actorToken = extractBearerToken(request) ?? "";
+      try {
+        await auth.setUserPassword(actorToken, userId, temporaryPassword);
+      } catch (error) {
         await db
           .update(adminUsers)
           .set({ must_change_password: current.mustChangePassword })
           .where(eq(adminUsers.user_id, userId));
-        throw internal(`Could not reset the password: ${updateError.message}`);
+        throw internal(
+          `Could not reset the password: ${error instanceof Error ? error.message : "unknown error"}`,
+        );
       }
 
-      const { data } = await supabase.auth.admin.getUserById(userId);
+      const identity = await auth.getIdentity(userId);
 
       return {
         success: true,
@@ -484,7 +489,7 @@ export async function registerAccounts(
               isActive: current.isActive,
               mustChangePassword: true,
             },
-            identityOf(data.user),
+            identityOf(identity),
           ),
           temporaryPassword,
         },

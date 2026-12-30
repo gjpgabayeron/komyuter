@@ -183,14 +183,8 @@ async function main(): Promise<void> {
       ]);
     }
 
-    // Local shim table (runner's local-only auth.users): keeps migration
-    // 0002's FK satisfiable until PR-C retargets admin_users to "user"(id).
-    await pool.query(
-      "insert into auth.users (id, email) values ($1, $2) on conflict (id) do nothing",
-      [userId, email],
-    );
-
-    // The Account row (mirrors bootstrap-owner.ts): Super Admin, safe to
+    // The Better Auth "user" row created above satisfies migration 0022's FK
+    // from admin_users. The Account row (mirrors bootstrap-owner.ts): Super Admin, safe to
     // re-run.
     await pool.query(
       `insert into admin_users (user_id, role_id, is_super_admin)
