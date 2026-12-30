@@ -33,13 +33,8 @@ async function load(name) {
   }
 }
 
-const { betterAuth } = await load("better-auth");
-const { admin, bearer } = await load("better-auth/plugins");
-const { drizzleAdapter } = await load("@better-auth/drizzle-adapter");
-const pgModule = await load("pg");
-const pg = pgModule.default ?? pgModule;
-const { drizzle } = await load("drizzle-orm/node-postgres");
-const { pgTable, text, boolean, timestamp } = await load("drizzle-orm/pg-core");
+let betterAuth, admin, bearer, drizzleAdapter, pg, drizzle;
+let pgTable, text, boolean, timestamp;
 
 const args = process.argv.slice(2);
 const keepSchema = args.includes("--keep");
@@ -73,7 +68,7 @@ function connectionString() {
 // Every step transition goes through transition(); the catch block enters
 // FAILED through the map too, never by direct assignment.
 const TRANSITIONS = {
-  INIT: ["CONFIGURING"],
+  INIT: ["CONFIGURING", "FAILED"],
   CONFIGURING: ["SCHEMA_READY", "FAILED"],
   SCHEMA_READY: ["SEEDED", "FAILED"],
   SEEDED: ["PASSWORD_FLOOR_VERIFIED", "FAILED"],
@@ -96,6 +91,29 @@ function transition(next) {
   }
   state = next;
   console.log(JSON.stringify({ step: state }));
+}
+
+// Loads run after the machine definition so a resolution failure (e.g.
+// dependencies never installed in this checkout) is recorded as FAILED
+// from INIT through the map instead of an uncaught crash.
+try {
+  ({ betterAuth } = await load("better-auth"));
+  ({ admin, bearer } = await load("better-auth/plugins"));
+  ({ drizzleAdapter } = await load("@better-auth/drizzle-adapter"));
+  const pgModule = await load("pg");
+  pg = pgModule.default ?? pgModule;
+  ({ drizzle } = await load("drizzle-orm/node-postgres"));
+  ({ pgTable, text, boolean, timestamp } = await load("drizzle-orm/pg-core"));
+} catch (err) {
+  console.log(
+    JSON.stringify({
+      step: "FAILED",
+      from: state,
+      message: String(err?.message ?? err),
+    }),
+  );
+  transition("FAILED");
+  process.exit(1);
 }
 
 function assert(cond, label) {
@@ -552,6 +570,9 @@ try {
     }),
   );
   transition("FAILED");
+  // Recorded-not-asserted mapping results must survive a later failure:
+  // the accumulated evidence is the spike's deliverable.
+  console.log(JSON.stringify({ step: "EVIDENCE_PARTIAL", ...evidence }));
   process.exitCode = 1;
 } finally {
   if (pool && schemaCreated && !keepSchema) {

@@ -52,6 +52,7 @@ test("refused connection enters FAILED through the transition map", () => {
   const r = run(["--attempts", "2"], { G2_PG_URL: BOGUS_URL });
   assert.equal(r.status, 1);
   assert.match(r.stdout, /"step":"FAILED"/);
+  assert.match(r.stdout, /EVIDENCE_PARTIAL/);
   // Each attempt uses a fresh pool, so the failure must be the genuine
   // connection refusal — not a client-reuse error from the retry loop.
   assert.doesNotMatch(r.stdout, /already been connected/);

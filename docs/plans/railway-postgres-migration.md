@@ -481,3 +481,15 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   create). Harness `deploy/g2-spike.mjs` + hermetic tests committed as quarantined spike
   evidence; `better-auth` deps added to `apps/server`. Next under Mode C: audit the G2
   harness lifecycle, fix, then T006 ADR (#103).
+- 2026-12-31: G2 Mode C audit complete
+  (`docs/audits/2026-12-31-g2-spike-lifecycle-state-machine-audit.md`):
+  as-found PASS (3 low) → cycle-1 fixes → SOUND. Fixes: module loads moved
+  below the machine definition so load failures record FAILED-from-INIT
+  through the map (`INIT`→`FAILED` declared), catch now emits
+  `EVIDENCE_PARTIAL` so recorded-not-asserted mapping results survive a
+  late failure; hermetic tests 4/4, live full/`--keep`/normal-after-keep
+  runs unchanged. One inferred-low residual deferred (illegal-transition
+  errors surface as step failures; same as G1). Implementation commit
+  `006b3be`, audit+fix commit follows. Next: T006 ADR (#103) — both gates
+  now have evidence; the ADR decides PITR (Pro vs volume+logical) and
+  records the G2 mapping table.
