@@ -44,8 +44,9 @@ the GoTrue Auth API.
    PostgreSQL 17.12, PostGIS 3.7, the server's exact `ST_GeomFromGeoJSON`/`ST_AsGeoJSON`
    round-trip, geography distance math, and DNS+TCP reachability from inside the app service.
    Database services carry no sleep setting; the already-paid plan keeps them always-on, which is
-   the point — the pause failure class is removed rather than worked around. The staging trial
-   service from G1 is adopted as the staging database; IaC formalizes both.
+   the point — the pause failure class is removed rather than worked around. The G1 trial
+   service that proved this image was removed once its evidence was recorded, so staging
+   matches the declared IaC until cutover; IaC provisions both databases at Phase 4.
 2. **Backups are volume backups plus logical dumps — PITR is not adopted now.** Railway PITR
    exists for this image but is gated to Pro workspaces (G1 reproduced `Point-in-time recovery is
 only available for Pro workspaces` on an eligible image; it is a plan gate, not a capability
