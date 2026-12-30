@@ -274,7 +274,7 @@ test("CLI records FAILED from CONNECTING when the database refuses", () => {
     .split("\n")
     .filter((line) => line.startsWith("{"))
     .map((line) => JSON.parse(line))
-    .find((entry) => entry.step === "FAILED");
+    .find((entry) => entry.step === "FAILED" && "from" in entry);
   assert.equal(failed?.from, "CONNECTING");
   assert.match(failed?.message ?? "", /ECONNREFUSED/);
   assert.doesNotMatch(result.stdout, /already been connected/);

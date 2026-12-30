@@ -516,3 +516,12 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   harness is still GoTrue-based, so PR-A proves reset + boot + seeded
   login + unit suite instead. Mode C audit of the two deploy lifecycles
   follows as its own commit. Next: Phase 3 PR-B (#107).
+- 2026-12-31: PR-A Mode C audit complete (`docs/audits/2026-12-31-db-migration-runner-state-machine-audit.md`):
+  as-found PASS (8 low: 7 confirmed + 1 inferred) → cycle-1 fixes → **SOUND**
+  via full re-audit gate. Code fixes (guarded pg load, read-only dry-run,
+  pre-plan pending, INIT edges, win32-only shell) landed amended into the
+  implementation commit `4416cf0` before push; the audit doc, `db-reset`
+  refusal tests, the FAILED-entry finder fix, and this entry follow in the
+  fix commit. Live re-proof: scratch dry-run now creates no history table
+  and no shim roles; full `db:reset` green; hermetic 16/16. Next: Phase 3
+  PR-B (#107).
