@@ -542,3 +542,13 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   owner resolution joins `"user"`, not `auth.users`. Mode C audit of the
   provider-selection + token lifecycle follows as its own commit. Next:
   Phase 4 PR-C (#108).
+- 2026-12-31: PR-B Mode C audit complete
+  (`docs/audits/2026-12-31-prb-auth-swap-state-machine-audit.md`):
+  as-found PASS (8 low) → 4 confirmed lows fixed (provider factory
+  throws on an empty Better Auth secret and on an unknown provider;
+  BA invite name aligns to `''` like the Supabase path; hermetic
+  factory tests added) → **SOUND**, 4 inferred lows deferred.
+  Post-format verification: unit 188/188 (19 files), full server
+  suite 359 passed | 1 skipped (38 files) — G3 stands. Commits:
+  `f7a9422` implementation + this audit/fix commit. Next: Phase 4
+  PR-C (#108).

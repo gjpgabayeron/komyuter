@@ -256,14 +256,17 @@ function wrapBetterAuth(db: Db, auth: BetterAuthInstance): AuthService {
       if (!user) throw new Error("Could not create the user");
       // The BA `role` is not the app Role; 'admin' here only unlocks the
       // admin-plugin endpoints this service calls with the actor token.
+      // An empty input name keeps the localpart only for the create call
+      // above; stored and returned, the identity matches the Supabase
+      // implementation's empty name for a nameless invite.
       await db
         .update(authUsers)
-        .set({ role: "admin" })
+        .set(name.trim() ? { role: "admin" } : { role: "admin", name: "" })
         .where(eq(authUsers.id, user.id));
       return {
         id: user.id,
         email: user.email ?? email,
-        name: user.name,
+        name: name.trim() ? name : "",
         lastSignInAt: null,
       };
     },
@@ -479,12 +482,21 @@ function createSupabaseAuthService(supabase: SupabaseClient): AuthService {
 
 export function createAuthService(env: Env, db: Db): AuthService {
   if (env.AUTH_PROVIDER === "better-auth") {
+    const secret = env.BETTER_AUTH_SECRET ?? "";
+    if (!secret.trim()) {
+      throw new Error(
+        "BETTER_AUTH_SECRET is required when AUTH_PROVIDER=better-auth",
+      );
+    }
     return createBetterAuthService(db, {
-      secret: env.BETTER_AUTH_SECRET ?? "",
+      secret,
       baseURL: env.BETTER_AUTH_URL,
     });
   }
-  return createSupabaseAuthService(
-    createSupabaseAdmin(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY),
-  );
+  if (env.AUTH_PROVIDER === "supabase") {
+    return createSupabaseAuthService(
+      createSupabaseAdmin(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY),
+    );
+  }
+  throw new Error(`Unknown AUTH_PROVIDER: ${String(env.AUTH_PROVIDER)}`);
 }
