@@ -1,5 +1,7 @@
 # ADR-0018: Deployment topology and production data plane (DECIDED)
 
+> ⛔ **SUPERSEDED IN PART** by [ADR-0035](./0035-railway-postgres-and-in-app-auth.md) (2026-12-31). Decision 4 below — Supabase Cloud as the data home because Auth lives there — is retired: the data home and the identity store move together to Railway Postgres + Better Auth, restoring the same no-Account-without-identity guarantee inside one database. The topology (one Railway service per environment, one origin serving API + SPA) stands.
+
 - **Status**: DECIDED — the direction is agreed and recorded; implementation begins at milestone **M1**
 - **Date**: 2026-10-08
 - **Supersedes/refines**: refines the cross-origin assumption implicit in `specs/005-admin-appshell/` and

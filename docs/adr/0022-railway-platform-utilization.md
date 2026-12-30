@@ -1,5 +1,7 @@
 # ADR-0022: Railway platform utilization and deploy mechanics (DECIDED)
 
+> ⛔ **SUPERSEDED IN PART** by [ADR-0035](./0035-railway-postgres-and-in-app-auth.md) (2026-12-31). The Non-goals bullets "Buckets and volumes" and "A Railway-hosted database" are retired: each environment gets a Railway-managed Postgres with a volume, declared in `.railway/railway.ts`. Everything else in this ADR stands.
+
 - **Status**: DECIDED — the platform decisions are recorded; `docs/ROADMAP.md` **M1** applies the ones
   the first deploy needs, and **M4** turns the rest into a pipeline
 - **Date**: 2026-10-11
