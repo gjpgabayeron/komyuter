@@ -453,3 +453,11 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   verified; PITR blocked on workspace plan (Pro), decision routed to ADR #103. Harness
   `deploy/g1-spike.mjs` committed as spike evidence. Next under Mode C: audit the harness
   lifecycle, fix, then T008 (G2).
+- 2026-12-31: G1 Mode C audit complete (`docs/audits/2026-12-31-g1-spike-lifecycle-state-machine-audit.md`):
+  as-found CONDITIONAL (2 medium, 5 low) → cycle-1 fixes → SOUND. Fixes: FAILED now entered
+  via `transition()` (single-writer restored), unreachable `INIT → FAILED` edge removed,
+  fresh pg client per CONNECTING attempt (retry actually retries — baseline bug found by the
+  audit's bogus-target run), cleanup failure logged, usage comment corrected, hermetic
+  `deploy/g1-spike.test.mjs` added (3/3 pass). One inferred-low residual deferred (illegal-
+  transition errors surface as step failures). Implementation commit `d6f46f9`, audit+fix
+  commit follows. Next: T008 (G2, #105).

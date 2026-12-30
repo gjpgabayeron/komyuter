@@ -3,8 +3,8 @@
 // Postgres image offers PG17 + PostGIS with the server's exact geometry
 // query shapes (apps/server/src/db/queries.ts).
 //
-// Usage (from apps/server, so `pg` resolves):
-//   node ../../deploy/g1-spike.mjs [--major 17] [--keep] [--attempts 5]
+// Usage (from the repo root; `pg` is resolved via apps/server — see below):
+//   node deploy/g1-spike.mjs [--major 17] [--keep] [--attempts 5]
 //
 // Connection (never printed): G1_PG_URL wins; otherwise assembled from
 // PGUSER / PGPASSWORD / POSTGRES_DB + G1_PROXY_HOST / G1_PROXY_PORT
@@ -60,7 +60,7 @@ function connectionString() {
 // Explicit lifecycle state machine for the drill. Illegal transitions
 // throw, so a step can never be skipped or re-entered silently.
 const TRANSITIONS = {
-  INIT: ["CONNECTING", "FAILED"],
+  INIT: ["CONNECTING"],
   CONNECTING: ["CONNECTED", "FAILED"],
   CONNECTED: ["VERSION_VERIFIED", "FAILED"],
   VERSION_VERIFIED: ["EXTENSION_READY", "FAILED"],
@@ -106,18 +106,22 @@ const evidence = {};
 try {
   transition("CONNECTING");
   const url = connectionString();
-  client = new pg.Client({
-    connectionString: url,
-    ssl: { rejectUnauthorized: false },
-  });
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    // A pg client cannot reconnect after a failed connect(), so each
+    // attempt needs a fresh client.
+    const candidate = new pg.Client({
+      connectionString: url,
+      ssl: { rejectUnauthorized: false },
+    });
     try {
-      await client.connect();
+      await candidate.connect();
+      client = candidate;
       lastError = null;
       break;
     } catch (err) {
       lastError = err;
+      await candidate.end().catch(() => undefined);
       if (attempt < maxAttempts) {
         await new Promise((r) => setTimeout(r, 1000 * 2 ** (attempt - 1)));
       }
@@ -210,7 +214,7 @@ try {
       message: String(err?.message ?? err),
     }),
   );
-  state = "FAILED";
+  transition("FAILED");
   process.exitCode = 1;
 } finally {
   if (client) {
@@ -221,9 +225,15 @@ try {
         );
         if (state !== "FAILED") transition("CLEANED_UP");
       }
-    } catch {
+    } catch (cleanupErr) {
       // Cleanup failure must not mask the verified result; the tables are
       // dropped on the next run's SCHEMA_READY step regardless.
+      console.log(
+        JSON.stringify({
+          step: "CLEANUP_FAILED",
+          message: String(cleanupErr?.message ?? cleanupErr),
+        }),
+      );
     }
     await client.end().catch(() => undefined);
   }
