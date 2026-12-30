@@ -210,10 +210,28 @@ fallback (Clerk free tier for auth; DB-only rejected) is re-decided in the ADR.
 - [ ] T006 Write ADR (next free number on `dev`, expected 0035) superseding ADR-0006, ADR-0018 §4,
       ADR-0022 volume/DB non-goals — `docs/adr/0035-railway-postgres-and-in-app-auth.md`
       (verify number at write time; update the three predecessors' status lines).
-- [ ] T007 Spike Railway PG 17: `CREATE EXTENSION postgis`, geometry round-trip
+- [x] T007 Spike Railway PG 17: `CREATE EXTENSION postgis`, geometry round-trip
       (`ST_GeomFromGeoJSON`/`ST_AsGeoJSON` route insert+select), PITR enable + restore-to-sibling
       drill, private `*.railway.internal` reachability from the app service, 7-day idle cost
       measurement. Record image name/version it pins.
+      **G1 result (2026-12-30/31, evidence on #104): CONDITIONAL PASS.** Pinned image
+      `ghcr.io/railwayapp-templates/postgres-ssl:17` → PostgreSQL 17.12
+      (Debian 17.12-1.pgdg13+1), PostGIS 3.7. Harness `deploy/g1-spike.mjs` verified the server's
+      exact `queries.ts` shapes (Point/LineString round-trip, `ST_DWithin`/`ST_Distance`
+      `::geography` = 0 m). Private networking verified from the staging app container
+      (`postgres.railway.internal` → private `fd12:…`, TCP 5432 OK). **PITR is plan-gated, not
+      image-gated:** `railway postgres pitr enable` fails with "Point-in-time recovery is only
+      available for Pro workspaces" on both the template and the official-image service; the
+      restore-to-sibling drill therefore could not run. Logical fallback verified instead:
+      `pg_dump` (3,697-byte plain SQL) restored into a scratch database on the same instance with
+      marker row and PostGIS geometry intact (cross-instance portability also proven by the v1.2
+      dataset path, ADR-0034); volume backups have no CLI subcommand and were not exercised.
+      Cost (1 h window): RAM current 119 MB / avg 18 MB / max 206 MB, CPU ~0, volume 164 MB →
+      est. ~$1–2/mo/env always-on (7-day measurement not run inside the 48-hour window).
+      Trial service adopted as the future staging DB (`postgres`
+      `ed1862c4-c7fb-4c7c-8793-28e44ef328b0`, volume `511dfee1-…` at `/var/lib/postgresql/data`);
+      Phase 4 IaC (T021) formalizes it. **ADR #103 decides: Pro upgrade for PITR vs
+      volume-backups + logical dumps.**
 - [ ] T008 Spike Better Auth in Fastify: email/password sign-in returning a bearer token usable by
       the existing guard shape, admin create-user + set-password (force-reset), session revocation
       on password change/logout, `lastSignInAt`/name fields, custom password-length floor (12).
@@ -430,3 +448,8 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   (G2), #106 (PR-A), #107 (PR-B), #108 (PR-C), #109 (staging cutover), #110 (production
   cutover), #111 (cleanup); native `blocked_by` edges wired per Dependencies. Frontier:
   #104/#105 labelled `ready-for-agent`. Next: claim and run G1/G2 spikes, evidence into #103.
+- 2026-12-31: G1 spike complete (#104, CONDITIONAL PASS — see T007 evidence). Pinned image
+  `postgres-ssl:17` (PG 17.12 + PostGIS 3.7); private networking and logical dump/restore
+  verified; PITR blocked on workspace plan (Pro), decision routed to ADR #103. Harness
+  `deploy/g1-spike.mjs` committed as spike evidence. Next under Mode C: audit the harness
+  lifecycle, fix, then T008 (G2).
