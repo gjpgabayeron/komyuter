@@ -1787,6 +1787,89 @@ describe("custom chain durability (no silent consecutive rebuild)", () => {
     undo();
     expect(usePlottingStore.getState().connections).toHaveLength(3);
   });
+
+  it("reorderStop preserves a custom chain instead of rebuilding consecutive pairs", () => {
+    const { addStop, setStopLinks, reorderStop } = usePlottingStore.getState();
+    addStop([122.5, 10.7]);
+    addStop([122.51, 10.71]);
+    addStop([122.52, 10.72]);
+    const [A, B, C] = usePlottingStore.getState().stops.map((s) => s.id);
+    setStopLinks(A, { to: C });
+    setStopLinks(B, { from: C });
+    const custom = usePlottingStore.getState().connections.map(edgeKey);
+    expect(custom).toEqual([`${A}->${C}`, `${C}->${B}`]);
+
+    reorderStop(0, 2);
+
+    // The placement order moved (insert-before-the-target semantics)...
+    expect(usePlottingStore.getState().stops.map((s) => s.id)).toEqual([
+      B,
+      A,
+      C,
+    ]);
+    // ...but the custom chain the plotter built survives untouched.
+    expect(usePlottingStore.getState().connections.map(edgeKey)).toEqual(
+      custom,
+    );
+  });
+
+  it("insertStopBetween + undo restores the exact custom chain", () => {
+    const { addStop, setStopLinks, insertStopBetween, undo, redo } =
+      usePlottingStore.getState();
+    addStop([122.5, 10.7]);
+    addStop([122.51, 10.71]);
+    addStop([122.52, 10.72]);
+    const [A, B, C] = usePlottingStore.getState().stops.map((s) => s.id);
+    setStopLinks(A, { to: C });
+    setStopLinks(B, { from: C });
+    const custom = usePlottingStore.getState().connections.map(edgeKey);
+    expect(custom).toEqual([`${A}->${C}`, `${C}->${B}`]);
+
+    insertStopBetween(A, [122.505, 10.705]);
+    expect(usePlottingStore.getState().stops).toHaveLength(4);
+    const afterInsert = usePlottingStore.getState().connections.map(edgeKey);
+
+    undo();
+    expect(usePlottingStore.getState().stops.map((s) => s.id)).toEqual([
+      A,
+      B,
+      C,
+    ]);
+    expect(usePlottingStore.getState().connections.map(edgeKey)).toEqual(
+      custom,
+    );
+
+    redo();
+    expect(usePlottingStore.getState().stops).toHaveLength(4);
+    expect(usePlottingStore.getState().connections.map(edgeKey)).toEqual(
+      afterInsert,
+    );
+  });
+
+  it("reorderStop refuses out-of-range indices and same-order moves without dirtying", () => {
+    const s = usePlottingStore.getState();
+    s.reset();
+    s.addStop([122.5, 10.7]);
+    s.addStop([122.51, 10.71]);
+    s.addStop([122.52, 10.72]);
+    s.captureSavedBaseline();
+    const idsBefore = usePlottingStore.getState().stops.map((st) => st.id);
+    const chainBefore = usePlottingStore.getState().connections.map(edgeKey);
+
+    // Insert-before-itself: the effective order does not change.
+    s.reorderStop(0, 1);
+    s.reorderStop(99, 0);
+    s.reorderStop(0, 99);
+    s.reorderStop(-1, 0);
+
+    const after = usePlottingStore.getState();
+    expect(after.draftDirty).toBe(false);
+    expect(after.stops.map((st) => st.id)).toEqual(idsBefore);
+    expect(after.stops.every((st) => st && typeof st.id === "string")).toBe(
+      true,
+    );
+    expect(after.connections.map(edgeKey)).toEqual(chainBefore);
+  });
 });
 
 describe("cache seed (Phase 2 — instant edit paint)", () => {
@@ -2089,5 +2172,77 @@ describe("adding a place as a stop (L-6)", () => {
     expect(state.stops).toHaveLength(1);
     expect(state.stops[0].name).toBe("Iloilo Market");
     expect(state.searchActive).toBe(false);
+  });
+
+  it("refuses every stop mutator for an Account that may not edit routes", () => {
+    const s = usePlottingStore.getState();
+    s.reset();
+    s.addStop([122.5, 10.7]);
+    s.addStop([122.51, 10.71]);
+    s.captureSavedBaseline();
+    const [A, B] = usePlottingStore.getState().stops.map((st) => st.id);
+    const pastLen = usePlottingStore.getState().history.past.length;
+
+    s.setEditAllowed(false);
+    s.addStop([122.52, 10.72], "ghost");
+    s.insertStopBetween(A, [122.505, 10.705]);
+    s.removeStop(B);
+    s.updateStop(A, { name: "ghost" });
+    s.moveStop(A, [122.59, 10.79]);
+    s.reorderStop(0, 2);
+    s.setStopLinks(A, { to: B });
+
+    const after = usePlottingStore.getState();
+    expect(after.stops.map((st) => st.id)).toEqual([A, B]);
+    expect(after.stops[0].name).not.toBe("ghost");
+    expect(after.stops[0].location).toEqual([122.5, 10.7]);
+    expect(after.draftDirty).toBe(false);
+    expect(after.history.past).toHaveLength(pastLen);
+    s.setEditAllowed(true);
+  });
+});
+
+describe("stale and no-op edit events (SM-005/SM-006)", () => {
+  it("updateStop/removeStop/setStopLinks on an unknown stop change nothing", () => {
+    const s = usePlottingStore.getState();
+    s.reset();
+    s.setEditAllowed(true);
+    s.addStop([122.5, 10.7]);
+    s.addStop([122.51, 10.71]);
+    s.captureSavedBaseline();
+    const firstId = usePlottingStore.getState().stops[0].id;
+    const pastLen = usePlottingStore.getState().history.past.length;
+
+    s.updateStop("missing-stop", { name: "ghost" });
+    s.removeStop("missing-stop");
+    s.setStopLinks("missing-stop", { to: firstId });
+
+    const after = usePlottingStore.getState();
+    expect(after.draftDirty).toBe(false);
+    expect(after.history.past).toHaveLength(pastLen);
+    expect(after.stops).toHaveLength(2);
+    expect(
+      after.connections.some(
+        (c) => c.from === "missing-stop" || c.to === "missing-stop",
+      ),
+    ).toBe(false);
+  });
+
+  it("updateStop with an empty patch or unchanged location does not dirty a clean draft", () => {
+    const s = usePlottingStore.getState();
+    s.reset();
+    s.setEditAllowed(true);
+    s.addStop([122.5, 10.7]);
+    s.addStop([122.51, 10.71]);
+    s.captureSavedBaseline();
+    const target = usePlottingStore.getState().stops[0];
+    const pastLen = usePlottingStore.getState().history.past.length;
+
+    s.updateStop(target.id, {});
+    s.updateStop(target.id, { location: [...target.location] });
+
+    const after = usePlottingStore.getState();
+    expect(after.draftDirty).toBe(false);
+    expect(after.history.past).toHaveLength(pastLen);
   });
 });

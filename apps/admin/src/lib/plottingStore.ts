@@ -995,8 +995,11 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     // successor ('connected to') via the chain-aware setStopLink â€” edges are
     // replaced, never toggled, and the draft polyline re-derives immediately.
     setStopLinks: (stopId, patch) => {
-      if (get().saving) return;
+      if (get().saving || !get().editAllowed) return;
       const { connections, stops, polyline, pathStopIds } = get();
+      // A stale id must not mint chain edges to a stop that is not in the
+      // draft (SM-005).
+      if (!stops.some((stop) => stop.id === stopId)) return;
       // Capture the pre-edit chain and path/association â€” the undo entry
       // restores them exactly (including a truthful pathStopIds so a restored
       // road path never false-blocks the save guard).
@@ -1081,7 +1084,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       name,
       type = "waiting_area",
     ) => {
-      if (get().saving) return;
+      if (get().saving || !get().editAllowed) return;
       const { stops } = get();
       const index = stops.findIndex((s) => s.id === anchorStopId);
       if (index === -1) return;
@@ -1116,6 +1119,11 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
           kind: "stop_placed",
           stop,
           index: index + 1,
+          // Capture the chain exactly like addStop/removeStop: this action
+          // rebuilds consecutive pairs, so without the capture undo would
+          // relink consecutive and a custom chain would be lost for good.
+          connectionsBefore: state.connections,
+          connectionsAfter: nextConnections,
         }),
       }));
       cancelPendingSnap();
@@ -1127,7 +1135,7 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     requestFit: () => set((state) => ({ fitCounter: state.fitCounter + 1 })),
 
     addStop: (location, name, type = "waiting_area") => {
-      if (get().saving) return;
+      if (get().saving || !get().editAllowed) return;
       set((state) => {
         const stop: DraftStop = {
           id: crypto.randomUUID(),
@@ -1246,8 +1254,11 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       }
     },
     removeStop: (stopId) => {
-      if (get().saving) return;
+      if (get().saving || !get().editAllowed) return;
       const removedStop = get().stops.find((stop) => stop.id === stopId);
+      // Removing a stop that is not in the draft changes nothing: it must
+      // not dirty the draft or kill a pending snap (SM-005).
+      if (!removedStop) return;
       set((state) => {
         const nextStops = state.stops.filter((stop) => stop.id !== stopId);
         const removed = removedStop;
@@ -1320,8 +1331,11 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
       get().requestSnapPreview();
     },
     updateStop: (stopId, patch) => {
-      if (get().saving) return;
+      if (get().saving || !get().editAllowed) return;
       const previous = get().stops.find((stop) => stop.id === stopId);
+      // A stale id changes nothing: no phantom history entry with undefined
+      // `before` values and no phantom dirty flag (SM-005).
+      if (!previous) return;
       const { location, ...props } = patch;
       // Capture the OLD values of the changed non-location attributes so the
       // undo entry can restore them exactly.
@@ -1336,6 +1350,9 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
         (previous.location[0] !== location[0] ||
           previous.location[1] !== location[1]),
       );
+      // A patch that changes nothing (empty, or the same location) is a
+      // no-op: it must not dirty a clean draft or re-request the snap.
+      if (!hasProps && !dragged) return;
       set((state) => {
         let history = state.history;
         // Property edits are coalesced per stop (per-keystroke inputs must not
@@ -1377,13 +1394,38 @@ export const usePlottingStore = create<PlottingState>((set, get) => {
     },
     moveStop: (stopId, location) => get().updateStop(stopId, { location }),
     reorderStop: (fromIndex, toIndex) => {
-      if (get().saving) return;
+      if (get().saving || !get().editAllowed) return;
+      const stops = get().stops;
+      // Out-of-range indices (toIndex may equal stops.length - the
+      // insert-before-the-end-row move) must never reach the splice:
+      // reorderStops would insert `undefined` as a stop.
+      if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex)) return;
+      if (fromIndex < 0 || fromIndex >= stops.length) return;
+      if (toIndex < 0 || toIndex > stops.length) return;
       if (fromIndex === toIndex) return;
-      const nextStops = reorderStops(get().stops, fromIndex, toIndex);
+      const nextStops = reorderStops(stops, fromIndex, toIndex);
+      // Insert-before-itself moves (e.g. (0, 1)) leave the order unchanged:
+      // a no-op must not dirty the draft, rewrite the chain, or re-snap.
+      if (nextStops.every((stop, i) => stop.id === stops[i].id)) return;
+      const { connections, polyline } = get();
+      // Keep the chain in sync with the new placement order ONLY when it
+      // currently IS the consecutive pairs of the old order. Rebuilding
+      // unconditionally would silently destroy a custom chain the plotter
+      // rewired via the connected-from/to dropdowns, and reorder carries
+      // no history entry to restore it from (order stays outside the
+      // history model by design, see plottingHistory.ts).
+      const consecutive = connectionsFromStops(stops, polyline);
+      const isConsecutive =
+        connections.length === consecutive.length &&
+        connections.every(
+          (c, i) =>
+            c.from === consecutive[i].from && c.to === consecutive[i].to,
+        );
       set({
         stops: nextStops,
-        // The chain stays in sync with the new placement order.
-        connections: connectionsFromStops(nextStops, get().polyline),
+        connections: isConsecutive
+          ? connectionsFromStops(nextStops, polyline)
+          : connections,
         draftDirty: true,
       });
       // Reorder has no history entry â€” its snap result stays a plain
