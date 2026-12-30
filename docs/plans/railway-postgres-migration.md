@@ -232,10 +232,24 @@ fallback (Clerk free tier for auth; DB-only rejected) is re-decided in the ADR.
       `ed1862c4-c7fb-4c7c-8793-28e44ef328b0`, volume `511dfee1-…` at `/var/lib/postgresql/data`);
       Phase 4 IaC (T021) formalizes it. **ADR #103 decides: Pro upgrade for PITR vs
       volume-backups + logical dumps.**
-- [ ] T008 Spike Better Auth in Fastify: email/password sign-in returning a bearer token usable by
+- [x] T008 Spike Better Auth in Fastify: email/password sign-in returning a bearer token usable by
       the existing guard shape, admin create-user + set-password (force-reset), session revocation
       on password change/logout, `lastSignInAt`/name fields, custom password-length floor (12).
       Throwaway spike code lives on the migration branch only if quarantined; never merged to `dev`.
+      **G2 result (2026-12-31, evidence on #105): PASS.** Better Auth 1.7.32 +
+      `@better-auth/drizzle-adapter` 1.7.32 on PostgreSQL 17.12. Harness `deploy/g2-spike.mjs`
+      (quarantined, migration branch only) verified: bearer token via `getSession` with a
+      synthesized `Authorization` header (guard shape), wrong password → `UNAUTHORIZED`,
+      admin invite-create works but **ignores `emailVerified:true`** (harmless while
+      verification is off — PR-B sets `requireEmailVerification:false` explicitly), the
+      12-char floor is enforced on sign-up/password-change but **not** on admin createUser
+      (PR-B: generated temp passwords ≥ 12 chars), **no `lastSignInAt` core field** (derive
+      from max session `createdAt`; `name`/`email` core), password change with
+      `revokeOtherSessions` revokes **all** sessions incl. current (PR-B re-signs-in fresh,
+      mirroring `password.ts`), force-reset needs `setUserPassword` + `revokeUserSessions`
+      composed, sign-out is current-session-only (PR-B composes `revokeUserSessions` for
+      GoTrue's global semantics). Mapping table on #105 → ADR #103. Clerk fallback not
+      needed. Deps added to `apps/server`; hermetic tests `deploy/g2-spike.test.mjs` 4/4.
 
 ### Phase 2: Local dev foundation and migration runner (PR-A, inert when deployed)
 
@@ -461,3 +475,9 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   `deploy/g1-spike.test.mjs` added (3/3 pass). One inferred-low residual deferred (illegal-
   transition errors surface as step failures). Implementation commit `d6f46f9`, audit+fix
   commit follows. Next: T008 (G2, #105).
+- 2026-12-31: G2 spike complete (#105, PASS — see T008 evidence). Better Auth 1.7.32 semantics
+  all map with three compositions (force-reset, global logout, password-change re-sign-in)
+  plus two notes (createUser ignores `emailVerified`; password floor not enforced on admin
+  create). Harness `deploy/g2-spike.mjs` + hermetic tests committed as quarantined spike
+  evidence; `better-auth` deps added to `apps/server`. Next under Mode C: audit the G2
+  harness lifecycle, fix, then T006 ADR (#103).

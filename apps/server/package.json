@@ -16,11 +16,13 @@
     "export:dataset": "tsx src/scripts/export-dataset.ts"
   },
   "dependencies": {
+    "@better-auth/drizzle-adapter": "^1.7.32",
     "@fastify/cors": "^10.1.0",
     "@fastify/static": "^10.1.5",
     "@fastify/type-provider-zod": "^1.0.0",
     "@komyuter/shared": "workspace:*",
     "@supabase/supabase-js": "^2.111.0",
+    "better-auth": "^1.7.32",
     "drizzle-orm": "^0.45.2",
     "fastify": "^5.12.2",
     "pg": "^8.22.0",
