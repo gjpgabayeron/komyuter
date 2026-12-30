@@ -91,6 +91,20 @@ export function planParity(chainFiles, appliedNames) {
   };
 }
 
+export function parityVerdict(chainFiles, appliedNames) {
+  if (chainFiles.length === 0) {
+    return { ok: false, detail: "chain is empty: no migration files found" };
+  }
+  const { pending, unknown } = planParity(chainFiles, appliedNames);
+  const ok = pending.length === 0 && unknown.length === 0;
+  return {
+    ok,
+    detail: ok
+      ? `${appliedNames.length} applied, chain head ${chainFiles.at(-1)}`
+      : `pending=[${pending.join(", ")}] unknown=[${unknown.join(", ")}]`,
+  };
+}
+
 function isLoopbackHost(host) {
   const h = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
   return h === "127.0.0.1" || h === "localhost" || h === "::1";
@@ -142,15 +156,8 @@ async function probe({ connectionString, chainFiles }) {
       const applied = (
         await client.query("select name from schema_migrations order by name")
       ).rows.map((r) => r.name);
-      const { pending, unknown } = planParity(chainFiles, applied);
-      const ok = pending.length === 0 && unknown.length === 0;
-      record(
-        "migration-parity",
-        ok,
-        ok
-          ? `${applied.length} applied, chain head ${chainFiles.at(-1) ?? "none"}`
-          : `pending=[${pending.join(", ")}] unknown=[${unknown.join(", ")}]`,
-      );
+      const verdict = parityVerdict(chainFiles, applied);
+      record("migration-parity", verdict.ok, verdict.detail);
     }
   } catch (err) {
     record("migration-parity", false, err.message);

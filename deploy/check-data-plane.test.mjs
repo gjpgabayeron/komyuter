@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   listChainFiles,
+  parityVerdict,
   parseArgs,
   planParity,
   UsageError,
@@ -33,6 +34,25 @@ test("parseArgs refuses unknown arguments and missing values", () => {
   assert.throws(() => parseArgs(["--env"]), UsageError);
 });
 
+test("parityVerdict fails an empty chain even with nothing applied", () => {
+  const verdict = parityVerdict([], []);
+  assert.equal(verdict.ok, false);
+  assert.match(verdict.detail, /chain is empty/);
+});
+
+test("parityVerdict passes only on an exact chain match", () => {
+  const chain = ["0000_a.sql", "0001_b.sql"];
+  const ok = parityVerdict(chain, [...chain]);
+  assert.equal(ok.ok, true);
+  assert.match(ok.detail, /2 applied, chain head 0001_b\.sql/);
+  const pending = parityVerdict(chain, ["0000_a.sql"]);
+  assert.equal(pending.ok, false);
+  assert.match(pending.detail, /pending=\[0001_b\.sql\]/);
+  const unknown = parityVerdict(chain, [...chain, "0009_x.sql"]);
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.detail, /unknown=\[0009_x\.sql\]/);
+});
+
 test("validateEnvIdentity resolves --env over the environment", () => {
   assert.deepEqual(
     validateEnvIdentity({
@@ -55,7 +75,11 @@ test("validateEnvIdentity resolves --env over the environment", () => {
 test("validateEnvIdentity refuses absence, unknowns and mismatches", () => {
   assert.throws(
     () =>
-      validateEnvIdentity({ envName: null, expectedEnv: null, railwayEnv: null }),
+      validateEnvIdentity({
+        envName: null,
+        expectedEnv: null,
+        railwayEnv: null,
+      }),
     /environment is required/,
   );
   assert.throws(

@@ -159,6 +159,10 @@ export default defineRailway((ctx) => {
         ? "https://komyuter.gjpgabayeron.dev"
         : "https://komyuter-dev.gjpgabayeron.dev",
       ALLOW_DEV_CREDENTIAL: "false",
+      // Required by the server env schema (the process refuses to boot
+      // without it); preserved like the other secrets — the operator sets
+      // the value in the dashboard at provisioning (Phase 5).
+      BETTER_AUTH_SECRET: preserve(),
       // The private-network reference to this environment's Railway Postgres
       // (declared above), so no credential enters source and the database
       // needs no public endpoint (ADR-0035).

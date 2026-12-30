@@ -580,3 +580,14 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   `.env` needed the documented placeholder). Mode C audit of the
   deploy-switch guards follows as its own commit. Next: Phase 5
   staging cutover (#109) — PR-C merges to `dev` inside that window.
+- 2026-12-31: PR-C Mode C audit complete
+  (`docs/audits/2026-12-31-prc-deploy-switch-state-machine-audit.md`):
+  as-found PASS (5 low · 1 info) → 2 confirmed lows fixed (the IaC
+  now declares the preserved `BETTER_AUTH_SECRET` it previously
+  omitted — the env schema requires it to boot; the probe's parity
+  verdict fails an empty chain instead of passing vacuously) →
+  **SOUND**, 3 inferred lows deferred. Verification: deploy
+  hermetic 44/44, eslint 0, IaC re-evaluated (secret preserved in
+  both envs, production sleep omission intact), live `--env local`
+  probe green. Commits: `8565ded` implementation + this audit/fix
+  commit. Next: Phase 5 staging cutover (#109).
