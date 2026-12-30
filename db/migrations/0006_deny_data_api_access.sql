@@ -1,3 +1,12 @@
+-- RETIRED in PR-C (Railway Postgres cutover): this migration used to revoke
+-- the Supabase Data API roles (anon, authenticated) and enable RLS
+-- deny-by-default on the application tables. On Railway there is no
+-- PostgREST/Data API and those roles do not exist; the app reaches Postgres
+-- directly over the private network. The statements are removed; the file
+-- stays as the historical record (below) and keeps its number so the chain
+-- numbering is unchanged. Already-migrated Supabase databases are not
+-- rewritten — this chain is the one new Railway databases replay.
+
 -- Migration 0006: close the Data API path onto the application tables.
 --
 -- Why (docs/SECURITY.md 2.7): every table this chain creates lands in the exposed
@@ -29,33 +38,6 @@
 -- If the commuter app ever needs Data API access, that is a deliberate change: add
 -- the narrow GRANT and the RLS policies for it, rather than loosening this.
 
--- 1. Future tables must not re-inherit the exposure through project defaults.
-alter default privileges in schema public revoke all on tables from anon, authenticated;
---> statement-breakpoint
-alter default privileges in schema public revoke all on sequences from anon, authenticated;
---> statement-breakpoint
--- 2. Revoke what the existing tables already granted.
-revoke all on all tables in schema public from anon, authenticated;
---> statement-breakpoint
-revoke all on all sequences in schema public from anon, authenticated;
---> statement-breakpoint
--- 3. Deny by default, so a future GRANT alone cannot re-open the data.
-alter table "public"."admin_users" enable row level security;
---> statement-breakpoint
-alter table "public"."routes" enable row level security;
---> statement-breakpoint
-alter table "public"."directions" enable row level security;
---> statement-breakpoint
-alter table "public"."stops" enable row level security;
---> statement-breakpoint
-alter table "public"."detours" enable row level security;
---> statement-breakpoint
-alter table "public"."detour_stops" enable row level security;
---> statement-breakpoint
-alter table "public"."restrictions" enable row level security;
---> statement-breakpoint
-alter table "public"."fare_configs" enable row level security;
---> statement-breakpoint
 -- Deliberately NOT attempted: `public.spatial_ref_sys`, the other table in the
 -- exposed schema. It belongs to PostGIS and is owned by `supabase_admin`, so
 -- `postgres` cannot enable RLS on it -- measured, not assumed: SQLSTATE 42501,
@@ -66,4 +48,5 @@ alter table "public"."fare_configs" enable row level security;
 -- above cannot change that: `postgres` is not its owner, and a schema-wide REVOKE
 -- skips objects it has no grant option on. That is the one row Supabase's advisor
 -- keeps flagging, and clearing it means moving the extension out of `public`.
+
 select 1;

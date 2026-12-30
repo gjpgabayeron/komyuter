@@ -307,25 +307,25 @@ Entry criteria: PR-B on the migration branch green in CI. Exit criteria: IaC pla
 shows only intended changes (Postgres service + volume added; production `sleepApplication`
 omission preserved); image builds without the Supabase CLI; hermetic deploy tests green.
 
-- [ ] T021 Declare Postgres + volume per environment in IaC; point `DATABASE_URL` at the private
+- [x] T021 Declare Postgres + volume per environment in IaC; point `DATABASE_URL` at the private
       reference; drop `ipv6EgressEnabled`, `EXPECTED_SUPABASE_PROJECT_REF`, `SUPABASE_*` service
       vars from the declared set — `.railway/railway.ts`.
-- [ ] T022 Rewrite the guarded pre-deploy runner on `deploy/db-migrate.mjs` (environment-name +
+- [x] T022 Rewrite the guarded pre-deploy runner on `deploy/db-migrate.mjs` (environment-name +
       reachability guards; no project-ref logic) — `deploy/pre-deploy.mjs`,
       `deploy/pre-deploy.test.mjs`.
-- [ ] T023 Move the chain `supabase/migrations/` → `db/migrations/` and update every reference in
+- [x] T023 Move the chain `supabase/migrations/` → `db/migrations/` and update every reference in
       the same PR — `Dockerfile`, `deploy/check-data-plane.mjs` (retired/replaced below),
       `apps/server/tests/integration/test-db.ts`, `.github/workflows/server-integration.yml`
       (paths), `docs/DEPLOY.md`.
-- [ ] T024 Remove the Supabase CLI install from the image and the `supabase-js` dependency —
+- [x] T024 Remove the Supabase CLI install from the image and the `supabase-js` dependency —
       `Dockerfile`, `apps/server/package.json` (esbuild external), delete
       `apps/server/src/config/supabase.ts` and the `supabase/` directory after T023.
-- [ ] T025 Replace `check-data-plane` with a Railway-native probe (env identity, DB reachability +
+- [x] T025 Replace `check-data-plane` with a Railway-native probe (env identity, DB reachability +
       PostGIS present, seeded owner present, migration head matches chain) —
       `deploy/check-data-plane.mjs` rewritten or superseded, `deploy/check-data-plane.test.mjs`,
       root `package.json` script, `docs/DEPLOY.md` §3.12 references (absorb the salvageable
       `feat/production-data-plane` assertions here; close that branch after).
-- [ ] T026 Flip the default: remove `AUTH_PROVIDER` supabase path and `SUPABASE_*` env
+- [x] T026 Flip the default: remove `AUTH_PROVIDER` supabase path and `SUPABASE_*` env
       requirement **only when the Phase 5/6 cutover for that environment is scheduled** —
       `apps/server/src/config/env.ts`, `apps/server/src/config/auth.ts`. (Sequencing constraint:
       this task lands per-environment inside its cutover window, not all at once in PR-C.)
@@ -552,3 +552,31 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   suite 359 passed | 1 skipped (38 files) — G3 stands. Commits:
   `f7a9422` implementation + this audit/fix commit. Next: Phase 4
   PR-C (#108).
+- 2026-12-31: Phase 4 PR-C implemented (#108, T021–T026): IaC declares
+  a PG17 + PostGIS database per environment (the generic `database()`
+  node pinned to the G1-proven `postgres-ssl:17` — the `postgres()`
+  helper pins PG18 with no override) and wires `DATABASE_URL` over
+  the private network; `ipv6EgressEnabled`,
+  `EXPECTED_SUPABASE_PROJECT_REF`, and the `SUPABASE_*` vars are
+  dropped from the declared set, with the production
+  `sleepApplication` omission preserved. The chain moved to
+  `db/migrations/` (0002/0006 retired comment-only for the new
+  Railway DBs; the runner's local shim removed), pre-deploy is a
+  thin guarded wrapper on the shared runner, `check-data-plane` is
+  a Railway-native probe, and the Supabase CLI + `supabase-js` +
+  `supabase/` are gone. T026 sequencing note: the Supabase auth path
+  and `SUPABASE_*` env requirement are removed in-branch; merges
+  land per-environment inside each cutover window (→`dev` at the
+  staging flip, →`main` at production), so deployed environments
+  keep their current code until their flip. Evidence: typecheck
+  green; unit 187/187; full suite 358 passed | 1 skipped — G3
+  stands; deploy hermetic 42/42; fresh `db:reset` applies 23 files
+  shimless; image builds at 419MB with no Supabase CLI; IaC graph
+  self-evaluated for both environments (the local CLI plan is
+  blocked by a Windows shim quirk; CI `iac-drift` remains the
+  applied-plan gate). One in-cycle finding: the mapbox routes
+  re-run `loadEnv` per request, which now hard-requires
+  `BETTER_AUTH_SECRET` (always set in deployed/CI envs; the local
+  `.env` needed the documented placeholder). Mode C audit of the
+  deploy-switch guards follows as its own commit. Next: Phase 5
+  staging cutover (#109) — PR-C merges to `dev` inside that window.

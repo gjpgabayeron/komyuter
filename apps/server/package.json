@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/server.js --external:fastify --external:@fastify/* --external:@supabase/supabase-js --external:drizzle-orm --external:pg --external:zod",
+    "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/server.js --external:fastify --external:@fastify/* --external:drizzle-orm --external:pg --external:zod",
     "start": "node dist/server.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -26,7 +26,6 @@
     "@fastify/static": "^10.1.5",
     "@fastify/type-provider-zod": "^1.0.0",
     "@komyuter/shared": "workspace:*",
-    "@supabase/supabase-js": "^2.111.0",
     "better-auth": "^1.7.32",
     "drizzle-orm": "^0.45.2",
     "fastify": "^5.12.2",

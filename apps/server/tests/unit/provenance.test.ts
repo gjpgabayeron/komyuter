@@ -9,7 +9,7 @@ const PLATFORM_ENV: Record<string, string> = {
   // Present so the test can prove only Railway's variables are picked up: the
   // server's own configuration must not leak into a provenance log line.
   DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
-  SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+  BETTER_AUTH_SECRET: "test-better-auth-secret",
 };
 
 describe("deploymentProvenance", () => {

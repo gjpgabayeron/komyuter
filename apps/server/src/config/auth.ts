@@ -1,12 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { betterAuth } from "better-auth";
 import { admin, bearer } from "better-auth/plugins";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "./db";
 import type { Env } from "./env";
-import { createSupabaseAdmin } from "./supabase";
 import {
   authAccounts,
   authSessions,
@@ -15,12 +13,10 @@ import {
 } from "../db/schema";
 
 /**
- * Provider-neutral auth seam (ADR-0035, PR-B).
+ * Auth seam (ADR-0035, PR-B/PR-C).
  *
- * The routes used to call GoTrue directly through `deps.supabase`; they now
- * depend on this interface instead. `AUTH_PROVIDER=supabase` (the default
- * until the PR-C cutover) reproduces the GoTrue behaviour exactly; the
- * Better Auth implementation composes the semantics proven in the G2 spike
+ * The routes depend on this interface; the single implementation is Better
+ * Auth composing the semantics proven in the G2 spike
  * (deploy/g2-spike.mjs): password replacement revokes every session, a
  * force-reset is set-password + revoke-sessions, and sign-out everywhere is
  * revoke-all-sessions with a current-session fallback.
@@ -341,162 +337,13 @@ function wrapBetterAuth(db: Db, auth: BetterAuthInstance): AuthService {
   };
 }
 
-function identityOfUser(user: User): AuthIdentity {
-  const metadata = user.user_metadata as { full_name?: unknown } | undefined;
-  return {
-    id: user.id,
-    email: user.email ?? "",
-    name: typeof metadata?.full_name === "string" ? metadata.full_name : "",
-    lastSignInAt: user.last_sign_in_at ?? null,
-  };
-}
-
-function errorFromSupabase(
-  error: { message: string; code?: string } | null,
-): Error {
-  const err = new Error(error?.message ?? "Supabase auth operation failed");
-  if (error?.code) (err as { code?: string }).code = error.code;
-  return err;
-}
-
-function createSupabaseAuthService(supabase: SupabaseClient): AuthService {
-  async function signIn(
-    email: string,
-    password: string,
-  ): Promise<{ token: string; identity: AuthIdentity } | null> {
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-    if (error || !data.session || !data.user) return null;
-    return {
-      token: data.session.access_token,
-      identity: identityOfUser(data.user),
-    };
-  }
-
-  async function listIdentities(): Promise<Map<string, AuthIdentity>> {
-    const identities = new Map<string, AuthIdentity>();
-    for (let page = 1; ; page += 1) {
-      const { data, error } = await supabase.auth.admin.listUsers({
-        page,
-        perPage: 1000,
-      });
-      if (error) throw errorFromSupabase(error);
-      for (const user of data.users) {
-        identities.set(user.id, identityOfUser(user));
-      }
-      if (data.users.length < 1000) break;
-    }
-    return identities;
-  }
-
-  return {
-    async verifyToken(token) {
-      if (!token) return null;
-      const { data, error } = await supabase.auth.getUser(token);
-      if (error || !data.user) return null;
-      return identityOfUser(data.user);
-    },
-
-    signIn,
-
-    async verifyPassword(email, password) {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-      return !error;
-    },
-
-    async replacePassword(_actorToken, userId, newPassword) {
-      const { error } = await supabase.auth.admin.updateUserById(userId, {
-        password: newPassword,
-      });
-      if (error) throw errorFromSupabase(error);
-    },
-
-    async issueToken(email, password) {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-      if (error) throw errorFromSupabase(error);
-      const token = data.session?.access_token;
-      if (!token) throw new Error("no session returned");
-      return token;
-    },
-
-    async createUser(_actorToken, { email, password, name }) {
-      const { data, error } = await supabase.auth.admin.createUser({
-        email,
-        password,
-        email_confirm: true,
-        ...(name ? { user_metadata: { full_name: name } } : {}),
-      });
-      if (error) throw errorFromSupabase(error);
-      if (!data.user) throw new Error("Could not create the user");
-      return identityOfUser(data.user);
-    },
-
-    async deleteUser(_actorToken, userId) {
-      const { error } = await supabase.auth.admin.deleteUser(userId);
-      if (error) throw errorFromSupabase(error);
-    },
-
-    async setUserPassword(_actorToken, userId, password) {
-      const { error } = await supabase.auth.admin.updateUserById(userId, {
-        password,
-      });
-      if (error) throw errorFromSupabase(error);
-    },
-
-    async revokeAllSessions(actorToken) {
-      const { error } = await supabase.auth.admin.signOut(actorToken, "global");
-      if (error) throw errorFromSupabase(error);
-    },
-
-    async signOutEverywhere(token) {
-      const { error } = await supabase.auth.admin.signOut(token, "global");
-      if (error) throw errorFromSupabase(error);
-    },
-
-    async getIdentity(userId) {
-      const { data, error } = await supabase.auth.admin.getUserById(userId);
-      if (error || !data.user) return null;
-      return identityOfUser(data.user);
-    },
-
-    listIdentities,
-
-    async findUserIdByEmail(email) {
-      const identities = await listIdentities();
-      const wanted = email.toLowerCase();
-      for (const identity of identities.values()) {
-        if (identity.email.toLowerCase() === wanted) return identity.id;
-      }
-      return null;
-    },
-  };
-}
-
 export function createAuthService(env: Env, db: Db): AuthService {
-  if (env.AUTH_PROVIDER === "better-auth") {
-    const secret = env.BETTER_AUTH_SECRET ?? "";
-    if (!secret.trim()) {
-      throw new Error(
-        "BETTER_AUTH_SECRET is required when AUTH_PROVIDER=better-auth",
-      );
-    }
-    return createBetterAuthService(db, {
-      secret,
-      baseURL: env.BETTER_AUTH_URL,
-    });
+  const secret = env.BETTER_AUTH_SECRET ?? "";
+  if (!secret.trim()) {
+    throw new Error("BETTER_AUTH_SECRET is required");
   }
-  if (env.AUTH_PROVIDER === "supabase") {
-    return createSupabaseAuthService(
-      createSupabaseAdmin(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY),
-    );
-  }
-  throw new Error(`Unknown AUTH_PROVIDER: ${String(env.AUTH_PROVIDER)}`);
+  return createBetterAuthService(db, {
+    secret,
+    baseURL: env.BETTER_AUTH_URL,
+  });
 }

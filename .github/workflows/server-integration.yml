@@ -7,9 +7,9 @@ name: Server integration
 # server itself, the shared package it imports, the migrations, the deploy
 # tooling, and the lockfile.
 #
-# PR-B (ADR-0035): the harness runs against a service Postgres and recreates
-# its own `komyuter_test` database from `supabase/migrations/` (the Better
-# Auth port — no Supabase CLI, no local stack). Adding `Server integration`
+# PR-B/PR-C (ADR-0035): the harness runs against a service Postgres and
+# recreates its own `komyuter_test` database from `db/migrations/` (Better
+# Auth in-process — no Supabase CLI, no local stack). Adding `Server integration`
 # to the branch protection for `dev` and `main` is a repository setting, not
 # a workflow one.
 on:
@@ -17,7 +17,7 @@ on:
     paths:
       - "apps/server/**"
       - "packages/shared/**"
-      - "supabase/**"
+      - "db/**"
       - "deploy/**"
       - "pnpm-lock.yaml"
       - ".github/workflows/server-integration.yml"
@@ -25,7 +25,7 @@ on:
     paths:
       - "apps/server/**"
       - "packages/shared/**"
-      - "supabase/**"
+      - "db/**"
       - "deploy/**"
       - "pnpm-lock.yaml"
       - ".github/workflows/server-integration.yml"
@@ -66,21 +66,16 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # The harness reads the ordinary server env: the service Postgres on
-      # loopback (DATABASE_URL), Better Auth forced on (the harness builds
-      # apps with AUTH_PROVIDER=better-auth; the secret here only has to
-      # satisfy loadEnv at module load). SUPABASE_* are dummies until PR-C
-      # removes them from the schema — nothing calls GoTrue any more.
+      # loopback (DATABASE_URL) and Better Auth — the server's only auth
+      # since PR-C; the harness builds its apps with the same secret.
       # ALLOW_DEV_CREDENTIAL=true matches apps/server/.env: the login suite
       # exercises both sides of that gate with envWith().
       - name: Export the test environment
         run: |
           {
             echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-            echo "AUTH_PROVIDER=better-auth"
             echo "BETTER_AUTH_SECRET=ci-only-secret-not-for-production-0123456789"
             echo "BETTER_AUTH_URL=http://127.0.0.1:3000"
-            echo "SUPABASE_URL=http://127.0.0.1:54321"
-            echo "SUPABASE_SERVICE_ROLE_KEY=ci-dummy-until-pr-c"
             echo "ADMIN_EMAIL=admin@komyuter.ph"
             echo "ADMIN_PASSWORD=komyuter-admin-dev"
             echo "ALLOW_DEV_CREDENTIAL=true"

@@ -8,9 +8,6 @@ single JSON file for the Collaboratory validation script.
 ## Prerequisites
 
 - Node.js 22 LTS, pnpm 12.11.2 (the pin in the root `package.json`), Docker (Docker Desktop running).
-- Supabase CLI — legacy only, until PR-C (ADR-0035): needed to run the local
-  Supabase Auth stack for server sign-in and the integration suite during
-  PR-A/PR-B. The local database no longer comes from Supabase.
 
 ## Setup
 
@@ -22,7 +19,7 @@ cp apps/server/.env.example apps/server/.env
 pnpm install
 
 # 3. Build the local database from scratch: compose Postgres (port 54322),
-#    the full migration chain in supabase/migrations/ via the shared runner,
+#    the full migration chain in db/migrations/ via the shared runner,
 #    and the seeded dev admin + default fare configuration.
 pnpm --filter server db:reset
 
@@ -38,12 +35,10 @@ configuration idempotently, `db:up`/`db:down` manage the compose service.
 
 The seed provisions the single admin account — as the Super Admin, holding
 the Administrator Role — and the default fare configuration (FR-015/FR-016),
-created through the Better Auth API locally. The server selects its auth
-provider with `AUTH_PROVIDER` (default `supabase`, the deployed behaviour
-until the PR-C cutover — ADR-0035): to sign in locally against the seeded
-compose identity, set `AUTH_PROVIDER=better-auth` (with a
-`BETTER_AUTH_SECRET`) in `.env` before `pnpm --filter server dev`. The
-integration suite forces `better-auth` itself and needs no Supabase stack.
+created through the Better Auth API locally. Better Auth is the server's
+only authentication (ADR-0035): sign in locally against the seeded compose
+identity with the credentials above — no provider switch, no hosted stack.
+The integration suite runs the same Better Auth against its test database.
 
 ## Authenticating as admin
 
@@ -56,8 +51,6 @@ access token:
 # → { "access_token": "..." }
 export TOKEN="..."   # send as: Authorization: Bearer $TOKEN
 ```
-
-(Locally this needs `AUTH_PROVIDER=better-auth` — see Setup.)
 
 All admin routes live under `/api/admin` and require this Bearer token
 (`401` if missing/invalid, `403` if the user is not an admin).
@@ -93,10 +86,9 @@ pnpm --filter server typecheck   # tsc --noEmit
 pnpm --filter server test        # vitest run (unit + integration)
 ```
 
-The integration suite requires the local Supabase stack to be running and
-`apps/server/.env` to be present (the tests build the real app against
-`DATABASE_URL`/`SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`). The local database
-itself now comes from `db:reset` (compose Postgres); PR-B moves the harness
-onto it.
+The integration suite runs against the local compose Postgres (`db:reset`
+first, so the maintenance database exists) with `apps/server/.env` present
+(the tests build the real app against `DATABASE_URL` and Better Auth); it
+recreates its own `komyuter_test` database from `db/migrations/`.
 
 Full validation scenarios live in `specs/001-local-supabase-backend/quickstart.md`.

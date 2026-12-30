@@ -1,4 +1,11 @@
-import { defineRailway, github, preserve, project, service } from "railway/iac";
+import {
+  database,
+  defineRailway,
+  github,
+  preserve,
+  project,
+  service,
+} from "railway/iac";
 
 /**
  * Configuration as code for the `komyuter` Railway project (ADR-0022 §2).
@@ -16,15 +23,27 @@ import { defineRailway, github, preserve, project, service } from "railway/iac";
  * cannot be adopted by a new service and stops being read on 2026-12-01
  * (ADR-0022 §2.2).
  *
- * Staging already exists. Production's data plane also exists (project
- * `nhqprycfpafwvspzeehh`, created 2026-11-08 in `ap-southeast-1`); the
- * production *service* is declared here but is not applied until its variables
- * and template are reviewed (ticket #82). `railway config plan --environment
- * production` is the reviewed create, and `railway config apply` is not run
- * until that plan is approved.
+ * Both environments' Postgres databases are declared here too (ADR-0035,
+ * PR-C): one Railway Postgres (PG17 + PostGIS) per environment, reached over
+ * the private network. This file is applied per environment only inside that
+ * environment's cutover window — staging first, production at its flip — so
+ * `railway config plan --environment <env>` is reviewed before every apply.
  */
 export default defineRailway((ctx) => {
   const production = ctx.isEnvironment("production");
+
+  // One Railway Postgres per environment (ADR-0035): the G1-proven PG17 image
+  // with PostGIS, on a volume at the image's data directory, in the same
+  // region as the app service. The generic `database()` node is used because
+  // the `postgres()` helper pins PG18 with no image override. Volume backup
+  // schedules cannot be expressed on this node type in IaC; they are set in
+  // the dashboard at provisioning (Phase 5).
+  const postgresDb = database("postgres", "postgres", {
+    image: "ghcr.io/railwayapp-templates/postgres-ssl:17",
+    output: "DATABASE_URL",
+    defaultMountPath: "/var/lib/postgresql/data",
+    region: "asia-southeast1-eqsg3a",
+  });
 
   const komyuter = service("komyuter", {
     // Staging tracks `dev`; production tracks `main`. The branch is per
@@ -47,7 +66,7 @@ export default defineRailway((ctx) => {
       // push does not rebuild and redeploy the API (ADR-0022 §5.3). Every
       // workspace manifest is listed — `apps/mobile`'s included — because the
       // Dockerfile's dependency layer COPYs all of them, and
-      // `supabase/migrations/**` and `deploy/**` are there because the image
+      // `db/migrations/**` and `deploy/**` are there because the image
       // carries the chain and the guarded pre-deploy runner the step executes.
       watchPatterns: [
         "Dockerfile",
@@ -62,7 +81,7 @@ export default defineRailway((ctx) => {
         "apps/admin/**",
         "packages/shared/**",
         "packages/ui/**",
-        "supabase/migrations/**",
+        "db/migrations/**",
         "deploy/**",
       ],
     },
@@ -72,8 +91,8 @@ export default defineRailway((ctx) => {
     healthcheck: "/api/status",
 
     // The guarded migration runner the image carries (deploy/pre-deploy.mjs).
-    // It refuses to run unless RAILWAY_ENVIRONMENT_NAME, EXPECTED_ENVIRONMENT and
-    // EXPECTED_SUPABASE_PROJECT_REF agree, then applies the chain before the new
+    // It refuses to run unless RAILWAY_ENVIRONMENT_NAME and EXPECTED_ENVIRONMENT
+    // agree, then applies the chain (deploy/db-migrate.mjs) before the new
     // container serves traffic (ADR-0022 §3.1). A failure fails the deployment;
     // the previous healthy container keeps serving (docs/DEPLOY.md §3.4).
     preDeploy: ["/app/deploy/pre-deploy.mjs"],
@@ -84,9 +103,6 @@ export default defineRailway((ctx) => {
     replicas: { "asia-southeast1-eqsg3a": 1 },
 
     deploy: {
-      // The direct Supabase host is IPv6-only; this service needs IPv6 egress
-      // (docs/DEPLOY.md §3.3).
-      ipv6EgressEnabled: true,
       // A crash loop is reported rather than restarted forever (ADR-0022 §5.2).
       // Do not set restartPolicyType here: Railway's effective default is
       // ON_FAILURE, but the stored service config reports the default as null,
@@ -132,9 +148,9 @@ export default defineRailway((ctx) => {
     // (ADR-0022 §2.4). `ADMIN_ORIGINS` is a literal, not preserved, because it
     // is not a secret and must track the custom domain above — the origin guard
     // refuses any request whose `Origin` is not allow-listed (ADR-0021). The
-    // two EXPECTED_* guards are the pre-deploy runner's environment and
-    // project-ref checks (deploy/pre-deploy.mjs); neither is a secret, so both
-    // are literals. RAILWAY_ENVIRONMENT_NAME is absent because the platform
+    // EXPECTED_ENVIRONMENT is the pre-deploy runner's environment guard
+    // (deploy/pre-deploy.mjs); it is not a secret, so it is a literal.
+    // RAILWAY_ENVIRONMENT_NAME is absent because the platform
     // injects it. `ADMIN_EMAIL` and `ADMIN_PASSWORD` are absent on purpose —
     // they are not service variables at all, because the running server never
     // reads them (ADR-0022 §9).
@@ -143,25 +159,19 @@ export default defineRailway((ctx) => {
         ? "https://komyuter.gjpgabayeron.dev"
         : "https://komyuter-dev.gjpgabayeron.dev",
       ALLOW_DEV_CREDENTIAL: "false",
-      DATABASE_URL: preserve(),
+      // The private-network reference to this environment's Railway Postgres
+      // (declared above), so no credential enters source and the database
+      // needs no public endpoint (ADR-0035).
+      DATABASE_URL: postgresDb.env.DATABASE_URL,
       EXPECTED_ENVIRONMENT: production ? "production" : "staging",
-      // Both project refs are known and neither is a secret. The production
-      // ref was created by #75; writing it here makes the pre-deploy guard
-      // explicit instead of leaving an operator to remember a preserved
-      // variable before the first deploy.
-      EXPECTED_SUPABASE_PROJECT_REF: production
-        ? "nhqprycfpafwvspzeehh"
-        : "prmccdmsqtywprmfaluf",
       MAPBOX_SECRET_TOKEN: preserve(),
       NODE_ENV: "production",
       PORT: "8080",
-      SUPABASE_SERVICE_ROLE_KEY: preserve(),
-      SUPABASE_URL: preserve(),
     },
   });
 
   return project("komyuter", {
     environments: ["staging", "production"],
-    resources: [komyuter],
+    resources: [komyuter, postgresDb],
   });
 });

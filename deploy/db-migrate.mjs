@@ -2,7 +2,7 @@
 // Shared SQL migration runner (plan T010, ADR-0035).
 //
 // One runner for every context that applies the chain in
-// `supabase/migrations/` (moving to `db/migrations/` in PR-C): local dev,
+// `db/migrations/`: local dev,
 // the integration harness later, and the deploy pre-flight. Ordered files,
 // one transaction per file (the history row commits with the migration),
 // and an environment guard that must pass before anything connects.
@@ -21,11 +21,10 @@
 // Usage errors (bad flags, guard violations) exit 2 before the machine
 // starts; step failures record FAILED and exit 1.
 //
-// Local shim: on bare Postgres the chain's 0002 references "auth"."users"
-// and 0006 expects the `anon`/`authenticated` roles Supabase pre-creates.
-// With --env local the runner idempotently creates exactly those two
-// objects (roles, the auth schema, and a stub auth.users table) after the
-// history table is ready. The shim retires in PR-C with the Supabase schema.
+// PR-C note: the local shim that created bare-Postgres parity objects for
+// the chain's Supabase assumptions (0002's auth FK, 0006's roles) retired
+// with those migrations. The chain now replays on bare Postgres unchanged
+// (0022's auth.users backfill is guarded by to_regclass).
 //
 // Usage: node deploy/db-migrate.mjs --env <name> [--dir <path>]
 //        [--attempts <n>] [--dry-run] [--confirm-production]
@@ -46,7 +45,7 @@ const USAGE = [
   "",
   "Options:",
   "  --env <name>            target environment (or DB_MIGRATE_ENV); required",
-  "  --dir <path>            migrations directory (default: supabase/migrations)",
+  "  --dir <path>            migrations directory (default: db/migrations)",
   "  --attempts <n>          connection attempts before failing (default: 5)",
   "  --dry-run               connect, read history, print the plan, apply nothing",
   "  --confirm-production    required together with --env production",
@@ -67,7 +66,7 @@ export function isLoopbackHost(hostname) {
 export function parseArgs(argv) {
   const args = {
     envName: process.env.DB_MIGRATE_ENV ?? null,
-    dir: fileURLToPath(new URL("../supabase/migrations", import.meta.url)),
+    dir: fileURLToPath(new URL("../db/migrations", import.meta.url)),
     attempts: 5,
     dryRun: false,
     confirmProduction: false,
@@ -282,21 +281,6 @@ async function readApplied(client) {
   return new Map(history.rows.map((row) => [row.name, row.checksum]));
 }
 
-// Local-only parity objects for the chain's Supabase assumptions (see the
-// header comment). Idempotent; runs only under --env local.
-const LOCAL_SHIM_STATEMENTS = [
-  `do $$ begin
-     if not exists (select 1 from pg_roles where rolname = 'anon') then
-       create role anon nologin;
-     end if;
-     if not exists (select 1 from pg_roles where rolname = 'authenticated') then
-       create role authenticated nologin;
-     end if;
-   end $$`,
-  "create schema if not exists auth",
-  "create table if not exists auth.users (id uuid primary key, email text)",
-];
-
 async function connectWithRetry({ connectionString, ssl, attempts }) {
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -386,7 +370,7 @@ async function main() {
     let applied;
     if (args.dryRun) {
       // Dry-run writes nothing: read history only if the table already
-      // exists; skip both the DDL and the local shim.
+      // exists; skip the DDL so nothing is written.
       const probe = await client.query(
         "select to_regclass('public.schema_migrations') is not null as present",
       );
@@ -398,13 +382,6 @@ async function main() {
     console.log(
       JSON.stringify({ step: "HISTORY_READY", applied: [...applied.keys()] }),
     );
-    if (!args.dryRun && target.envName === "local") {
-      for (const statement of LOCAL_SHIM_STATEMENTS) {
-        await client.query(statement);
-      }
-      console.log(JSON.stringify({ step: "LOCAL_SHIM" }));
-    }
-
     transition("PLANNED");
     // Recorded before planning so a drift/out-of-order refusal still
     // names the pending set in its FAILED record.

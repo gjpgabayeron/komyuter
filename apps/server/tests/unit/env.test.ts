@@ -7,8 +7,7 @@ import {
 
 const BASE_ENV: Record<string, string> = {
   DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
-  SUPABASE_URL: "http://127.0.0.1:54321",
-  SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+  BETTER_AUTH_SECRET: "test-better-auth-secret",
   ADMIN_EMAIL: "admin@komyuter.ph",
   ADMIN_PASSWORD: "komyuter-admin-dev",
 };
@@ -16,8 +15,7 @@ const BASE_ENV: Record<string, string> = {
 /** A production-shaped source: everything the server runs on, and no owner credentials. */
 const SERVICE_ENV: Record<string, string> = {
   DATABASE_URL: BASE_ENV.DATABASE_URL,
-  SUPABASE_URL: BASE_ENV.SUPABASE_URL,
-  SUPABASE_SERVICE_ROLE_KEY: BASE_ENV.SUPABASE_SERVICE_ROLE_KEY,
+  BETTER_AUTH_SECRET: BASE_ENV.BETTER_AUTH_SECRET,
 };
 
 describe("loadEnv", () => {
@@ -66,7 +64,7 @@ describe("loadEnv", () => {
     expect(env.ADMIN_PASSWORD).toBeUndefined();
     // Absent credentials must not disturb the rest of the contract.
     expect(env.DATABASE_URL).toBe(BASE_ENV.DATABASE_URL);
-    expect(env.SUPABASE_URL).toBe(BASE_ENV.SUPABASE_URL);
+    expect(env.BETTER_AUTH_SECRET).toBe(BASE_ENV.BETTER_AUTH_SECRET);
     expect(env.PORT).toBe(3000);
     expect(env.ALLOW_DEV_CREDENTIAL).toBe(false);
   });
@@ -74,11 +72,7 @@ describe("loadEnv", () => {
   // The relaxation above is exactly two fields. Each of the others must still be
   // refused when missing, or the change has quietly weakened the boot contract.
   it("still refuses a service-shaped env that is missing a variable the server does need", () => {
-    for (const key of [
-      "DATABASE_URL",
-      "SUPABASE_URL",
-      "SUPABASE_SERVICE_ROLE_KEY",
-    ]) {
+    for (const key of ["DATABASE_URL", "BETTER_AUTH_SECRET"]) {
       expect(() => loadEnv({ ...SERVICE_ENV, [key]: "" })).toThrow(
         /Invalid environment/,
       );
@@ -130,7 +124,7 @@ describe("loadAdminCredentials", () => {
 
 describe("loadDatabaseUrl", () => {
   // The importer writes to ONE database and resolves the owner from it, so it must
-  // run with a shell that names only that target — no Supabase service credential,
+  // run with a shell that names only that target — no auth secret,
   // which is exactly the pairing a cross-environment seed must not have.
   it("loads from a shell that names only DATABASE_URL", () => {
     expect(loadDatabaseUrl({ DATABASE_URL: BASE_ENV.DATABASE_URL })).toBe(

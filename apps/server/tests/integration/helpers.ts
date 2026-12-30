@@ -102,7 +102,7 @@ export function buildTestApp(envOverride?: Env): FastifyInstance {
     auth: createTestAuth(),
     // The harness always drives the Better Auth provider; force it AFTER any
     // override so a defaulted `supabase` in the override cannot clobber it.
-    env: { ...(envOverride ?? env), AUTH_PROVIDER: "better-auth" },
+    env: envOverride ?? env,
   });
 }
 

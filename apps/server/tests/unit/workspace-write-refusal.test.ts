@@ -32,9 +32,7 @@ const LINE = {
 
 const ENV: Env = {
   DATABASE_URL: "postgres://postgres:postgres@127.0.0.1:54322/postgres",
-  SUPABASE_URL: "http://127.0.0.1:54321",
-  SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
-  AUTH_PROVIDER: "supabase",
+  BETTER_AUTH_SECRET: "test-better-auth-secret",
   PORT: 3000,
   ALLOW_DEV_CREDENTIAL: false,
   ADMIN_ORIGINS: "http://localhost:5173",

@@ -28,7 +28,7 @@ test("parseArgs applies defaults and reads flags", () => {
   assert.equal(base.attempts, 5);
   assert.equal(base.dryRun, false);
   assert.equal(base.confirmProduction, false);
-  assert.match(base.dir, /supabase[/\\]migrations$/);
+  assert.match(base.dir, /db[/\\]migrations$/);
 
   const flagged = parseArgs([
     "--env",

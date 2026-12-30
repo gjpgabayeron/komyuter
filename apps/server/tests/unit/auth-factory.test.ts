@@ -8,9 +8,7 @@ const dummyDb = {} as unknown as Db;
 function envWith(overrides: Partial<Env>): Env {
   return {
     DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
-    SUPABASE_URL: "http://127.0.0.1:54321",
-    SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
-    AUTH_PROVIDER: "supabase",
+    BETTER_AUTH_SECRET: "test-secret-for-factory",
     PORT: 3000,
     ALLOW_DEV_CREDENTIAL: false,
     ADMIN_ORIGINS: "http://localhost:5173",
@@ -18,44 +16,20 @@ function envWith(overrides: Partial<Env>): Env {
   };
 }
 
-describe("createAuthService provider selection", () => {
-  it("constructs the default Supabase service", () => {
+describe("createAuthService", () => {
+  it("constructs the Better Auth service", () => {
     expect(() => createAuthService(envWith({}), dummyDb)).not.toThrow();
   });
 
-  it("constructs Better Auth when a secret is provided", () => {
+  it("refuses an empty secret", () => {
     expect(() =>
-      createAuthService(
-        envWith({
-          AUTH_PROVIDER: "better-auth",
-          BETTER_AUTH_SECRET: "test-secret-for-factory",
-        }),
-        dummyDb,
-      ),
-    ).not.toThrow();
+      createAuthService(envWith({ BETTER_AUTH_SECRET: "" }), dummyDb),
+    ).toThrow(/BETTER_AUTH_SECRET is required/);
   });
 
-  it("refuses Better Auth without a secret", () => {
+  it("refuses a whitespace-only secret", () => {
     expect(() =>
-      createAuthService(envWith({ AUTH_PROVIDER: "better-auth" }), dummyDb),
-    ).toThrow(/BETTER_AUTH_SECRET/);
-    expect(() =>
-      createAuthService(
-        envWith({
-          AUTH_PROVIDER: "better-auth",
-          BETTER_AUTH_SECRET: "  ",
-        }),
-        dummyDb,
-      ),
-    ).toThrow(/BETTER_AUTH_SECRET/);
-  });
-
-  it("refuses an unknown provider instead of silently falling back", () => {
-    expect(() =>
-      createAuthService(
-        envWith({ AUTH_PROVIDER: "oauth" as Env["AUTH_PROVIDER"] }),
-        dummyDb,
-      ),
-    ).toThrow(/AUTH_PROVIDER/);
+      createAuthService(envWith({ BETTER_AUTH_SECRET: "  " }), dummyDb),
+    ).toThrow(/BETTER_AUTH_SECRET is required/);
   });
 });

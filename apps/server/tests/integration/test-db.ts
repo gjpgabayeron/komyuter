@@ -9,7 +9,7 @@ import {
   testEnv,
 } from "./helpers";
 
-const MIGRATIONS_DIR = join(__dirname, "../../../../supabase/migrations");
+const MIGRATIONS_DIR = join(__dirname, "../../../../db/migrations");
 
 /**
  * Dedicated integration-test database lifecycle (product decision):
@@ -39,21 +39,6 @@ export async function recreateTestDatabase(): Promise<void> {
 
   const testPool = createTestPool();
   try {
-    // Bare-Postgres scaffolding for the historical chain (mirrors the local
-    // shim in deploy/db-migrate.mjs): 0002 references auth.users and 0006
-    // grants/revokes the anon/authenticated roles that only exist on
-    // Supabase. Dropped after replay (see below).
-    await testPool.query(
-      "do $$ begin " +
-        "if not exists (select from pg_roles where rolname = 'anon') then create role anon nologin; end if; " +
-        "if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if; " +
-        "end $$",
-    );
-    await testPool.query("create schema auth");
-    await testPool.query(
-      "create table auth.users (id uuid primary key, email text)",
-    );
-
     // Replay project migrations in filename order on a clean database, so
     // the test DB's schema is always exactly the current migrations.
     const files = readdirSync(MIGRATIONS_DIR)
@@ -63,10 +48,6 @@ export async function recreateTestDatabase(): Promise<void> {
       const sql = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
       await testPool.query(sql);
     }
-
-    // The stub served migrations 0002/0006 only; 0022 retargeted the FK to
-    // Better Auth's "user" table, so the scaffolding schema can go.
-    await testPool.query("drop schema auth cascade");
 
     // Seed the test DB's admin identity + Account row for the suite's
     // seeded-admin flows, created through Better Auth itself so the guard

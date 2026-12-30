@@ -59,8 +59,8 @@ jobs:
         run: pnpm exec tsc --noEmit --strict --module ESNext --moduleResolution Bundler --target ES2022 --skipLibCheck .railway/railway.ts
 
       # Hermetic subset: apps/admin's suite runs in the node environment with no
-      # database. apps/server's integration half needs a live Supabase stack, so it
-      # stays a local pre-merge obligation rather than a CI step.
+      # database. apps/server's integration half needs a live Postgres, so it
+      # stays in the path-filtered server-integration workflow.
       - name: Test (admin)
         run: pnpm --filter admin test
 
@@ -69,21 +69,15 @@ jobs:
       - name: Test (shared)
         run: pnpm --filter @komyuter/shared test
 
-      # The pre-deploy migration runner (ADR-0022 §3). Hermetic like the others:
-      # the suite stands a stub Supabase CLI in for the real one, so it needs no
-      # database and no network. It is in CI rather than only local because a bug
-      # here is a *failed production deployment* — the one class of defect that
+      # The deploy tooling suites: the shared migration runner, the guarded
+      # pre-deploy wrapper, the data-plane probe, and the G1/G2 spike
+      # harnesses. All hermetic (stub runner / temp dirs / refused
+      # connections), so this one glob step needs no database and no
+      # network. They are in CI rather than only local because a bug here
+      # is a *failed production deployment* — the one class of defect that
       # cannot be caught by exercising the running app.
-      - name: Test (pre-deploy runner)
-        run: node --test deploy/pre-deploy.test.mjs
-
-      # The data-plane preflight (ticket #75). Hermetic like the others: a fake
-      # Auth/PostgREST server and a stub Supabase CLI, so no project and no
-      # database are needed. It is in CI because the two dashboard-only auth
-      # settings (signups, the password floor) are otherwise invisible to every
-      # test in the repository.
-      - name: Test (data-plane check)
-        run: node --test deploy/check-data-plane.test.mjs
+      - name: Test (deploy tooling)
+        run: node --test deploy/*.test.mjs
 
       - name: Build
         run: pnpm build
