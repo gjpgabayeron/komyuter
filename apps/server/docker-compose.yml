@@ -1,0 +1,23 @@
+# Local Postgres+PostGIS for server development (plan T009, ADR-0035).
+# Pinned to the G1-proven Railway Postgres 17 image so local, staging, and
+# production run the same major version and extension set.
+services:
+  postgres:
+    image: ghcr.io/railwayapp-templates/postgres-ssl:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "54322:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+volumes:
+  pgdata:

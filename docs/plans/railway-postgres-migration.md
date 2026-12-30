@@ -257,18 +257,18 @@ Entry criteria: G1 passes (local image = spike-proven PG/PostGIS family). Exit c
 fresh-machine sequence `db:reset → server dev → seeded login → full server suite` green with no
 Supabase CLI; deployed staging/production behaviour unchanged.
 
-- [ ] T009 Add local Postgres compose service pinned to the spike-proven image/major —
+- [x] T009 Add local Postgres compose service pinned to the spike-proven image/major —
       `apps/server/docker-compose.yml` (port 54322 to minimise `.env` churn).
-- [ ] T010 Add shared migration runner (ordered files, per-file transaction, own history table,
+- [x] T010 Add shared migration runner (ordered files, per-file transaction, own history table,
       env-name guard) usable by local dev, tests, and later pre-deploy — `deploy/db-migrate.mjs`
       (+ hermetic test `deploy/db-migrate.test.mjs`).
-- [ ] T011 Adapt the chain additively in `supabase/migrations/`: generate Better Auth tables as a
+- [x] T011 Adapt the chain additively in `supabase/migrations/`: generate Better Auth tables as a
       new migration; leave `0002`/`0006` in place (they retire in Phase 4) so PR-A changes nothing
       deployed. New migrations only appended — never edit applied files.
-- [ ] T012 Add `db:migrate`/`db:seed`/`db:reset` scripts — `apps/server/package.json`,
+- [x] T012 Add `db:migrate`/`db:seed`/`db:reset` scripts — `apps/server/package.json`,
       `apps/server/src/scripts/seed-local.ts` (owner via auth API + fare-config seed, idempotent,
       documented dev credential preserved); keep `bootstrap-owner.ts` working until Phase 3.
-- [ ] T013 Rewrite local setup docs — `apps/server/README.md` (Setup + Authenticating sections),
+- [x] T013 Rewrite local setup docs — `apps/server/README.md` (Setup + Authenticating sections),
       `apps/server/.env.example` (compose `DATABASE_URL`; `SUPABASE_*` marked local-legacy until
       Phase 4).
 
@@ -502,3 +502,17 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   iac-drift PR gate plans base-branch IaC against live — left in place
   it blocked every PR; IaC recreates the DB at cutover. Next: Phase 2
   PR-A (#106).
+- 2026-12-31: Phase 2 PR-A implemented (#106, T009–T013): local compose
+  Postgres pinned to the G1-proven `postgres-ssl:17`, shared runner
+  `deploy/db-migrate.mjs` (history table, per-file transaction,
+  checksum/out-of-order guards, env guard, local-only auth shim),
+  `deploy/db-reset.mjs`, additive `0021_better_auth_tables.sql`, and
+  `seed-local.ts` seeding the owner through the Better Auth API.
+  Evidence: fresh `db:reset` applies 0000–0021 and seeds; `db:seed`
+  idempotent; server dev boots against compose (`/api/status` 200);
+  hermetic runner tests 13/13; server unit suite 184/184; typecheck
+  green. **G3 deviation, recorded:** the "full server suite with no
+  Supabase CLI" half of G3 lands in PR-B (T019/T020) — the integration
+  harness is still GoTrue-based, so PR-A proves reset + boot + seeded
+  login + unit suite instead. Mode C audit of the two deploy lifecycles
+  follows as its own commit. Next: Phase 3 PR-B (#107).
