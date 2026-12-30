@@ -61,6 +61,26 @@ password hashes). Delivery is one long-lived branch off `dev`, merged in three g
 are operational steps sequenced around those merges, staging first, production only through the
 ADR-0021 approval gate.
 
+## Issue tracking
+
+Epic: **#102** (Migrate data plane and auth from Supabase to Railway). Child tickets are
+GitHub sub-issues of #102 with native `blocked_by` edges mirroring the Dependencies section;
+each ticket closes with its evidence linked back here. Ticket ↔ task map:
+
+| Ticket | Slice (plan tasks)                                     | Gate |
+| ------ | ------------------------------------------------------ | ---- |
+| #103   | ADR 0035 decision record (T006)                        | —    |
+| #104   | G1 spike: Railway PG17 + PostGIS + PITR (T007)         | G1   |
+| #105   | G2 spike: Better Auth semantics (T008)                 | G2   |
+| #106   | PR-A: compose + runner + seed (T009–T013)              | G3   |
+| #107   | PR-B: auth swap behind flag + harness + CI (T014–T020) | —    |
+| #108   | PR-C: IaC/deploy switch + chain move (T021–T026)       | —    |
+| #109   | Staging cutover + checklist (T027–T032)                | G4   |
+| #110   | Production cutover (T033–T035)                         | G5   |
+| #111   | Cleanup + decommission + plan freeze (T036–T039)       | —    |
+
+Frontier at creation: #104 and #105 (no blockers, labelled `ready-for-agent`).
+
 ## Branch and sequencing strategy
 
 ### Where the migration branch comes from
@@ -406,3 +426,7 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   in `dev`; stale branches deleted (`backup/m4-cicd-merges` kept as local backup; all 8 stashes
   preserved). Migration branch rebased onto `a7bb6f3`. Next actionable step: T006 ADR, then the
   G1 (T007) and G2 (T008) spikes.
+- 2026-12-30: Issue tracking created — epic #102 with sub-issues #103 (ADR), #104 (G1), #105
+  (G2), #106 (PR-A), #107 (PR-B), #108 (PR-C), #109 (staging cutover), #110 (production
+  cutover), #111 (cleanup); native `blocked_by` edges wired per Dependencies. Frontier:
+  #104/#105 labelled `ready-for-agent`. Next: claim and run G1/G2 spikes, evidence into #103.
