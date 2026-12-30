@@ -91,6 +91,26 @@ Verified 2026-12-30 against `dev` `4ae956e` (ahead/behind = commits in `dev`/bra
 | `backup/m4-cicd-merges`            | 23 behind, 16 ahead (historical merges)                                                                              | M4-era integration commits                                                                                                     | Content already in `dev` history                                                                                                                                                                  | Delete candidate; no action needed by this plan.                                                                                                                                                                                                      |
 | `main`                             | 114 behind `dev`; `.railway/railway.ts` identical to `dev`                                                           | —                                                                                                                              | Production promotion `dev`→`main` is approval-gated (ADR-0021)                                                                                                                                    | Migration reaches production only via that promotion (Phase 6). No IaC reconciliation conflict expected.                                                                                                                                              |
 
+### Landing batch outcome (2026-12-30, supersedes the Disposition column above)
+
+Executed before migration implementation began; `dev` moved `4ae956e` → `a7bb6f3` and this
+branch was rebased onto it. Final dispositions:
+
+- `feat/plot-workspace-improvement` — **merged to `dev` via PR #100** (checks green). Deleted.
+- `docs/codebase-tech` — **partially landed via PR #101**: shared search contract cherry-picked
+  (`chore/land-codebase-tech-shared`); its ADRs already exist on `dev` as 0026–0030 and its
+  `CONTEXT.md` terms are already in the glossary (verified byte-identical after 3-way merge), so
+  no ADR numbers were consumed — this plan's ADR remains next-free **0035**. Deleted.
+- `feat/seed-production`, `fix/restriction-stale-range` — **already applied in `dev`** (patch-id
+  verified, rebased diff empty). Deleted. (T004/T005 closed by this.)
+- `feat/production-data-plane` — **already applied in `dev`** (patch-id `-`; `deploy/check-data-plane.mjs`
+  exists on `dev`). Nothing parked; Phase 4 replaces that checker. Deleted.
+- `fix/production-iac-sleep` — already applied in `dev` (patch-id `-`). Deleted.
+- `fix/admin-state-machine` — tree-identical to `dev` (pre-squash originals of #99). Deleted
+  local + remote; **stash@{0} retained untouched** (one of 8 stashes, all preserved).
+- `backup/m4-cicd-merges` — **kept**: unpushed local backup branch by design; not merged, not deleted.
+- `ops/m4-rollback-drills` — already gone (merged via #96–#98, remote deleted).
+
 ### Freeze rules while the migration branch is open
 
 - No new branches off `dev` that touch `apps/server/src/api/auth*.ts`, `api/password.ts`,
@@ -154,10 +174,12 @@ post-migration rebases.
       outdated. Phase 6 path = **cutover** (repeat T027–T031 under the approval gate), not
       provision-fresh. Both environments answered `/api/status` 200 at Hour 1 (no project was
       paused at execution start).
-- [ ] T004 [P] Land `feat/seed-production` rebased onto `dev` (import provenance for Phase 5).
-      **Deferred** — rebases onto the post-migration base; provenance = baseline export timestamp.
-- [ ] T005 [P] Land `fix/restriction-stale-range` rebased onto `dev` (before the PR-B harness rewrite).
-      **Deferred** — rebases after PR-B; helper-name stability is the only contract.
+- [x] T004 [P] Land `feat/seed-production` rebased onto `dev` (import provenance for Phase 5).
+      **Done by prior landing** — verified 2026-12-30: commit already applied in `dev`
+      (rebase onto `dev` skipped it as previously applied; diff empty). Local branch deleted.
+- [x] T005 [P] Land `fix/restriction-stale-range` rebased onto `dev` (before the PR-B harness rewrite).
+      **Done by prior landing** — same verification as T004 (previously applied; diff empty).
+      Local branch deleted; PR-B helper-name stability contract stands.
 
 ### Phase 1: Decision record and spikes (gates — no merge to `dev`)
 
@@ -378,3 +400,9 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   projects (stored outside the repo; copy to durable storage before Phase 5). T003: production
   Railway service exists and is Online — Phase 6 is a cutover, not a provision-fresh. Exports
   ran through the IPv4 session pooler (direct host is IPv6-only). Next: T006 ADR + G1/G2 spikes.
+- 2026-12-30: Landing batch executed — PR #100 (plot-workspace) and PR #101 (codebase-tech
+  shared contract) merged to `dev` (`a7bb6f3`, checks green); seed-production,
+  restriction-stale-range, production-data-plane, production-iac-sleep verified already applied
+  in `dev`; stale branches deleted (`backup/m4-cicd-merges` kept as local backup; all 8 stashes
+  preserved). Migration branch rebased onto `a7bb6f3`. Next actionable step: T006 ADR, then the
+  G1 (T007) and G2 (T008) spikes.
