@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 date: 2027-01-01
 ---
 
@@ -146,7 +146,7 @@ Exit criteria: docs describe the unified validation; the roadmap entry records
 this plan as delivered; all gates pass; PR opened to `dev`.
 
 - [x] T015 Refresh the validation bullets in `docs/ADMIN.md` to name the shared rules and the server-side stop-coverage enforcement; annotate the roadmap candidate entry — `docs/ADMIN.md`, `docs/ROADMAP.md`
-- [ ] T016 Run the gates (see Verification), update Progress, commit per phase, push the branch and open the PR to `dev`
+- [x] T016 Run the gates (see Verification), update Progress, commit per phase, push the branch and open the PR to `dev` (PR #125)
 
 ## Dependencies and blockers
 
@@ -206,3 +206,5 @@ persisted state.
   suite 38 files / 363 passed (1 skipped) with compose Postgres; the stop-identity
   integration fixture now draws a polyline through every stop vertex; docs and
   roadmap refreshed.
+- 2027-01-01: T016 complete: shared, admin and server gates green, typecheck and
+  formatting pass, branch pushed and PR #125 opened to `dev`.
