@@ -52,10 +52,10 @@ Exit criteria: the Save Cycle module exists with unit tests that run in the node
 without jsdom and cover refusal codes, half ordering, ownership loss, conflict re-base,
 adoption and the single retry.
 
-- [ ] T001 Add the public interface and types — `apps/admin/src/features/routes/workspace/saveCycle/index.ts`
-- [ ] T002 Add pure rules: refusal derivation, direction payload build, `isRouteMetaDirty` and `routeMetaPatch` — `apps/admin/src/features/routes/workspace/saveCycle/rules.ts`
-- [ ] T003 Add the cycle orchestration and retry-once conflict loop — `apps/admin/src/features/routes/workspace/saveCycle/cycle.ts`
-- [ ] T004 [P] Add unit tests hitting the interface with fakes — `apps/admin/src/tests/save-cycle.test.ts`
+- [x] T001 Add the public interface and types — `apps/admin/src/features/routes/workspace/saveCycle/index.ts`
+- [x] T002 Add pure rules: refusal derivation, direction payload build, `isRouteMetaDirty` and `routeMetaPatch` — `apps/admin/src/features/routes/workspace/saveCycle/rules.ts`
+- [x] T003 Add the cycle orchestration and retry-once conflict loop — `apps/admin/src/features/routes/workspace/saveCycle/cycle.ts`
+- [x] T004 [P] Add unit tests hitting the interface with fakes — `apps/admin/src/tests/save-cycle.test.ts`
 
 ### Phase 2: Provider adapter
 
@@ -65,9 +65,9 @@ Exit criteria: `RouteWorkspaceProvider` delegates `savePlot` and `saveAll` to th
 through ports, keeps its context value and all other behaviour unchanged, and the existing
 admin suite is green without rewriting the harness tests.
 
-- [ ] T005 Replace provider `savePlot` with the direction port and outcome mapping — `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx`
-- [ ] T006 Replace provider `saveAll` with `runSaveCycle`, ports and outcome application — `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx`
-- [ ] T007 Import `isRouteMetaDirty` / `routeMetaPatch` from the module — `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx`
+- [x] T005 Replace provider `savePlot` with the direction port and outcome mapping — `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx`
+- [x] T006 Replace provider `saveAll` with `runSaveCycle`, ports and outcome application — `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx`
+- [x] T007 Import `isRouteMetaDirty` / `routeMetaPatch` from the module — `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx`
 
 ### Phase 3: Records and verification
 
@@ -76,8 +76,8 @@ Entry criteria: Phase 2 adapter is green.
 Exit criteria: the roadmap links this plan, formatting and typecheck pass, and the full admin
 suite is green.
 
-- [ ] T008 Link this plan from the roadmap candidate entry — `docs/ROADMAP.md`
-- [ ] T009 Run prettier, lint, typecheck and the admin suite (see Verification)
+- [x] T008 Link this plan from the roadmap candidate entry — `docs/ROADMAP.md`
+- [x] T009 Run prettier, lint, typecheck and the admin suite (see Verification)
 
 ## Dependencies and blockers
 
@@ -113,5 +113,5 @@ rollback is `git revert` of the merge; no migration or release step is involved.
 
 ## Progress
 
-- 2026-12-31: Plan created; roadmap candidate 1 links this plan (T008). Implementation not
-  started until the plan is reviewed.
+- 2026-12-31: Plan created; roadmap candidate 1 links this plan (T008).
+- 2026-12-31: T001-T009 complete: Save Cycle module, provider adapter, 17 unit tests; full admin suite 93 files / 852 tests green; typecheck and lint pass.
