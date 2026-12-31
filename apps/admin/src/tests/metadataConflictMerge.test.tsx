@@ -7,6 +7,8 @@ import {
   renderWorkspaceHarness,
   resetWorkspaceHarness,
   routeDetailFixture,
+  savedDirectionFixture,
+  seedDirtyDirection,
   workspaceMocks,
 } from "./support/workspaceHarness";
 
@@ -100,5 +102,31 @@ describe("metadata conflict re-base (H-A)", () => {
     expect(probe.dataset.conflict).toBe("false");
     expect(probe.dataset.justSaved).toBe("true");
     expect(usePlottingStore.getState().routeMeta?.color).toBe("#e63946");
+  });
+
+  it("keeps the saved direction hydrated when the metadata write conflicts", async () => {
+    renderWorkspaceHarness({ path: ROUTE_PATH });
+    await flush();
+    act(() => {
+      seedDirtyDirection();
+      usePlottingStore.getState().setRouteMeta({ name: "Route One Edited" });
+    });
+    const saved = savedDirectionFixture(4);
+    workspaceMocks().replaceDirection.mockResolvedValueOnce(saved);
+    workspaceMocks().updateRoute.mockRejectedValueOnce(
+      new ApiError("VERSION_CONFLICT", "The route moved.", 409, 4),
+    );
+    fireEvent.click(screen.getByTestId("save"));
+    await flush();
+    expect(workspaceMocks().replaceDirection).toHaveBeenCalledTimes(1);
+    const probe = screen.getByTestId("probe");
+    expect(probe.dataset.conflict).toBe("true");
+    expect(probe.dataset.saveHalf).toBe("metadata");
+    expect(usePlottingStore.getState().stops.map((stop) => stop.name)).toEqual(
+      saved.stops.map((stop) => stop.name),
+    );
+    expect(workspaceMocks().toast.success).toHaveBeenCalledWith(
+      "Route plotted and saved.",
+    );
   });
 });

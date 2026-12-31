@@ -38,15 +38,23 @@ import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
 import { useRestrictionSave } from "@/features/restrictions/useRestrictionSave";
 import type { DraftBase, DraftPayload, DraftSummary } from "@/lib/draft";
 import type { DraftStop } from "@/lib/plottingStore";
-import { pathCoversStops, pathEndsOnStops } from "@/lib/coords";
-import { connectionsFromStops, pathFromConnections } from "@/lib/connections";
+import { connectionsFromStops } from "@/lib/connections";
 import type {
-  CreateDirectionPayload,
   DirectionEntity,
+  DirectionSaveResult,
   RouteDetail,
 } from "@/features/routes/routesApi";
 import { getRoute, snapPreview } from "@/features/routes/routesApi";
-import { toDraftStops, toStopInput } from "@/features/routes/stopPayload";
+import { toDraftStops } from "@/features/routes/stopPayload";
+import {
+  isRouteMetaDirty,
+  SaveCycle,
+  type MetadataApplied,
+  type SaveCycleContext,
+  type SaveCycleDeps,
+  type SaveCycleStoreState,
+  type SaveOutcome,
+} from "./saveCycle";
 import {
   mergeSnapshots,
   carryChoices,
@@ -95,79 +103,6 @@ import { NewRouteDialog } from "@/features/routes/NewRouteDialog";
  *  (the "Saved just now" lifecycle plate and the "Draft restored"
  *  confirmation). 4 s matches the sonner toast default. */
 const STATUS_NOTICE_MS = 4_000;
-
-function isRouteMetaDirty(
-  meta: RouteMetaDraft,
-  route: {
-    name: string;
-    short_name: string;
-    color: string | null;
-    is_active: boolean;
-    fare_config_id: string | null;
-  },
-): boolean {
-  return (
-    meta.name !== route.name ||
-    meta.shortName !== route.short_name ||
-    meta.color !== (route.color ?? ROUTE_COLORS[0]) ||
-    meta.isActive !== route.is_active ||
-    (meta.fareConfigId ?? null) !== (route.fare_config_id ?? null)
-  );
-}
-
-/** The metadata fields this batch changed relative to the persisted base.
- *
- * H-A: after a conflict the next Save re-bases to the winner's version. Sending
- * the whole draft at that version would silently overwrite fields the other
- * Administrator changed while this draft only touched *different* ones. The
- * server accepts a partial Route update, so send exactly the local diff —
- * ADR-0020's field-by-field rule. When the base is unknown, fall back to the
- * current row: only fields that differ from it are local changes.
- */
-function routeMetaPatch(
-  meta: RouteMetaDraft,
-  base: RouteMetaDraft | null,
-  current: {
-    name: string;
-    short_name: string;
-    color: string | null;
-    is_active: boolean;
-    fare_config_id: string | null;
-  },
-): {
-  name?: string;
-  short_name?: string;
-  color?: string;
-  is_active?: boolean;
-  fare_config_id?: string | null;
-} {
-  const baseMeta = base ?? {
-    name: current.name,
-    shortName: current.short_name,
-    color: current.color ?? ROUTE_COLORS[0],
-    isActive: current.is_active,
-    fareConfigId: current.fare_config_id ?? null,
-  };
-  const patch: {
-    name?: string;
-    short_name?: string;
-    color?: string;
-    is_active?: boolean;
-    fare_config_id?: string | null;
-  } = {};
-  if (meta.name !== baseMeta.name) {
-    patch.name = meta.name.trim() || current.name;
-  }
-  if (meta.shortName !== baseMeta.shortName) {
-    patch.short_name = meta.shortName.trim() || current.short_name;
-  }
-  if (meta.color !== baseMeta.color) patch.color = meta.color;
-  if (meta.isActive !== baseMeta.isActive) patch.is_active = meta.isActive;
-  if ((meta.fareConfigId ?? null) !== (baseMeta.fareConfigId ?? null)) {
-    patch.fare_config_id = meta.fareConfigId ?? null;
-  }
-  return patch;
-}
 
 /** H4: value equality for the metadata draft, so a refetch can be told apart
  *  from a local edit without comparing against the (possibly newer) query. */
@@ -337,11 +272,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     setRestrictionWarnings([]);
     setConflict(false);
     usePlottingStore.getState().setConflictPreview(null);
-    metaVersionRef.current = null;
-    baseMetaVersionRef.current = null;
-    baseMetaRef.current = null;
-    baseRef.current = null;
-    baseSeedKeyRef.current = null;
+    cycleRef.current?.reset();
     // N5: Back out of an edit returns to the focus it started from.
     const origin = editOriginRef.current;
     if (routeId === null && origin && origin.routeId === previous) {
@@ -419,20 +350,10 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   const draftWriterRef = useRef<ReturnType<
     typeof createDebouncedDraftWriter
   > | null>(null);
-  // The ancestor a three-way merge needs: the last known loaded state + Version.
-  const baseRef = useRef<DraftBase | null>(null);
-  const baseMetaRef = useRef<DraftBase["routeMeta"]>(null);
-  /** H4/H2: the Route Version the metadata half was read at. Kept separate
-   *  from `baseRef.version` (the Direction Version) so a remote metadata edit
-   *  cannot be silently overwritten with the refetched version. */
-  const baseMetaVersionRef = useRef<number | null>(null);
-  /** W5: the Route/Direction the frozen base belongs to. A new seed (or a
-   *  merge) advances it; a cache refetch never does. */
-  const baseSeedKeyRef = useRef<string | null>(null);
-  // RA-24: the Route Version the next metadata write must send. A metadata
-  // conflict records the server's current version here, so a retry re-bases
-  // instead of resending the version that already lost.
-  const metaVersionRef = useRef<number | null>(null);
+  // The Save Cycle controller owns the base versions (Direction and Route
+  // metadata), the seed key and the metadata version; the provider seeds it
+  // and reads its current base for the draft.
+  const cycleRef = useRef<SaveCycle | null>(null);
   const pendingRestoreRef = useRef<DraftPayload | null>(null);
   // M-11: the route-visit epoch that asked for the pending restore, captured
   // right before opening the target.
@@ -444,10 +365,11 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   // risk.
   const isLiveDraftDirty = () => {
     const live = usePlottingStore.getState();
+    const baseMeta = cycleRef.current?.state().baseMeta ?? null;
     const liveMeta =
       live.routeMeta !== null &&
-      baseMetaRef.current !== null &&
-      !sameRouteMeta(live.routeMeta, baseMetaRef.current);
+      baseMeta !== null &&
+      !sameRouteMeta(live.routeMeta, baseMeta);
     return live.draftDirty || liveMeta;
   };
 
@@ -488,13 +410,16 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     if (routeId !== routeQuery.data.route_id) return;
     const loaded = routeMetaFromRoute(routeQuery.data);
     const storeMeta = usePlottingStore.getState().routeMeta;
+    const baseMeta = cycleRef.current?.state().baseMeta ?? null;
     const hasLocalEdits =
       storeMeta !== null &&
-      baseMetaRef.current !== null &&
-      !sameRouteMeta(storeMeta, baseMetaRef.current);
+      baseMeta !== null &&
+      !sameRouteMeta(storeMeta, baseMeta);
     if (hasLocalEdits) return;
-    baseMetaRef.current = loaded;
-    baseMetaVersionRef.current = routeQuery.data.version;
+    cycleRef.current?.update({
+      baseMeta: loaded,
+      baseMetaVersion: routeQuery.data.version,
+    });
     if (storeMeta === null || !sameRouteMeta(storeMeta, loaded)) {
       usePlottingStore.getState().setRouteMeta(loaded);
     }
@@ -514,31 +439,39 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       // (and will be saved against) must not move under it. This runs before
       // the dirty check so a metadata-only Draft also has a base (M4).
       const seedKey = `${state.routeId}/${state.directionId}`;
-      if (state.savedBaseline && baseSeedKeyRef.current !== seedKey) {
-        baseSeedKeyRef.current = seedKey;
-        baseRef.current = {
-          // RA-01: the baseline carries its own version. Reading the live
-          // query here could pair a refetched version with older content.
-          version: state.savedBaseline.version ?? 0,
-          stops: state.savedBaseline.stops,
-          polyline: state.savedBaseline.polyline,
-          // The ancestor is the metadata the Route was loaded with. Using the
-          // live (possibly edited) draft here would hide a metadata-only change
-          // from saveDraft's empty-draft check.
-          routeMeta: baseMetaRef.current,
-        };
+      const cycle = cycleRef.current;
+      const baseMeta = cycle?.state().baseMeta ?? null;
+      if (
+        state.savedBaseline &&
+        cycle &&
+        cycle.state().baseSeedKey !== seedKey
+      ) {
+        cycle.update({
+          baseSeedKey: seedKey,
+          base: {
+            // RA-01: the baseline carries its own version. Reading the live
+            // query here could pair a refetched version with older content.
+            version: state.savedBaseline.version ?? 0,
+            stops: state.savedBaseline.stops,
+            polyline: state.savedBaseline.polyline,
+            // The ancestor is the metadata the Route was loaded with. Using the
+            // live (possibly edited) draft here would hide a metadata-only change
+            // from saveDraft's empty-draft check.
+            routeMeta: baseMeta,
+          },
+        });
       }
 
       // M4: route metadata is part of the Draft even when no stop changed.
       const metaChanged =
         state.routeMeta !== null &&
-        baseMetaRef.current !== null &&
-        !sameRouteMeta(state.routeMeta, baseMetaRef.current);
+        baseMeta !== null &&
+        !sameRouteMeta(state.routeMeta, baseMeta);
       const dirtyNow = state.draftDirty || metaChanged;
       const prevMetaChanged =
         prevState.routeMeta !== null &&
-        baseMetaRef.current !== null &&
-        !sameRouteMeta(prevState.routeMeta, baseMetaRef.current);
+        baseMeta !== null &&
+        !sameRouteMeta(prevState.routeMeta, baseMeta);
       // M-7: once this Route's own draft becomes dirty its saved slot must
       // stop being offered as restorable — the operator is already editing it.
       if (dirtyNow && !(prevState.draftDirty || prevMetaChanged)) {
@@ -555,7 +488,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
           routeMeta: state.routeMeta,
           pathStopIds: state.pathStopIds,
           schemaVersion: DRAFT_SCHEMA_VERSION,
-          base: baseRef.current,
+          base: cycle?.getBase() ?? null,
         });
         return;
       }
@@ -607,11 +540,15 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   const applyDraft = (draft: DraftPayload) => {
     if (!userId) return;
     restoredRef.current = `${draft.routeId}/${draft.directionId}`;
-    baseRef.current = draft.base;
     // W5: the restored draft's base is the frozen ancestor; mark the seed key
     // so the subscription never re-derives it from a later cache refresh.
-    baseSeedKeyRef.current = `${draft.routeId}/${draft.directionId}`;
-    if (draft.base?.routeMeta) baseMetaRef.current = draft.base.routeMeta;
+    cycleRef.current?.update({
+      base: draft.base,
+      baseSeedKey: `${draft.routeId}/${draft.directionId}`,
+    });
+    if (draft.base?.routeMeta) {
+      cycleRef.current?.update({ baseMeta: draft.base.routeMeta });
+    }
     usePlottingStore.getState().restoreDraft(draft);
     clearDraft(userId, draft.routeId, draft.directionId);
     refreshDrafts();
@@ -746,10 +683,12 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       routeMeta: routeMetaFromRoute(session.route),
       polyline: session.direction.base_polyline,
     };
-    baseRef.current = base;
-    baseMetaRef.current = base.routeMeta;
-    baseMetaVersionRef.current = session.route.version;
-    baseSeedKeyRef.current = `${store.routeId}/${store.directionId}`;
+    cycleRef.current?.update({
+      base,
+      baseMeta: base.routeMeta,
+      baseMetaVersion: session.route.version,
+      baseSeedKey: `${store.routeId}/${store.directionId}`,
+    });
 
     // The merged result becomes the Draft — still unsaved. W9: the undo stack
     // cannot cross this boundary, or Undo would silently revert the colleague's
@@ -792,7 +731,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     "retry" | "resolved" | "blocked" | "stale"
   > => {
     if (!routeId) return "blocked";
-    const base = baseRef.current;
+    const base = cycleRef.current?.getBase() ?? null;
     if (!base) return "blocked";
     // RA-03: the fetch below is an await. Capture what this resolution owns,
     // and refuse to apply a merge to whatever Route is open when it lands.
@@ -905,305 +844,6 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  /** Persists the plotting draft (stops + path). Returns true on success. */
-  const savePlot = async (retried = false): Promise<boolean> => {
-    // RA-05: capture ownership BEFORE the snap await. The admin can switch a
-    // Route while that promise resolves; the save must then stop, not adopt
-    // the incoming Route's state.
-    const beforeAwait = usePlottingStore.getState();
-    const saveRouteId = beforeAwait.routeId;
-    const editingIdBefore = beforeAwait.directionId;
-    const saveEpoch = usePlottingStore.getState().routeVisit;
-    const stillOwned = (): boolean => {
-      const live = usePlottingStore.getState();
-      return (
-        live.routeId === saveRouteId &&
-        live.directionId === editingIdBefore &&
-        usePlottingStore.getState().routeVisit === saveEpoch
-      );
-    };
-    await usePlottingStore.getState().resolvePendingSnap();
-    if (!stillOwned()) return false;
-    // Save exactly what the admin sees (FR-008): road-snapped responses are
-    // auto-committed the moment they land, so the draft polyline already is
-    // the road-following path - never straight lines (FR-009).
-    const store = usePlottingStore.getState();
-    const { stops, connections, polyline, directionId: editingId } = store;
-    // W4: the workspace can switch Route while this write is in flight. Every
-    // post-await write is the saved Route's, never whatever is open by then —
-    // `stillOwned` above was captured before the snap.
-
-    // Creating is not a save (W1, ADR-0020 §amendment). A null directionId is
-    // only legal when the Route has no active Direction: the overview-cache
-    // seed leaves it null until the detail query resolves, so a POST here used
-    // to rewrite the Route's existing Direction as the derived return. Refuse
-    // while that fact is unknown or contradicts the draft; the server refuses
-    // with DIRECTION_EXISTS either way, this is the honest copy.
-    if (editingId === null) {
-      if (routeQuery.isPending || routeQuery.isError) {
-        toast.error(
-          "The route hasn't finished loading. Reload the route before saving.",
-        );
-        return false;
-      }
-      // H9: the detail is ordered base-first (direction_kind ASC), so
-      // `directions[0]` is the base. Never `find(is_active)`: when the base is
-      // deactivated the return row is the only active one, and attaching the
-      // draft to it turns the next save into an attempt to replace a return.
-      const baseDirection = routeQuery.data?.directions[0] ?? null;
-      if (baseDirection && !baseDirection.is_active) {
-        toast.error(
-          "This route's base direction is deactivated. Reload the route before saving.",
-        );
-        return false;
-      }
-      if (baseDirection) {
-        // RA-34: the cached seed plotted before the detail landed. Adopt the
-        // work onto the base Direction that already exists instead of
-        // stranding it: the draft becomes a replace against its version.
-        const routeMeta = routeQuery.data
-          ? {
-              name: routeQuery.data.name,
-              shortName: routeQuery.data.short_name,
-              color: routeQuery.data.color ?? ROUTE_COLORS[0],
-              isActive: routeQuery.data.is_active,
-              fareConfigId: routeQuery.data.fare_config_id ?? null,
-            }
-          : null;
-        // M5: set the base BEFORE `setDirectionId`. The store subscription is
-        // synchronous; if it observes the new Direction while `baseRef` is
-        // still the cache baseline, the debounced draft captures version 0.
-        baseRef.current = {
-          version: baseDirection.version,
-          stops: toDraftStops(baseDirection.stops),
-          polyline: baseDirection.base_polyline,
-          routeMeta,
-        };
-        baseMetaRef.current = routeMeta;
-        baseMetaVersionRef.current = routeQuery.data?.version ?? null;
-        baseSeedKeyRef.current = `${routeId}/${baseDirection.direction_id}`;
-        usePlottingStore.getState().setDirectionId(baseDirection.direction_id);
-        if (userId && routeId) clearDraft(userId, routeId, null);
-        toast.message(
-          "This route already has a direction. Your draft is now attached to it — review and save again.",
-        );
-        if (routeId) {
-          void queryClient.invalidateQueries({
-            queryKey: routeKeys.detail(routeId),
-          });
-        }
-        return false;
-      }
-    }
-
-    // The route path follows the CHAIN order (which for the default
-    // consecutive chain equals placement order). Stops disconnected via the
-    // connected-from/to dropdowns (None) are excluded from the save — they
-    // are no longer part of the route path.
-    const chain = pathFromConnections(connections, stops);
-    const saveStops =
-      chain.stopIds.length >= 2
-        ? chain.stopIds
-            .map((id) => stops.find((s) => s.id === id))
-            .filter((s): s is (typeof stops)[number] => s !== undefined)
-        : stops;
-
-    if (saveStops.length < 2) {
-      toast.error("A route needs at least 2 stops (a start and an end stop).");
-      return false;
-    }
-    if (!polyline) {
-      toast.error(
-        "The road-following path hasn't loaded yet — wait a moment, then save again.",
-      );
-      return false;
-    }
-    const endpoints = pathEndsOnStops(polyline, saveStops);
-    if (!endpoints.ok) {
-      toast.error(
-        endpoints.reason === "start"
-          ? "The path must start on a stop."
-          : "The path must end on a stop (or return to the start stop for a loop).",
-      );
-      return false;
-    }
-    // The committed path must cover EVERY stop, not just the endpoints. A
-    // partial undo (path change popped, stop edit still applied) or a snap
-    // failure can leave a stale polyline — never persist mismatched data.
-    if (!pathCoversStops(polyline, saveStops)) {
-      toast.error(
-        "The road-following path doesn't match the current stops — undo or adjust, then save again.",
-      );
-      return false;
-    }
-    // The path must also have been derived for the CURRENT stop sequence —
-    // pathCoversStops alone can't see a stale excursion through a removed
-    // stop (the surviving stops still lie on the old path).
-    const { pathStopIds } = usePlottingStore.getState();
-    if (
-      pathStopIds === null ||
-      pathStopIds.length !== saveStops.length ||
-      !pathStopIds.every((id, i) => id === saveStops[i].id)
-    ) {
-      toast.error(
-        "The path hasn't caught up with your latest stop order yet — wait a moment, then save again.",
-      );
-      return false;
-    }
-
-    // The Direction Version this save is based on (ADR-0020). A replace without
-    // it would be last-write-wins, so a missing version stops the save rather
-    // than guessing. W5: the base is frozen at seed/restore; never fall back to
-    // the live cache, which a refetch may already have advanced.
-    const currentDirection = editingId
-      ? routeQuery.data?.directions.find((d) => d.direction_id === editingId)
-      : undefined;
-    if (editingId && !currentDirection) {
-      offerReload();
-      return false;
-    }
-    const baseVersion = baseRef.current?.version ?? 0;
-    if (editingId && baseVersion < 1) {
-      offerReload();
-      return false;
-    }
-
-    const payload: CreateDirectionPayload = {
-      // Auto-default base label; the server derives the return label (FR-012).
-      label: `To ${saveStops[saveStops.length - 1].name}`,
-      base_polyline: polyline,
-      stops: saveStops.map(toStopInput),
-    };
-
-    try {
-      const result = editingId
-        ? await replaceSave.mutateAsync({
-            ...payload,
-            // The base is the version this Draft was loaded from, not whatever
-            // the cache happens to hold now (ADR-0020, W5).
-            base_version: baseVersion,
-          })
-        : await createSave.mutateAsync(payload);
-      // The write belongs to the Route/Direction it started on (W4). If the
-      // admin left meanwhile, the server still has the new state and the draft
-      // still belongs to the departed Route; the live workspace does not.
-      if (!stillOwned()) {
-        if (userId && saveRouteId) {
-          clearDraft(userId, saveRouteId, result.direction_id);
-        }
-        return true;
-      }
-      toast.success("Route plotted and saved.");
-      const restrictionWarnings = result.restriction_warnings ?? [];
-      if (restrictionWarnings.length > 0) {
-        toast.warning(
-          `Saved, but ${restrictionWarnings.length} restriction${
-            restrictionWarnings.length === 1 ? "" : "s"
-          } no longer match the new path. Re-range them: ${restrictionWarnings.join(" ")}`,
-          { duration: 12000 },
-        );
-      }
-      // Reflect the persisted state in the draft and clear any pending edits
-      // (FR-027: one atomic save persisted base + stops + derived return).
-      const store = usePlottingStore.getState();
-      store.setDirectionId(result.direction_id);
-      // Passing the polyline here re-derives pathStopIds from the SERVER's
-      // stop ids (new routes get fresh ids) — without it, a later name/type
-      // edit would false-block save on the path↔stop equality guard.
-      store.setStops(toDraftStops(result.stops), result.base_polyline);
-      // The persisted state is the new baseline — the draft matches it exactly.
-      baseRef.current = {
-        version: result.version,
-        stops: toDraftStops(result.stops),
-        routeMeta: baseMetaRef.current,
-        polyline: result.base_polyline,
-      };
-      baseSeedKeyRef.current = `${saveRouteId}/${result.direction_id}`;
-      // W12: the warning outlives the toast, and the stale ranges are refetched
-      // so the restriction list reflects the new path (and any server-side
-      // index validation) rather than a cached copy.
-      setRestrictionWarnings(restrictionWarnings);
-      void queryClient.invalidateQueries({
-        queryKey: routeKeys.restrictions(result.direction_id),
-      });
-      // RA-01: the version and the content are captured together, so a later
-      // refetch cannot pair one with the other.
-      store.captureSavedBaseline(result.version);
-      store.setSnap({
-        status: "idle",
-        polyline: null,
-        distanceMeters: null,
-        snapped: false,
-        warning: null,
-      });
-      store.setSelection(clearSelection);
-      // A saved route is the new baseline — the undo history no longer applies.
-      store.clearHistory();
-      // RA-33: the create slot (`directionId === null`) is superseded by the
-      // Direction this save created; leaving it lets the 24 h offer restore
-      // work that can only be refused.
-      if (userId) clearDraft(userId, store.routeId, null);
-      // The persisted state is the draft's content too - stop offering/keeping it.
-      if (userId) clearDraft(userId, store.routeId, store.directionId);
-      draftWriterRef.current?.cancel();
-      refreshDrafts();
-      setConflict(false);
-      setSaveHalf(null);
-      return true;
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "VERSION_CONFLICT") {
-        // W4: a conflict for a Route the admin already left must not open the
-        // resolver (or the banner) over the Route that is open now.
-        if (!stillOwned()) return false;
-        const resolution = await beginResolution();
-        if (resolution === "retry" && !retried) return savePlot(true);
-        if (resolution === "blocked") {
-          setConflict(true);
-          toast.error(
-            "This route moved and your Draft has no base to merge from. Reload to see the latest.",
-          );
-        }
-        return false;
-      }
-      if (error instanceof ApiError && error.code === "NOT_FOUND") {
-        // M8: another Administrator hard-deleted the Route. Deletion is a
-        // conflict shape, not a generic failure — offer the same keep/create
-        // recovery as a soft-deleted Direction.
-        if (!stillOwned()) return false;
-        setDeletedSession({
-          routeExists: (routesQuery.data ?? []).some(
-            (candidate) => candidate.route_id === saveRouteId,
-          ),
-          routeName: routeQuery.data?.name ?? saveRouteId ?? "this route",
-        });
-        setConflict(false);
-        return false;
-      }
-      if (error instanceof ApiError && error.code === "DIRECTION_EXISTS") {
-        // The Route gained a Direction after this draft was seeded (or the
-        // detail query was stale). Refresh it; a retry now edits rather than
-        // creates.
-        toast.error(error.message);
-        if (routeId) {
-          void queryClient.invalidateQueries({
-            queryKey: routeKeys.detail(routeId),
-          });
-        }
-        return false;
-      }
-      if (error instanceof ApiError && error.code === "CONFLICT") {
-        if (!stillOwned()) return false;
-        setConflict(true);
-        toast.error(
-          "Another Administrator edited this route. Your work is still here — reload to see the latest, or adjust and save again.",
-        );
-      } else {
-        toast.error(error instanceof Error ? error.message : "Save failed.");
-      }
-      return false;
-    }
-  };
-
   const route = routeQuery.data;
   const metaDirty =
     route !== undefined &&
@@ -1251,16 +891,18 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     // W6: Load Latest is a re-seed, not a partial patch. The base, the cached
     // detail and the stored Draft must all move together, or the next save
     // would send a version the admin never saw.
-    baseRef.current = {
-      version: base.version,
-      stops: toDraftStops(base.stops),
-      routeMeta,
-      polyline: base.base_polyline,
-    };
-    baseMetaRef.current = routeMeta;
-    baseMetaVersionRef.current = detail.version;
-    baseSeedKeyRef.current = `${routeId}/${base.direction_id}`;
-    metaVersionRef.current = null;
+    cycleRef.current?.update({
+      base: {
+        version: base.version,
+        stops: toDraftStops(base.stops),
+        routeMeta,
+        polyline: base.base_polyline,
+      },
+      baseMeta: routeMeta,
+      baseMetaVersion: detail.version,
+      baseSeedKey: `${routeId}/${base.direction_id}`,
+      metaVersion: null,
+    });
     queryClient.setQueryData(routeKeys.detail(routeId), detail);
     // RA-02: the loaded Direction's geometry/version changed for every reader.
     void queryClient.invalidateQueries({
@@ -1463,7 +1105,332 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  /** Single consolidated save: plotting draft first, then route metadata. */
+  const liveSaveState = (): SaveCycleStoreState => {
+    const live = usePlottingStore.getState();
+    return {
+      routeId: live.routeId,
+      directionId: live.directionId,
+      routeVisit: live.routeVisit,
+      stops: live.stops,
+      connections: live.connections,
+      polyline: live.polyline,
+      pathStopIds: live.pathStopIds,
+      routeMeta: live.routeMeta,
+      draftDirty: live.draftDirty,
+    };
+  };
+
+  const saveDeps: SaveCycleDeps = {
+    store: {
+      read: liveSaveState,
+      resolvePendingSnap: async () => {
+        await usePlottingStore.getState().resolvePendingSnap();
+      },
+    },
+    context: (): SaveCycleContext => ({
+      routeQuery: {
+        isPending: routeQuery.isPending,
+        isError: routeQuery.isError,
+        data: routeQuery.data,
+      },
+      routes: routesQuery.data ?? [],
+      detourOpen: useDetourStore.getState().open,
+      restrictionDirty,
+    }),
+    persistDirection: async (request) =>
+      request.editingId
+        ? replaceSave.mutateAsync({
+            ...request.payload,
+            base_version: request.baseVersion,
+          })
+        : createSave.mutateAsync(request.payload),
+    persistMetadata: (request) =>
+      updateMeta.mutateAsync({
+        ...request.patch,
+        base_version: request.baseVersion,
+      }),
+    children: {
+      detour: async (baseVersion) => {
+        const result = await saveDetour(baseVersion);
+        return result.ok
+          ? {
+              ok: true,
+              directionVersion: result.directionVersion,
+              warningsAdded: result.restrictionWarnings ?? [],
+            }
+          : { ok: false, conflictVersion: result.conflictVersion };
+      },
+      restriction: async (baseVersion) => {
+        const result = await saveRestriction(baseVersion);
+        return result.ok
+          ? {
+              ok: true,
+              directionVersion: result.directionVersion,
+              warningIdsCleared: result.restrictionId
+                ? [result.restrictionId]
+                : [],
+            }
+          : { ok: false, conflictVersion: result.conflictVersion };
+      },
+    },
+    resolveConflict: () => beginResolution(),
+    setWarnings: (update) => setRestrictionWarnings(update),
+  };
+  if (!cycleRef.current) {
+    cycleRef.current = new SaveCycle(saveDeps);
+  } else {
+    cycleRef.current.setDeps(saveDeps);
+  }
+
+  const applySavedDirection = (
+    startRouteId: string | null,
+    result: DirectionSaveResult,
+    owned: boolean,
+    ownershipLost: boolean,
+  ): void => {
+    if (ownershipLost) {
+      // The Direction write succeeded but the visitor had already left;
+      // only the departed draft slot is cleared (no toast, no store write).
+      if (userId && startRouteId) {
+        clearDraft(userId, startRouteId, result.direction_id);
+      }
+      return;
+    }
+    toast.success("Route plotted and saved.");
+    const restrictionWarnings = result.restriction_warnings ?? [];
+    if (restrictionWarnings.length > 0) {
+      toast.warning(
+        `Saved, but ${restrictionWarnings.length} restriction${
+          restrictionWarnings.length === 1 ? "" : "s"
+        } no longer match the new path. Re-range them: ${restrictionWarnings.join(" ")}`,
+        { duration: 12000 },
+      );
+    }
+    if (!owned) {
+      // The visitor left after the write: the departed Route's draft slot is
+      // the only thing that still belongs to this save.
+      if (userId && startRouteId) {
+        clearDraft(userId, startRouteId, result.direction_id);
+      }
+      return;
+    }
+    // Reflect the persisted state in the draft and clear any pending edits.
+    const store = usePlottingStore.getState();
+    store.setDirectionId(result.direction_id);
+    store.setStops(toDraftStops(result.stops), result.base_polyline);
+    void queryClient.invalidateQueries({
+      queryKey: routeKeys.restrictions(result.direction_id),
+    });
+    store.captureSavedBaseline(result.version);
+    store.setSnap({
+      status: "idle",
+      polyline: null,
+      distanceMeters: null,
+      snapped: false,
+      warning: null,
+    });
+    store.setSelection(clearSelection);
+    store.clearHistory();
+    // RA-33: the create slot (directionId === null) is superseded by the
+    // Direction this save created.
+    if (userId) clearDraft(userId, store.routeId, null);
+    if (userId) clearDraft(userId, store.routeId, store.directionId);
+    draftWriterRef.current?.cancel();
+    refreshDrafts();
+    setConflict(false);
+    setSaveHalf(null);
+  };
+
+  const applyMetadataEffect = (
+    metadata: MetadataApplied,
+    startRouteId: string | null,
+  ): void => {
+    if (usePlottingStore.getState().routeId === startRouteId) {
+      usePlottingStore.getState().setRouteMeta(metadata.meta);
+    }
+    // M4: the metadata-only slot is now the persisted content.
+    if (metadata.kind === "written" && userId && startRouteId) {
+      clearDraft(userId, startRouteId, usePlottingStore.getState().directionId);
+      draftWriterRef.current?.cancel();
+      refreshDrafts();
+    }
+  };
+
+  /** Applies one Save Cycle outcome to the workspace (the adapter half). */
+  const applySaveOutcome = (
+    startRouteId: string | null,
+    startEpoch: number,
+    outcome: SaveOutcome,
+  ): void => {
+    const live = usePlottingStore.getState();
+    const owned =
+      live.routeId === startRouteId && live.routeVisit === startEpoch;
+    // Effects that already persisted are applied once, whatever the ending.
+    if (outcome.applied.direction) {
+      applySavedDirection(
+        startRouteId,
+        outcome.applied.direction,
+        owned,
+        Boolean(outcome.directionOwnershipLost),
+      );
+    }
+    if (outcome.applied.metadata) {
+      applyMetadataEffect(outcome.applied.metadata, startRouteId);
+    }
+    switch (outcome.status) {
+      case "saved": {
+        if (owned && usePlottingStore.getState().routeId === startRouteId) {
+          usePlottingStore.getState().setDraftDirty(false);
+          usePlottingStore.getState().requestFit();
+          setJustSaved(true);
+          setSaveHalf(null);
+          setConflict(false);
+          usePlottingStore.getState().setConflictPreview(null);
+        }
+        return;
+      }
+      case "superseded":
+        return;
+      case "adopted": {
+        const directionId = outcome.applied.adoptedDirectionId;
+        if (!directionId) return;
+        if (!owned) {
+          // The visit changed between the controller's check and this apply:
+          // never write the departed Route's Direction onto the new visit.
+          if (userId && startRouteId) {
+            clearDraft(userId, startRouteId, null);
+          }
+          return;
+        }
+        usePlottingStore.getState().setDirectionId(directionId);
+        if (userId && startRouteId) clearDraft(userId, startRouteId, null);
+        toast.message(
+          "This route already has a direction. Your draft is now attached to it — review and save again.",
+        );
+        if (startRouteId) {
+          void queryClient.invalidateQueries({
+            queryKey: routeKeys.detail(startRouteId),
+          });
+        }
+        return;
+      }
+      case "refused": {
+        switch (outcome.reason) {
+          case "route-not-loaded":
+            toast.error(
+              "The route hasn't finished loading. Reload the route before saving.",
+            );
+            return;
+          case "base-direction-inactive":
+            toast.error(
+              "This route's base direction is deactivated. Reload the route before saving.",
+            );
+            return;
+          case "too-few-stops":
+            toast.error(
+              "A route needs at least 2 stops (a start and an end stop).",
+            );
+            return;
+          case "no-polyline":
+            toast.error(
+              "The road-following path hasn't loaded yet — wait a moment, then save again.",
+            );
+            return;
+          case "path-start-mismatch":
+            toast.error("The path must start on a stop.");
+            return;
+          case "path-end-mismatch":
+            toast.error(
+              "The path must end on a stop (or return to the start stop for a loop).",
+            );
+            return;
+          case "path-covers-mismatch":
+            toast.error(
+              "The road-following path doesn't match the current stops — undo or adjust, then save again.",
+            );
+            return;
+          case "path-stop-order-mismatch":
+            toast.error(
+              "The path hasn't caught up with your latest stop order yet — wait a moment, then save again.",
+            );
+            return;
+          case "direction-missing":
+          case "base-version-missing":
+            offerReload();
+            return;
+          case "direction-exists":
+            toast.error(
+              outcome.message ?? "This route already has a direction.",
+            );
+            if (startRouteId) {
+              void queryClient.invalidateQueries({
+                queryKey: routeKeys.detail(startRouteId),
+              });
+            }
+            return;
+          case "save-failed":
+            toast.error(outcome.message ?? "Save failed.");
+            return;
+          case "child-save-failed":
+            return;
+          default:
+            return;
+        }
+      }
+      case "conflict": {
+        if (outcome.reason === "child-conflict") {
+          toast.error(
+            outcome.child === "restriction"
+              ? "The direction moved while this restriction was open. Review it, then save again."
+              : "The direction moved while this detour was open. Review it, then save again.",
+          );
+          return;
+        }
+        if (outcome.reason === "merge-opened") return;
+        if (outcome.reason === "blocked") {
+          setConflict(true);
+          toast.error(
+            "This route moved and your Draft has no base to merge from. Reload to see the latest.",
+          );
+          return;
+        }
+        if (outcome.reason === "direction-conflict") {
+          setConflict(true);
+          toast.error(
+            "Another Administrator edited this route. Your work is still here — reload to see the latest, or adjust and save again.",
+          );
+          return;
+        }
+        // metadata-conflict: W7 — only a completed Direction save lets the
+        // notice say so.
+        const directionSaved = Boolean(outcome.applied.direction);
+        setSaveHalf(directionSaved ? "metadata" : null);
+        setConflict(true);
+        // RA-24: remember the version the metadata write lost against, so the
+        // next Save re-bases instead of resending the stale one.
+        if (outcome.currentVersion != null && startRouteId) {
+          void queryClient.invalidateQueries({
+            queryKey: routeKeys.detail(startRouteId),
+          });
+        }
+        toast.error(
+          directionSaved
+            ? "Your direction was saved. The route's details changed elsewhere — your edits are still here."
+            : "Another Administrator edited this route. Your work is still here — adjust and save again, or load the latest.",
+        );
+        return;
+      }
+      case "deleted": {
+        setDeletedSession(
+          outcome.deleted ?? { routeExists: false, routeName: "" },
+        );
+        setConflict(false);
+        return;
+      }
+    }
+  };
+
+  /** Single consolidated save: detour, restriction, plotting draft, metadata. */
   const saveAll = async () => {
     // Nothing to save without the editing Permission — the affordance is not
     // mounted, and the shortcut is inactive, so this is belt and braces.
@@ -1473,222 +1440,14 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     // W11: Ctrl+S on a clean workspace must not claim it just saved something.
     if (!showSave) return;
     saveInFlightRef.current = true;
-    // W7: only a completed Direction save may be reported as one.
-    let directionSaved = false;
-    // W4: capture which Route (and which of its metadata) this batch owns.
-    // Every post-await write compares against these, never the live store.
     const startStore = usePlottingStore.getState();
     const startRouteId = startStore.routeId;
-    const startEpoch = usePlottingStore.getState().routeVisit;
-    const startMeta = startStore.routeMeta;
-    const startRoute = routeQuery.data;
-    // M9: ids alone cannot tell A -> B -> A apart. The epoch changes on every
-    // Route transition, so a response from an earlier visit of the same Route
-    // is stale.
-    const stillOwned = (): boolean =>
-      usePlottingStore.getState().routeId === startRouteId &&
-      usePlottingStore.getState().routeVisit === startEpoch;
-    // WP7: every positional write bumps the aggregate Direction Version. The
-    // batch threads the bump from one step to the next so the half after it is
-    // based on what the half before it actually wrote.
-    let directionVersion = baseRef.current?.version ?? null;
-    // RA-10: a detour loop move can invalidate that detour's own ranges; the
-    // warning must survive the route half of the same save.
-    let detourWarnings: string[] = [];
+    const startEpoch = startStore.routeVisit;
     setSaveHalf(null);
     usePlottingStore.getState().setSaving(true);
     try {
-      // The universal Save owns the detour half too: validate/save the open
-      // alternative first, so a route save can never leave a dirty detour
-      // silently behind.
-      if (useDetourStore.getState().open) {
-        if (directionVersion === null || directionVersion < 1) {
-          offerReload();
-          return;
-        }
-        const result = await saveDetour(directionVersion);
-        if (!stillOwned()) return;
-        if (!result.ok) {
-          if (result.conflictVersion != null && baseRef.current) {
-            baseRef.current = {
-              ...baseRef.current,
-              version: result.conflictVersion,
-            };
-            toast.error(
-              "The direction moved while this detour was open. Review it, then save again.",
-            );
-          }
-          return;
-        }
-        directionVersion = result.directionVersion;
-        detourWarnings = result.restrictionWarnings ?? [];
-        if (stillOwned() && baseRef.current) {
-          baseRef.current = { ...baseRef.current, version: directionVersion };
-        }
-        // M16: publish the detour warnings before the next half can fail.
-        if (detourWarnings.length > 0) {
-          setRestrictionWarnings((current) =>
-            Array.from(new Set([...current, ...detourWarnings])),
-          );
-        }
-      }
-      if (restrictionDirty) {
-        if (directionVersion === null || directionVersion < 1) {
-          offerReload();
-          return;
-        }
-        const result = await saveRestriction(directionVersion);
-        if (!stillOwned()) return;
-        if (!result.ok) {
-          if (result.conflictVersion != null && baseRef.current) {
-            baseRef.current = {
-              ...baseRef.current,
-              version: result.conflictVersion,
-            };
-            toast.error(
-              "The direction moved while this restriction was open. Review it, then save again.",
-            );
-          }
-          return;
-        }
-        directionVersion = result.directionVersion;
-        if (stillOwned() && baseRef.current) {
-          baseRef.current = { ...baseRef.current, version: directionVersion };
-        }
-        // RA-35/M21: a successful re-range answers only its own warning; the
-        // other stale ranges must stay visible.
-        const savedId = result.restrictionId;
-        if (savedId) {
-          setRestrictionWarnings((current) =>
-            current.filter((warning) => !warning.includes(savedId)),
-          );
-        }
-      }
-      if (draftDirty) {
-        if (!(await savePlot())) return;
-        directionSaved = true;
-      }
-      // M16/RA-10: the direction half rewrites the warning set from its own
-      // response; re-union the detour warnings published before it.
-      if (detourWarnings.length > 0) {
-        setRestrictionWarnings((current) =>
-          Array.from(new Set([...current, ...detourWarnings])),
-        );
-      }
-      // W4: after the awaits, only the Route this batch started on may be
-      // hydrated or asked to save metadata.
-      if (stillOwned()) {
-        const meta = startMeta;
-        const current = startRoute;
-        if (current && meta && isRouteMetaDirty(meta, current)) {
-          // H-A: send only the fields this batch changed, so a re-base at the
-          // winner's version cannot overwrite fields the other Administrator
-          // changed while this draft touched different ones (ADR-0020).
-          const patch = routeMetaPatch(meta, baseMetaRef.current, current);
-          if (Object.keys(patch).length > 0) {
-            const updated = await updateMeta.mutateAsync({
-              ...patch,
-              // W5: the Route Version frozen when the batch began, not a cache
-              // read after the direction write (which may have refreshed it).
-              // RA-24: a conflict recorded the server's current version, so the
-              // retry re-bases rather than resending the lost one. H4: otherwise
-              // send the version the metadata base was read at, not a refetched
-              // version that would silently overwrite a colleague's edit.
-              base_version:
-                metaVersionRef.current ??
-                baseMetaVersionRef.current ??
-                current.version,
-            });
-            metaVersionRef.current = null;
-            const updatedMeta: RouteMetaDraft = {
-              name: updated.name,
-              shortName: updated.short_name,
-              color: updated.color ?? ROUTE_COLORS[0],
-              isActive: updated.is_active,
-              fareConfigId: updated.fare_config_id ?? null,
-            };
-            baseMetaRef.current = updatedMeta;
-            baseMetaVersionRef.current = updated.version;
-            if (usePlottingStore.getState().routeId === startRouteId) {
-              usePlottingStore.getState().setRouteMeta(updatedMeta);
-            }
-            // M4: the metadata-only slot is now the persisted content.
-            if (userId && startRouteId) {
-              clearDraft(
-                userId,
-                startRouteId,
-                usePlottingStore.getState().directionId,
-              );
-              draftWriterRef.current?.cancel();
-              refreshDrafts();
-            }
-          } else {
-            // Every local field already equals the base, so only the other
-            // Administrator's fields differ. Adopt their row; a write here
-            // would put this stale copy over their changes.
-            metaVersionRef.current = null;
-            const adopted: RouteMetaDraft = {
-              name: current.name,
-              shortName: current.short_name,
-              color: current.color ?? ROUTE_COLORS[0],
-              isActive: current.is_active,
-              fareConfigId: current.fare_config_id ?? null,
-            };
-            baseMetaRef.current = adopted;
-            baseMetaVersionRef.current = current.version;
-            if (usePlottingStore.getState().routeId === startRouteId) {
-              usePlottingStore.getState().setRouteMeta(adopted);
-            }
-          }
-        }
-        if (usePlottingStore.getState().routeId === startRouteId) {
-          usePlottingStore.getState().setDraftDirty(false);
-          // US4 scenario 2: a completed save frames the route on the map (the
-          // left column already shows the open route as the active one) and shows
-          // a transient "Saved just now" confirmation (auto-dismisses).
-          usePlottingStore.getState().requestFit();
-          setJustSaved(true);
-          setSaveHalf(null);
-          // RA-24: a completed save supersedes any conflict plate from the
-          // previous attempt.
-          setConflict(false);
-          usePlottingStore.getState().setConflictPreview(null);
-        }
-      }
-    } catch (error) {
-      // The metadata save can conflict just like the plotting save — surface
-      // the same conflict notice in the status slot (never an unhandled
-      // rejection that silently skips it).
-      if (
-        error instanceof ApiError &&
-        (error.code === "CONFLICT" || error.code === "VERSION_CONFLICT")
-      ) {
-        // W4: a batch that outlived its Route must not raise a conflict plate
-        // over the Route that is open now.
-        if (!stillOwned()) return;
-        // W7: name the half that was refused. Only a completed Direction save
-        // lets the notice say so; otherwise the generic conflict copy stands.
-        setSaveHalf(directionSaved ? "metadata" : null);
-        setConflict(true);
-        // RA-24: remember the version the metadata write lost against, so the
-        // next Save re-bases instead of resending the stale one. H2: this is
-        // just as true when no Direction was saved in this batch.
-        if (error.currentVersion != null) {
-          metaVersionRef.current = error.currentVersion;
-          if (startRouteId) {
-            void queryClient.invalidateQueries({
-              queryKey: routeKeys.detail(startRouteId),
-            });
-          }
-        }
-        toast.error(
-          directionSaved
-            ? "Your direction was saved. The route's details changed elsewhere — your edits are still here."
-            : "Another Administrator edited this route. Your work is still here — adjust and save again, or load the latest.",
-        );
-      } else {
-        toast.error(error instanceof Error ? error.message : "Save failed.");
-      }
+      const outcome = await (cycleRef.current as SaveCycle).save();
+      applySaveOutcome(startRouteId, startEpoch, outcome);
     } finally {
       saveInFlightRef.current = false;
       usePlottingStore.getState().setSaving(false);
