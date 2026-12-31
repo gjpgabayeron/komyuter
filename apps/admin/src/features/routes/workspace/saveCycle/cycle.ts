@@ -7,7 +7,6 @@ import type {
   Resolution,
   SaveCycleContext,
   SaveCycleDeps,
-  SaveCycleStoreState,
   SaveOutcome,
   SaveReason,
 } from "./index";
@@ -506,6 +505,3 @@ export class SaveCycle {
     }
   }
 }
-
-/** Type guard kept for tests that narrow a store state. */
-export type { SaveCycleStoreState };

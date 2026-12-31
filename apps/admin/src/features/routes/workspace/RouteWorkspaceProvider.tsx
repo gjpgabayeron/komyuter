@@ -1294,6 +1294,14 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       case "adopted": {
         const directionId = outcome.applied.adoptedDirectionId;
         if (!directionId) return;
+        if (!owned) {
+          // The visit changed between the controller's check and this apply:
+          // never write the departed Route's Direction onto the new visit.
+          if (userId && startRouteId) {
+            clearDraft(userId, startRouteId, null);
+          }
+          return;
+        }
         usePlottingStore.getState().setDirectionId(directionId);
         if (userId && startRouteId) clearDraft(userId, startRouteId, null);
         toast.message(
