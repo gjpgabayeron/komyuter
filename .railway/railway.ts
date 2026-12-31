@@ -2,6 +2,7 @@ import {
   defineRailway,
   github,
   image,
+  volume,
   preserve,
   project,
   service,
@@ -43,6 +44,11 @@ export default defineRailway((ctx) => {
   // variables are preserved, never written, so no generated credential enters
   // source. Volume backup schedules are set in the dashboard (Phase 5/6
   // follow-up, still pending in Phase 7).
+  const dbVolume = volume(
+    production ? "postgresprod-volume" : "postgres-volume-z68e",
+    { sizeMB: 5000, region: "asia-southeast1-eqsg3a" },
+  );
+
   const postgresDb = service(production ? "postgresprod" : "postgres", {
     source: image("ghcr.io/railwayapp-templates/postgres-ssl:17"),
     replicas: { "asia-southeast1-eqsg3a": 1 },
@@ -59,9 +65,7 @@ export default defineRailway((ctx) => {
       POSTGRES_USER: preserve(),
     },
     volumeMounts: {
-      [production ? "postgresprod-volume" : "postgres-volume-z68e"]: {
-        mountPath: "/var/lib/postgresql/data",
-      },
+      "/var/lib/postgresql/data": dbVolume,
     },
   });
 
@@ -129,6 +133,11 @@ export default defineRailway((ctx) => {
       // so an explicit "ON_FAILURE" plans as permanent drift. The effective
       // policy is still ON_FAILURE; the bounded retry count stays explicit.
       restartPolicyMaxRetries: 5,
+      // Explicit false (not omission): the live services were created with
+      // IPv6 egress on, and an omitted key plans as unmanaged drift that
+      // apply does not clear. Nothing needs public IPv6 egress; the
+      // database is reached over the private network (ADR-0035).
+      ipv6EgressEnabled: false,
       limitOverride: {
         containers: { cpu: 4, memoryBytes: 4000000000 },
       },
@@ -196,6 +205,6 @@ export default defineRailway((ctx) => {
 
   return project("komyuter", {
     environments: ["staging", "production"],
-    resources: [komyuter, postgresDb],
+    resources: [komyuter, postgresDb, dbVolume],
   });
 });
