@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { GitBranch, Merge, X } from "lucide-react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import Map, { Marker, Popup } from "react-map-gl/maplibre";
@@ -34,7 +34,10 @@ import {
 } from "./map/constants";
 import { useDetourStore } from "@/features/detours/detourStore";
 import { splitBaseForDetour } from "@/features/detours/detourSplit";
-import { useDetourPreviewStore } from "@/features/detours/detourPreviewStore";
+import {
+  previewOwnedBy,
+  useDetourPreviewStore,
+} from "@/features/detours/detourPreviewStore";
 import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
 import { nearestVertexIndex } from "@/features/restrictions/restrictionHelpers";
 import {
@@ -101,6 +104,13 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
   const moveStop = usePlottingStore((s) => s.moveStop);
   const setSelection = usePlottingStore((s) => s.setSelection);
   const setMapViewport = usePlottingStore((s) => s.setMapViewport);
+  const setEditAllowed = usePlottingStore((s) => s.setEditAllowed);
+  // L-6: the store refuses a POI-to-stop add for a read-only Account, so it has
+  // to be told which Account is working. It is set here, next to the read-only
+  // answer the map already draws from, and survives a `reset` between routes.
+  useEffect(() => {
+    setEditAllowed(!readOnly);
+  }, [readOnly, setEditAllowed]);
   // The picked marker tracks the camera's zoom, so it keeps its proportion to
   // the streets; candidate pins use the same scale, one step smaller.
   const pickedPx = pinSizeForZoom(mapViewport?.zoom) + 6;
@@ -120,13 +130,26 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
   }, [detourOpen, detourEntry, detourExit, polyline]);
   const openDirectionId = usePlottingStore((s) => s.directionId);
   const routeMeta = usePlottingStore((s) => s.routeMeta);
+  // W2: a save in flight freezes every map mutation (click, drag, placement).
+  const saving = usePlottingStore((s) => s.saving);
   const { data: savedDetours } = useDetoursQuery(openDirectionId);
   const { data: directions } = useDirectionsQuery(routeId);
   const { data: directionStops } = useDirectionStopsQuery(openDirectionId);
   const openDirection =
     directions?.find((d) => d.direction_id === openDirectionId) ?? null;
 
+  // L-26: a preview names one Direction's saved alternative. Once another
+  // Direction is open, its Edit CTA would rebuild the wrong target, so the
+  // preview is withdrawn rather than left with a button that cannot act.
+  const previewOwned = previewOwnedBy(detourPreview, openDirectionId);
+  useEffect(() => {
+    if (detourPreview && !previewOwned) hideDetourPreview();
+  }, [detourPreview, previewOwned, hideDetourPreview]);
+
   const handleMapClick = (event: { lngLat: { lng: number; lat: number } }) => {
+    // W2: the save owns the draft until it answers; a mid-save click would be
+    // overwritten by the response and silently cleared from the Draft.
+    if (saving) return;
     // A map click closes the popup but keeps the picked marker: the place the
     // search resolved to is still the answer, and a click on the map should not
     // erase it. Only the popup's own dismiss (× / `onClose`) drops the marker.
@@ -138,16 +161,25 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
       // Restriction mode reuses the toolbar tool: Select chooses a saved band
       // (handled by RestrictionLayer), Add starts/re-ranges a range and the
       // next two map clicks choose its endpoints.
-      if (tool === "add") {
-        if (restriction.mode !== "picking") restriction.startNew();
+      // R2: map clicks only ever pick while the store is in `picking`. A
+      // completed range is never silently replaced by a new one; the operator
+      // starts another range explicitly from the panel.
+      if (tool === "add" && restriction.mode === "picking") {
         if (openDirection) {
+          const detourState = useDetourStore.getState();
+          const liveLoop =
+            detourState.open &&
+            detourState.editDetourId === restriction.detourId &&
+            detourState.loop
+              ? detourState.loop
+              : null;
           const rangeLine =
             restriction.detourId === null
               ? openDirection.base_polyline
-              : (savedDetours?.find(
+              : (liveLoop ??
+                savedDetours?.find(
                   (detour) => detour.detour_id === restriction.detourId,
                 )?.detour_polyline ??
-                useDetourStore.getState().loop ??
                 openDirection.base_polyline);
           const index = nearestVertexIndex(
             [event.lngLat.lng, event.lngLat.lat],
@@ -209,7 +241,8 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
     tool === "select" &&
     !readOnly &&
     !detourOpen &&
-    !restrictionEditing;
+    !restrictionEditing &&
+    !saving;
 
   // Keep a visible connecting line between stops (FR-006): the committed
   // road-snapped draft is drawn separately; before any path exists a
@@ -324,7 +357,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
         <PoiFocuser padding={padding} />
         <PoiCandidatesLayer />
         <PoiPopup />
-        {!detourOpen && detourPreview && (
+        {!detourOpen && detourPreview && previewOwned && (
           <Popup
             longitude={detourPreview.longitude}
             latitude={detourPreview.latitude}
@@ -383,6 +416,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
                           name: s.name,
                           location: s.location.coordinates,
                         })),
+                        (savedDetours ?? []).map((d) => d.label),
                       ),
                     );
                   }}

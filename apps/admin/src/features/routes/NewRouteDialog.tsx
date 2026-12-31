@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { FareConfigSelect } from "./FareConfigSelect";
+import { QueryError } from "@/components/shared/QueryError";
 import { resolveFareSelection } from "./farePrefill";
 import { isValidHexColor, randomRouteColor } from "./routeColors";
 import { useCreateRouteMutation } from "./useRouteQueries";
@@ -40,10 +41,14 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
   // A fresh random colour on EVERY open — not just first mount — so each new
   // route gets a distinct identity even if the dialog stays mounted between
   // opens (or the previous create was cancelled). Also clears the "the admin
-  // has chosen a fare config" flag so the next open prefills cleanly.
+  // has chosen a fare config" flag so the next open prefills cleanly, and the
+  // typed identity, so an abandoned attempt does not name the next Route
+  // (L-22).
   useEffect(() => {
     if (!open) return;
     const next = randomColor();
+    setName("");
+    setShortName("");
     setColor(next);
     setHexText(next);
     setFareTouched(false);
@@ -69,16 +74,19 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
   };
 
   const createMutation = useCreateRouteMutation();
-  // Route creation is blocked entirely until at least one fare config exists.
-  const noFareConfigs =
-    !fareQuery.isLoading && (fareQuery.data?.length ?? 0) === 0;
+  // X1: a failed fare-config query is not "there are no configs". Route
+  // creation is blocked until the list is known, and the failure offers Retry.
+  const fareFailed = fareQuery.isError;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    // L-22: the plate stays open while the write is in flight behind a disabled
+    // action, but Enter or a second click can still reach this handler.
+    if (createMutation.isPending) return;
     if (!name.trim() || !shortName.trim()) return;
-    if (noFareConfigs) {
+    if (fareFailed) {
       toast.error(
-        "No fare config exists yet — add one with “New fare config” in the fare field, then create the route.",
+        "The fare configuration list could not be loaded. Retry first.",
       );
       return;
     }
@@ -87,7 +95,9 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
         name: name.trim(),
         short_name: shortName.trim(),
         color,
-        fare_config_id: fareConfigId ?? undefined,
+        // F3: an explicit null means "no fare config"; undefined would be
+        // indistinguishable from a field the operator never saw.
+        fare_config_id: fareConfigId,
         // Draft-first workflow: new routes start inactive for review (Pasted #42).
         is_active: false,
       });
@@ -181,12 +191,12 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
             </div>
           </div>
           <DialogFooter className="flex-col items-stretch gap-2">
-            {noFareConfigs && (
-              <p className="text-xs text-amber-700">
-                No fare config exists yet — routes require one. Use “New fare
-                config” in the fare field above to add one.
-              </p>
-            )}
+            {fareFailed ? (
+              <QueryError
+                title="Could not load fare configurations."
+                onRetry={() => void fareQuery.refetch()}
+              />
+            ) : null}
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -197,7 +207,7 @@ export function NewRouteDialog({ open, onOpenChange }: NewRouteDialogProps) {
               </Button>
               <Button
                 type="submit"
-                disabled={createMutation.isPending || noFareConfigs}
+                disabled={createMutation.isPending || fareFailed}
               >
                 {createMutation.isPending ? "Creating…" : "Create"}
               </Button>

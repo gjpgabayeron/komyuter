@@ -1,6 +1,5 @@
 import { Pool } from "pg";
-import { loadEnv } from "../config/env";
-import { createSupabaseAdmin } from "../config/supabase";
+import { loadDatabaseUrl } from "../config/env";
 import { promoteOwner } from "../domain/owner-promotion";
 
 /**
@@ -12,27 +11,21 @@ import { promoteOwner } from "../domain/owner-promotion";
  * every environment but one. This script marks the named Account with the
  * ownership property; it is idempotent and refuses to invent an Account.
  *
- * Run with `pnpm --filter server promote:owner` and OWNER_EMAIL plus the same
- * variables `bootstrap:owner` uses:
- *   OWNER_EMAIL, DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+ * Run with `pnpm --filter server promote:owner` and OWNER_EMAIL plus DATABASE_URL:
+ *   OWNER_EMAIL, DATABASE_URL
  *
  * On a brand-new environment, `bootstrap:owner` already writes the flag, so this
  * script is only for the existing staging Account.
  */
 async function main(): Promise<void> {
-  const env = loadEnv();
   const email = process.env.OWNER_EMAIL?.trim();
   if (!email) {
     throw new Error("OWNER_EMAIL is required");
   }
 
-  const supabase = createSupabaseAdmin(
-    env.SUPABASE_URL,
-    env.SUPABASE_SERVICE_ROLE_KEY,
-  );
-  const pool = new Pool({ connectionString: env.DATABASE_URL });
+  const pool = new Pool({ connectionString: loadDatabaseUrl() });
   try {
-    const result = await promoteOwner({ pool, supabase, email });
+    const result = await promoteOwner({ pool, email });
     switch (result) {
       case "missing-identity":
         throw new Error(
@@ -41,6 +34,10 @@ async function main(): Promise<void> {
       case "missing-account":
         throw new Error(
           `${email} has no Account row. Run bootstrap:owner first.`,
+        );
+      case "inactive-account":
+        throw new Error(
+          `${email} is deactivated. Reactivate the Account before promoting it to Super Admin.`,
         );
       case "already":
         console.log(`${email} is already the Super Admin.`);

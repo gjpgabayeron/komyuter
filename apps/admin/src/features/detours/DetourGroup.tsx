@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { useAuth } from "@/features/auth/auth";
+import { detourDraftSignature } from "@/features/detours/target";
 import {
   clearDetourDraft,
   clearDetourDraftFor,
@@ -58,6 +59,8 @@ export function DetourGroup() {
     (s) => s.additionalDistanceMeters,
   );
   const lastError = useDetourStore((s) => s.lastError);
+  const deleted = useDetourStore((s) => s.deleted);
+  const detourStops = useDetourStore((s) => s.detourStops);
   const label = useDetourStore((s) => s.label);
   const commuterInstruction = useDetourStore((s) => s.commuterInstruction);
   const driverInstruction = useDetourStore((s) => s.driverInstruction);
@@ -131,18 +134,19 @@ export function DetourGroup() {
   // Persist the composition as the direction's detour draft while editing
   // (US4, T031) — a full snapshot per change; the payload is small and the
   // editor is modal, so plain writes are fine.
-  const draftSignature = JSON.stringify([
-    target?.directionId,
+  const draftSignature = detourDraftSignature({
+    directionId: target?.directionId,
     editDetourId,
-    entry?.coordinate,
-    exit?.coordinate,
-    loop?.coordinates,
+    entry,
+    exit,
+    loop,
     label,
     commuterInstruction,
     driverInstruction,
     isActive,
     additionalDistanceMeters,
-  ]);
+    detourStops,
+  });
   useEffect(() => {
     if (!open || !target) return;
     const state = useDetourStore.getState();
@@ -338,6 +342,35 @@ export function DetourGroup() {
             />
           </div>
         </div>
+
+        {deleted && (
+          <div
+            role="alert"
+            className="border-destructive/40 bg-destructive/5 mt-2 space-y-2 border-t pt-2 text-xs"
+          >
+            <p className="text-destructive">
+              Another Administrator deleted this detour while you were editing
+              it. Your composition is still here.
+            </p>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => useDetourStore.getState().keepAsNew()}
+              >
+                Save as new detour
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => useDetourStore.getState().close()}
+              >
+                Discard
+              </Button>
+            </div>
+          </div>
+        )}
 
         {lastError !== null && (
           <p

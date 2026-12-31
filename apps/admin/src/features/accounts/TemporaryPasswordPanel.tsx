@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,10 @@ export function TemporaryPasswordPanel({
   temporaryPassword,
 }: TemporaryPasswordPanelProps) {
   const [copied, setCopied] = useState(false);
+
+  // L6: the panel can stay mounted when a new password replaces the old one.
+  // "Copied" describes the old value and must not carry over.
+  useEffect(() => setCopied(false), [temporaryPassword]);
 
   const copyPassword = async () => {
     try {

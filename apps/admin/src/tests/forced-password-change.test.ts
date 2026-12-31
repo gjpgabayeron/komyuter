@@ -3,6 +3,7 @@ import { AxiosError } from "axios";
 import type { AxiosResponse } from "axios";
 import { PASSWORD_MIN_LENGTH } from "@komyuter/shared";
 import { ApiError, api, getStoredToken, setStoredToken } from "@/lib/api";
+import { changePassword } from "@/features/auth/api";
 import {
   CHANGE_PASSWORD_PATH,
   forcedPasswordRedirect,
@@ -219,5 +220,120 @@ describe("api response interceptor — password change required", () => {
     expect(getStoredToken()).toBe("flagged-token");
     expect(revoked).toBe(0);
     expect(expired).toBe(0);
+  });
+});
+
+/** Reply table for the fake adapter, keyed by the request path. */
+function routeRequests(
+  replies: Record<
+    string,
+    { ok: true; data: unknown } | { ok: false; status: number }
+  >,
+): void {
+  api.defaults.adapter = async (config) => {
+    const reply = replies[config.url ?? ""];
+    if (!reply) throw new Error(`Unexpected request: ${config.url}`);
+    if (reply.ok) {
+      return {
+        data: { success: true, data: reply.data },
+        status: 200,
+        statusText: "OK",
+        headers: {},
+        config,
+        request: {},
+      };
+    }
+    const response: AxiosResponse = {
+      data: {
+        success: false,
+        error: { code: "INTERNAL", message: "Request failed." },
+      },
+      status: reply.status,
+      statusText: String(reply.status),
+      headers: {},
+      config,
+      request: {},
+    };
+    throw new AxiosError(
+      `Request failed with status code ${reply.status}`,
+      AxiosError.ERR_BAD_RESPONSE,
+      config,
+      undefined,
+      response,
+    );
+  };
+}
+
+const ME_BODY = {
+  userId: "user-a",
+  email: "ana@komyuter.ph",
+  name: "Ana",
+  role: { roleId: "role-1", name: "Administrator" },
+  isSuperAdmin: false,
+  permissions: [],
+  mustChangePassword: false,
+};
+
+describe("changePassword handover (M-16)", () => {
+  afterEach(() => {
+    delete api.defaults.adapter;
+  });
+
+  it("adopts the rotated token and answers with the identity", async () => {
+    installLocalStorage();
+    setStoredToken("old-token");
+    routeRequests({
+      "/api/auth/password": { ok: true, data: { access_token: "new-token" } },
+      "/api/admin/me": { ok: true, data: ME_BODY },
+    });
+
+    const outcome = await changePassword("old-password", "new-password-1");
+
+    expect(outcome).toEqual({
+      status: "changed",
+      user: {
+        id: "user-a",
+        email: "ana@komyuter.ph",
+        name: "Ana",
+        role: { roleId: "role-1", name: "Administrator" },
+        isSuperAdmin: false,
+        permissions: [],
+        mustChangePassword: false,
+      },
+    });
+    expect(getStoredToken()).toBe("new-token");
+  });
+
+  it("reports changed-but-unread when the identity read fails, and keeps the rotated token", async () => {
+    installLocalStorage();
+    setStoredToken("old-token");
+    routeRequests({
+      "/api/auth/password": { ok: true, data: { access_token: "new-token" } },
+      "/api/admin/me": { ok: false, status: 503 },
+    });
+
+    const outcome = await changePassword("old-password", "new-password-1");
+
+    // The password DID change: claiming failure would send the operator back to
+    // a form whose current password no longer exists.
+    expect(outcome).toEqual({ status: "changed-unread" });
+    expect(getStoredToken()).toBe("new-token");
+  });
+
+  it("reports a superseded change as superseded and does not store its token", async () => {
+    installLocalStorage();
+    setStoredToken("old-token");
+    routeRequests({
+      "/api/auth/password": { ok: true, data: { access_token: "new-token" } },
+    });
+
+    const outcome = await changePassword(
+      "old-password",
+      "new-password-1",
+      () => false,
+    );
+
+    expect(outcome).toEqual({ status: "superseded" });
+    expect(getStoredToken()).toBe("old-token");
   });
 });

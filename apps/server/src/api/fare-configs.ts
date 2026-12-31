@@ -65,7 +65,7 @@ export async function registerFareConfigs(
   app: AppInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const { db, supabase } = deps;
+  const { db, auth } = deps;
 
   app.get("/fare-configs", async () => {
     const rows = await db
@@ -84,7 +84,7 @@ export async function registerFareConfigs(
       .groupBy(fareConfigsTable.fare_config_id);
 
     // One identity listing per request, mapped over the rows (ADR-0025 §5).
-    const attribution = await loadAttributionResolver(supabase);
+    const attribution = await loadAttributionResolver(auth);
 
     return {
       success: true,
@@ -105,7 +105,7 @@ export async function registerFareConfigs(
     if (!row) {
       throw notFound(`Fare config ${fareConfigId} not found`);
     }
-    const attribution = await loadAttributionResolver(supabase);
+    const attribution = await loadAttributionResolver(auth);
     return { success: true, data: serialize(row, attribution) };
   });
 
@@ -151,7 +151,7 @@ export async function registerFareConfigs(
         })
         .returning();
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
 
       return reply
         .code(201)
@@ -184,6 +184,27 @@ export async function registerFareConfigs(
         body.is_active !== undefined ? body.is_active : existing.is_active;
       const resultIsDefault =
         body.is_default !== undefined ? body.is_default : existing.is_default;
+
+      // The DELETE route already refuses to take a referenced config out of
+      // service; the PUT must enforce the same invariant, or Edit becomes a
+      // side door that leaves an active Route on an inactive fare config.
+      if (existing.is_active && body.is_active === false) {
+        const [activeReference] = await db
+          .select({ route_id: routesTable.route_id })
+          .from(routesTable)
+          .where(
+            and(
+              eq(routesTable.fare_config_id, fareConfigId),
+              eq(routesTable.is_active, true),
+            ),
+          )
+          .limit(1);
+        if (activeReference) {
+          throw conflict(
+            "Cannot deactivate fare configuration referenced by active Routes",
+          );
+        }
+      }
 
       // FR-015: an inactive configuration must never be default.
       if (resultIsDefault && !resultIsActive) {
@@ -240,7 +261,7 @@ export async function registerFareConfigs(
         .where(eq(fareConfigsTable.fare_config_id, fareConfigId))
         .returning();
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
 
       return { success: true, data: serialize(updated, attribution) };
     },

@@ -25,6 +25,8 @@ export interface RoleActor {
 export interface RoleTarget {
   userId: string;
   isSuperAdmin: boolean;
+  /** False for a deactivated Account, which only offers reactivation (RA-14). */
+  isActive?: boolean;
   role: RoleSummary;
 }
 
@@ -75,6 +77,9 @@ export function assignableRoleChanges(
 ): RoleSummary[] {
   if (target.userId === actor.userId) return [];
   if (target.isSuperAdmin) return [];
+  // A deactivated Account may only be reactivated (RA-14); the server refuses a
+  // Role change with ACCOUNT_INACTIVE, so the row must not offer one.
+  if (target.isActive === false) return [];
 
   const authority = authorityOfActor(actor);
   const current = roleShapeOf(target.role);

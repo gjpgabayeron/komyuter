@@ -69,6 +69,22 @@ export function canSeeSection(
   return holdsPermission(capabilities, section.permission);
 }
 
+/**
+ * May this Account open this address?
+ *
+ * The guard asks the registry, so an address the registry does not describe is
+ * refused rather than allowed (L-12): a page added inside the guarded layout
+ * without an entry of its own would otherwise be visible to every Account,
+ * silently, and the registry is meant to be the one place that answers.
+ */
+export function canOpenPath(
+  pathname: string,
+  capabilities: Capabilities,
+): boolean {
+  const section = getSectionByPath(pathname);
+  return section !== undefined && canSeeSection(section, capabilities);
+}
+
 /** The navigation entries to render for an Account's capability set. */
 export function visibleSections(capabilities: Capabilities): Section[] {
   return sections.filter((section) => canSeeSection(section, capabilities));

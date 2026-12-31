@@ -92,7 +92,9 @@ export const roles = pgTable(
 );
 
 export const adminUsers = pgTable("admin_users", {
-  user_id: uuid("user_id").primaryKey(),
+  user_id: uuid("user_id")
+    .primaryKey()
+    .references(() => authUsers.id, { onDelete: "cascade" }),
   role_id: text("role_id")
     .notNull()
     .references(() => roles.role_id, { onDelete: "restrict" }),
@@ -106,6 +108,67 @@ export const adminUsers = pgTable("admin_users", {
   must_change_password: boolean("must_change_password")
     .notNull()
     .default(false),
+});
+
+/**
+ * Better Auth identity storage (migration 0021, ids retargeted to uuid by
+ * 0022, ADR-0035). The app Role model stays in `roles`/`admin_users`; these
+ * tables hold only the authentication identity a token resolves against.
+ * Column names are quoted camelCase to match the 0021 DDL exactly.
+ */
+export const authUsers = pgTable("user", {
+  id: uuid("id").primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  emailVerified: boolean("emailVerified").notNull().default(false),
+  image: text("image"),
+  createdAt: timestamp("createdAt").notNull(),
+  updatedAt: timestamp("updatedAt").notNull(),
+  role: text("role").notNull().default("user"),
+  banned: boolean("banned").default(false),
+  banReason: text("banReason"),
+  banExpires: timestamp("banExpires"),
+});
+
+export const authSessions = pgTable("session", {
+  id: uuid("id").primaryKey(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  token: text("token").notNull().unique(),
+  createdAt: timestamp("createdAt").notNull(),
+  updatedAt: timestamp("updatedAt").notNull(),
+  ipAddress: text("ipAddress"),
+  userAgent: text("userAgent"),
+  impersonatedBy: text("impersonatedBy"),
+  userId: uuid("userId")
+    .notNull()
+    .references(() => authUsers.id),
+});
+
+export const authAccounts = pgTable("account", {
+  id: uuid("id").primaryKey(),
+  accountId: text("accountId").notNull(),
+  providerId: text("providerId").notNull(),
+  userId: uuid("userId")
+    .notNull()
+    .references(() => authUsers.id),
+  accessToken: text("accessToken"),
+  refreshToken: text("refreshToken"),
+  idToken: text("idToken"),
+  accessTokenExpiresAt: timestamp("accessTokenExpiresAt"),
+  refreshTokenExpiresAt: timestamp("refreshTokenExpiresAt"),
+  scope: text("scope"),
+  password: text("password"),
+  createdAt: timestamp("createdAt").notNull(),
+  updatedAt: timestamp("updatedAt").notNull(),
+});
+
+export const authVerifications = pgTable("verification", {
+  id: uuid("id").primaryKey(),
+  identifier: text("identifier").notNull(),
+  value: text("value").notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  createdAt: timestamp("createdAt"),
+  updatedAt: timestamp("updatedAt"),
 });
 
 export const fareConfigs = pgTable(
@@ -189,6 +252,12 @@ export const directions = pgTable(
     index("directions_route_id_idx").on(table.route_id),
     index("directions_origin_stop_id_idx").on(table.origin_stop_id),
     index("directions_destination_stop_id_idx").on(table.destination_stop_id),
+    // ADR-0020 §amendment: a Route has at most one active base Direction.
+    // Fully deactivated pairs may be superseded (the index only sees active
+    // rows), which is how a re-plot replaces a withdrawn pair.
+    uniqueIndex("directions_one_active_base")
+      .on(table.route_id)
+      .where(sql`"is_active" and "direction_kind" = 'base'`),
   ],
 );
 

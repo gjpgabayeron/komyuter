@@ -50,6 +50,7 @@ const DISCOUNT_RANGE = "Must be between 0 and 100.";
 const DEFAULT_INACTIVE =
   "Cannot set the default fare configuration inactive; reactivate it or assign another default first.";
 const DEFAULT_UNSET = "Assign another default before unsetting the default.";
+const DEFAULT_REQUIRED = "The first fare configuration must be the default.";
 
 /** Parses a raw numeric input; null when blank or not a finite number. */
 function parseNumber(value: string): number | null {
@@ -139,4 +140,19 @@ export function validateDefaultUnset(
     (config) => config.fare_config_id !== selfId && config.is_default,
   );
   return otherDefault ? null : DEFAULT_UNSET;
+}
+
+/**
+ * FR-005, the other half: the system must never have zero defaults, so the
+ * first configuration created into an empty (or fully non-default) set has to
+ * be the default itself. Returns null when the choice is allowed.
+ */
+export function validateDefaultRequired(
+  values: Pick<FareConfigFormValues, "is_default">,
+  configs: { is_default: boolean }[],
+): string | null {
+  if (values.is_default || configs.some((config) => config.is_default)) {
+    return null;
+  }
+  return DEFAULT_REQUIRED;
 }

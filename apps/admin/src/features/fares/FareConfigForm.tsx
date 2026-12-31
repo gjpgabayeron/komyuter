@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +22,7 @@ import {
   useUpdateFareConfig,
 } from "./queries";
 import {
+  validateDefaultRequired,
   validateDefaultUnset,
   validateFareConfigForm,
   type FareConfigFormErrors,
@@ -147,6 +148,14 @@ export function FareConfigForm({
   const update = useUpdateFareConfig();
   const isSaving = create.isPending || update.isPending;
 
+  // The mutation result object is a fresh observer each render, so the open
+  // effect must reach it by ref: listing it as a dependency would re-run the
+  // reset on every render and hide a refusal the moment it arrives (RA-29).
+  const createRef = useRef(create);
+  const updateRef = useRef(update);
+  createRef.current = create;
+  updateRef.current = update;
+
   const existingLabels = (configs ?? []).map((config) => ({
     label: config.label,
     fare_config_id: config.fare_config_id,
@@ -156,6 +165,10 @@ export function FareConfigForm({
     if (open) {
       setValues(config ? formValuesFromConfig(config) : LTFRB_DEFAULTS);
       setErrors({});
+      // RA-29: a refusal from the previous session must not greet the next
+      // open, and a stale prefill must not survive either.
+      createRef.current.reset();
+      updateRef.current.reset();
     }
   }, [open, config]);
 
@@ -170,6 +183,9 @@ export function FareConfigForm({
   const preview = farePreviewRows(values);
 
   const handleOpenChange = (next: boolean) => {
+    // F1: a save in flight must not be dismissed; the response (and the
+    // server message if it refuses) belongs to this dialog.
+    if (!next && isSaving) return;
     if (!next) {
       setValues(LTFRB_DEFAULTS);
       setErrors({});
@@ -196,6 +212,13 @@ export function FareConfigForm({
       if (defaultUnset) {
         nextErrors.form = defaultUnset;
       }
+    } else {
+      // L-23: the create half of the same invariant — the first configuration
+      // has to be the default, or the dataset ends up with none.
+      const defaultRequired = validateDefaultRequired(values, configs ?? []);
+      if (defaultRequired) {
+        nextErrors.form = defaultRequired;
+      }
     }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
@@ -212,10 +235,40 @@ export function FareConfigForm({
     };
     try {
       if (config) {
-        await update.mutateAsync({
-          fareConfigId: config.fare_config_id,
-          patch: { ...shared, is_active: values.is_active },
-        });
+        // M27: send only fields the operator actually changed. Re-sending the
+        // open-time snapshot would re-steal the default (or reactivate a config
+        // another admin just deactivated) with no version precondition.
+        const patch = {
+          ...(shared.label !== config.label ? { label: shared.label } : {}),
+          ...(shared.base_fare !== Number(config.base_fare)
+            ? { base_fare: shared.base_fare }
+            : {}),
+          ...(shared.base_distance_km !== Number(config.base_distance_km)
+            ? { base_distance_km: shared.base_distance_km }
+            : {}),
+          ...(shared.rate_per_km !== Number(config.rate_per_km)
+            ? { rate_per_km: shared.rate_per_km }
+            : {}),
+          ...(shared.student_discount_pct !==
+          Number(config.student_discount_pct)
+            ? { student_discount_pct: shared.student_discount_pct }
+            : {}),
+          ...(shared.senior_discount_pct !== Number(config.senior_discount_pct)
+            ? { senior_discount_pct: shared.senior_discount_pct }
+            : {}),
+          ...(shared.is_default !== config.is_default
+            ? { is_default: shared.is_default }
+            : {}),
+          ...(values.is_active !== config.is_active
+            ? { is_active: values.is_active }
+            : {}),
+        };
+        if (Object.keys(patch).length > 0) {
+          await update.mutateAsync({
+            fareConfigId: config.fare_config_id,
+            patch,
+          });
+        }
       } else {
         const created = await create.mutateAsync(shared);
         onCreated?.(created);
@@ -391,10 +444,17 @@ export function FareConfigForm({
             </p>
           ) : null}
 
+          {create.error !== null || update.error !== null ? (
+            <p role="alert" className="text-destructive text-xs">
+              {(create.error ?? update.error)?.message}
+            </p>
+          ) : null}
+
           <DialogFooter>
             <Button
               type="button"
               variant="outline"
+              disabled={isSaving}
               onClick={() => handleOpenChange(false)}
             >
               Cancel

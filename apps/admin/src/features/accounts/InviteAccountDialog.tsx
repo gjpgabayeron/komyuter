@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { QueryError } from "@/components/shared/QueryError";
 import { useInviteAccount, useRolesQuery } from "./queries";
 import { assignableRoles, type RoleActor } from "./roles";
 import { TemporaryPasswordPanel } from "./TemporaryPasswordPanel";
@@ -58,17 +59,9 @@ export function InviteAccountDialog({
     setIssued(null);
   }, [open]);
 
-  // Default the picker to the first assignable Role, and re-derive it only if
-  // the catalogue changes underneath — never overwriting a choice the admin
-  // made, and never touching the handover state once a password is on screen.
-  useEffect(() => {
-    if (!open || issued) return;
-    setRoleId((current) =>
-      options.some((role) => role.roleId === current)
-        ? current
-        : (options[0]?.roleId ?? ""),
-    );
-  }, [open, issued, options]);
+  // A8: the picker starts empty on purpose. Defaulting to the first catalogued
+  // assignable Role made the most privileged offer the path of least
+  // resistance; the inviter must choose one deliberately.
 
   const noAssignableRoles =
     !roles.isLoading && !roles.isError && options.length === 0;
@@ -83,7 +76,13 @@ export function InviteAccountDialog({
     }
   };
 
-  const close = () => {
+  const close = (acknowledged = false) => {
+    // A1: while the invite is in flight the password does not exist yet. A
+    // dismissal here would discard the only copy the moment it arrives.
+    if (invite.isPending) return;
+    // RA-08: once the Temporary Password is on screen, only the explicit Done
+    // action may discard it. Escape, the backdrop and the X all route here.
+    if (issued && !acknowledged) return;
     setIssued(null);
     onOpenChange(false);
   };
@@ -119,7 +118,7 @@ export function InviteAccountDialog({
               </p>
             </div>
             <DialogFooter>
-              <Button type="button" onClick={close}>
+              <Button type="button" onClick={() => close(true)}>
                 Done
               </Button>
             </DialogFooter>
@@ -152,7 +151,9 @@ export function InviteAccountDialog({
                   id="invite-role"
                   value={roleId}
                   onChange={(event) => setRoleId(event.target.value)}
-                  disabled={roles.isLoading || noAssignableRoles}
+                  disabled={
+                    roles.isLoading || roles.isError || noAssignableRoles
+                  }
                   className="border-border bg-muted h-8 w-full rounded-md border px-2 text-sm"
                   required
                 >
@@ -160,12 +161,24 @@ export function InviteAccountDialog({
                   {noAssignableRoles && (
                     <option value="">No Role is yours to assign</option>
                   )}
+                  {!roles.isLoading && !roles.isError && !noAssignableRoles && (
+                    <option value="" disabled>
+                      Select a Role
+                    </option>
+                  )}
                   {options.map((role) => (
                     <option key={role.roleId} value={role.roleId}>
                       {role.name} (position {role.position})
                     </option>
                   ))}
                 </select>
+                {roles.isError && (
+                  <QueryError
+                    compact
+                    title="Could not load Roles."
+                    onRetry={() => void roles.refetch()}
+                  />
+                )}
                 {noAssignableRoles ? (
                   <p className="text-xs text-amber-700">
                     Every Role sits at or above your position, or grants a
@@ -180,7 +193,12 @@ export function InviteAccountDialog({
               </div>
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={close}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => close()}
+                disabled={invite.isPending}
+              >
                 Cancel
               </Button>
               <Button

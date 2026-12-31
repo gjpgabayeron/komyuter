@@ -1,4 +1,5 @@
 import type { AccountSummary } from "@komyuter/shared";
+import { toast } from "sonner";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -9,12 +10,17 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { useSetAccountStatus } from "./queries";
-import type { AccountLifecycleAction } from "./status";
+import type { RoleActor } from "./roles";
+import { statusConfirmStale, type AccountLifecycleAction } from "./status";
 
 interface AccountStatusDialogProps {
   /** The Account pending a status change; null hides the dialog. */
   account: AccountSummary | null;
   action: AccountLifecycleAction | null;
+  /** The same Account as the list holds it now (null once it is gone). */
+  current: AccountSummary | null;
+  /** The acting Account, to re-derive whether the action still applies. */
+  actor: RoleActor;
   onOpenChange: (open: boolean) => void;
 }
 
@@ -28,6 +34,8 @@ interface AccountStatusDialogProps {
 export function AccountStatusDialog({
   account,
   action,
+  current,
+  actor,
   onOpenChange,
 }: AccountStatusDialogProps) {
   const setStatus = useSetAccountStatus();
@@ -39,19 +47,37 @@ export function AccountStatusDialog({
     if (!account || !action || pending) {
       return;
     }
+    // The row was captured when the dialog opened. If the live row no longer
+    // offers this action (flipped, out of reach, gone), writing the reviewed
+    // intent would apply it to a state the operator never saw — refuse instead.
+    if (statusConfirmStale(action, current, actor)) {
+      toast.error(
+        "This Account changed since the dialog opened. Review the row and try again.",
+      );
+      onOpenChange(false);
+      return;
+    }
     try {
       await setStatus.mutateAsync({
         userId: account.userId,
         isActive: !deactivating,
       });
+      onOpenChange(false);
     } catch {
-      // Error toast is handled by the mutation's onError.
+      // M31: keep the dialog open on a refusal; the mutation toast explains
+      // why, and the operator can cancel deliberately.
     }
-    onOpenChange(false);
+  };
+
+  // M29: a pending destructive request must not be dismissible — the write
+  // still lands, and a late resolution would close a newer dialog.
+  const handleOpenChange = (next: boolean) => {
+    if (!next && pending) return;
+    onOpenChange(next);
   };
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
@@ -65,7 +91,7 @@ export function AccountStatusDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
           <Button

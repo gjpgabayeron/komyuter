@@ -13,13 +13,21 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { AccountStatusDialog } from "./AccountStatusDialog";
-import { ResetPasswordDialog } from "./ResetPasswordDialog";
 import { useRolesQuery, useSetAccountRole } from "./queries";
+import {
+  displayedRoleId,
+  roleChangePending,
+  roleChoices,
+  settleRoleChange,
+  startRoleChange,
+  type PendingRoles,
+} from "./rolePicker";
 import { canResetPassword } from "./reset";
 import { assignableRoleChanges, type RoleActor } from "./roles";
 import {
   lastSignInLabel,
   lifecycleActionFor,
+  accountStateLabel,
   statusLabel,
   type AccountLifecycleAction,
 } from "./status";
@@ -28,6 +36,9 @@ interface AccountTableProps {
   accounts: AccountSummary[];
   /** The acting Account — its own row offers neither a Role change nor a status. */
   actor: RoleActor;
+  /** H8: the Reset dialog is owned by the page, not this table, so a query
+   *  error that unmounts the table cannot destroy the issued password. */
+  onResetPassword: (account: AccountSummary) => void;
 }
 
 /** Sticky header styling: keeps column labels in view while the table scrolls. */
@@ -43,17 +54,35 @@ const thClass = "bg-muted sticky top-0 z-10";
  * server would refuse. Self, the Super Admin and out-of-reach targets read as
  * inactionable rather than disappearing, so the hierarchy stays legible.
  */
-export function AccountTable({ accounts, actor }: AccountTableProps) {
+export function AccountTable({
+  accounts,
+  actor,
+  onResetPassword,
+}: AccountTableProps) {
   const [pending, setPending] = useState<{
     account: AccountSummary;
     action: AccountLifecycleAction;
   } | null>(null);
-  const [resetAccount, setResetAccount] = useState<AccountSummary | null>(null);
+  const [pendingRoles, setPendingRoles] = useState<PendingRoles>({});
   const roles = useRolesQuery();
   const setRole = useSetAccountRole();
 
   return (
     <>
+      {roles.isError && (
+        <div className="border-border bg-muted mb-2 flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
+          <span>
+            Role changes are unavailable — the Role catalogue failed to load.
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void roles.refetch()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
       <Table containerClassName="max-h-[65vh] rounded-md border">
         <TableHeader>
           <TableRow>
@@ -86,8 +115,6 @@ export function AccountTable({ accounts, actor }: AccountTableProps) {
               actor,
               roles.data ?? [],
             );
-            const pendingRole =
-              setRole.isPending && setRole.variables?.userId === account.userId;
 
             return (
               <TableRow
@@ -107,7 +134,9 @@ export function AccountTable({ accounts, actor }: AccountTableProps) {
                 <TableCell>{account.role.name}</TableCell>
                 <TableCell>
                   {account.isActive ? (
-                    <Badge variant="default">{statusLabel(true)}</Badge>
+                    <Badge variant="default">
+                      {accountStateLabel(account)}
+                    </Badge>
                   ) : (
                     <Badge variant="outline">{statusLabel(false)}</Badge>
                   )}
@@ -117,36 +146,44 @@ export function AccountTable({ accounts, actor }: AccountTableProps) {
                   <div className="flex items-center justify-end gap-2">
                     {roleOptions.length > 0 ? (
                       <select
-                        value={account.role.roleId}
-                        onChange={(event) =>
-                          setRole.mutate({
-                            userId: account.userId,
-                            roleId: event.target.value,
-                          })
-                        }
-                        disabled={pendingRole}
+                        value={displayedRoleId(pendingRoles, account)}
+                        onChange={(event) => {
+                          const roleId = event.target.value;
+                          // L-3: show the Role the row is being moved to, and
+                          // key the pending state by Account so a second change
+                          // does not make the first row look idle.
+                          setPendingRoles((current) =>
+                            startRoleChange(current, account.userId, roleId),
+                          );
+                          setRole.mutate(
+                            { userId: account.userId, roleId },
+                            {
+                              onSettled: () =>
+                                setPendingRoles((current) =>
+                                  settleRoleChange(current, account.userId),
+                                ),
+                            },
+                          );
+                        }}
+                        disabled={roleChangePending(pendingRoles, account)}
                         aria-label={`Change Role for ${account.email}`}
                         className="border-border bg-muted h-8 rounded-md border px-2 text-sm"
                       >
-                        {/* The current Role first: it is what the row reads, and
-                            the picker must not pretend the Account moved. */}
-                        <option value={account.role.roleId}>
-                          {account.role.name}
-                        </option>
-                        {roleOptions
-                          .filter((role) => role.roleId !== account.role.roleId)
-                          .map((role) => (
-                            <option key={role.roleId} value={role.roleId}>
-                              {role.name}
-                            </option>
-                          ))}
+                        {/* The Role the row is on — or is being moved to while
+                            that write is pending — then every other Role it may
+                            take. */}
+                        {roleChoices(account, roleOptions).map((role) => (
+                          <option key={role.roleId} value={role.roleId}>
+                            {role.name}
+                          </option>
+                        ))}
                       </select>
                     ) : null}
                     {mayReset ? (
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => setResetAccount(account)}
+                        onClick={() => onResetPassword(account)}
                         aria-label={`Reset password for ${account.email}`}
                       >
                         Reset password
@@ -178,17 +215,16 @@ export function AccountTable({ accounts, actor }: AccountTableProps) {
       <AccountStatusDialog
         account={pending?.account ?? null}
         action={pending?.action ?? null}
+        current={
+          pending
+            ? (accounts.find((row) => row.userId === pending.account.userId) ??
+              null)
+            : null
+        }
+        actor={actor}
         onOpenChange={(open) => {
           if (!open) {
             setPending(null);
-          }
-        }}
-      />
-      <ResetPasswordDialog
-        account={resetAccount}
-        onOpenChange={(open) => {
-          if (!open) {
-            setResetAccount(null);
           }
         }}
       />

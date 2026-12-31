@@ -1,29 +1,32 @@
-import { useMemo } from "react";
 import { Pencil, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DetailRow, DetailSection } from "@/components/shared/DetailList";
+import { QueryError } from "@/components/shared/QueryError";
 import { Plate } from "@/components/shared/Plate";
-import { readOverviewCache } from "@/lib/overviewCache";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
-import { useRoutesQuery } from "../useRouteQueries";
+import { useOverviewQuery, useRoutesQuery } from "../useRouteQueries";
 
 /**
  * The focus plate (T2/T12) — a read-only peek at a route picked from the
  * map. The whole surface is the standard details UI; Edit route is the single
  * entry point and lives outside the scrolling details.
+ *
+ * P5: the stop count comes from the live overview query (which is warmed by the
+ * localStorage mirror), not from a one-time cache read — a route edited or
+ * re-saved while the plate was open used to keep the number it first saw.
  */
 export function FocusPlate({ routeId }: { routeId: string }) {
   const { readOnly } = useWorkspaceAccess();
   const setFocusedRouteId = usePlottingStore((s) => s.setFocusedRouteId);
   const routesQuery = useRoutesQuery();
+  const overviewQuery = useOverviewQuery();
   const route =
     routesQuery.data?.find((row) => row.route_id === routeId) ?? null;
-  const stopCount = useMemo(() => {
-    const row = readOverviewCache()?.find((r) => r.route_id === routeId);
-    return row?.stops.length ?? null;
-  }, [routeId]);
+  const stopCount =
+    overviewQuery.data?.find((row) => row.route_id === routeId)?.stops.length ??
+    null;
 
   return (
     <aside
@@ -65,10 +68,18 @@ export function FocusPlate({ routeId }: { routeId: string }) {
 
         <div className="overlay-scrollbar mt-3 -mr-3 min-h-0 flex-1 overflow-y-auto pr-3">
           <DetailSection className="mt-0 border-t-0 pt-0">
-            <DetailRow label="Stops">{stopCount ?? "—"}</DetailRow>
+            <DetailRow label="Stops">
+              {overviewQuery.isError ? "Unavailable" : (stopCount ?? "—")}
+            </DetailRow>
             <DetailRow label="Directions">
               {route?.direction_count ?? "—"}
             </DetailRow>
+            {overviewQuery.isError ? (
+              <QueryError
+                title="Could not load the route summary."
+                onRetry={() => void overviewQuery.refetch()}
+              />
+            ) : null}
           </DetailSection>
         </div>
 

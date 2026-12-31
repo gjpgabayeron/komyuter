@@ -63,35 +63,51 @@ export function writeOverviewOpacity(map: MapLibreMap, t: number): void {
   }
 }
 
-/** Single-flight guard: at most one fade-in timeline runs at a time. */
-let fadeTimelineRunning = false;
+/** Cancel handles of the fade-in timelines, keyed by the map they animate. */
+const fadeCancels = new WeakMap<MapLibreMap, () => void>();
 
-/** Runs the 0→1 fade-in on a fixed 25 ms setTimeout timeline (immune to rAF
- *  starvation). `onDone` fires on completion. The caller zeroes first via
+/** Stops the fade-in running on `map`, if any. A stale timeline that outlived
+ *  its mount would otherwise keep writing opacity (and leave the map latched). */
+export function cancelOverviewFadeIn(map: MapLibreMap): void {
+  fadeCancels.get(map)?.();
+  fadeCancels.delete(map);
+}
+
+/** Runs the 0→1 fade-in on a fixed 25 ms timer (immune to rAF starvation).
+ *  `onDone` fires on completion. The caller zeroes first via
  *  writeOverviewOpacity(map, 0) — so freshly created layers never paint a
- *  full-opacity frame. A no-op while another timeline is running. */
+ *  full-opacity frame. A newer call on the same map supersedes the running
+ *  timeline: the mount that owns the layers now must still see its fade.
+ *  Returns the handle that cancels this timeline. */
 export function animateOverviewFadeIn(
   map: MapLibreMap,
   onDone?: () => void,
-): void {
-  if (fadeTimelineRunning) return;
-  fadeTimelineRunning = true;
+): () => void {
+  cancelOverviewFadeIn(map);
+  let cancelled = false;
+  const cancel = () => {
+    cancelled = true;
+    if (fadeCancels.get(map) === cancel) fadeCancels.delete(map);
+  };
+  fadeCancels.set(map, cancel);
   writeOverviewOpacity(map, 0);
   const start = performance.now();
   const step = () => {
+    if (cancelled) return;
     const t = Math.max(
       0,
       Math.min(1, (performance.now() - start) / OVERVIEW_FADE_MS),
     );
     writeOverviewOpacity(map, t);
     if (t < 1) {
-      window.setTimeout(step, 25);
+      setTimeout(step, 25);
     } else {
-      fadeTimelineRunning = false;
+      cancel();
       onDone?.();
     }
   };
   step();
+  return cancel;
 }
 
 export interface OverviewRoute {

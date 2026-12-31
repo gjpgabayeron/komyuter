@@ -3,8 +3,11 @@ import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
 import {
   createDetourStore,
   type DetourTarget,
+  type DetourDraftSnapshot,
   type LoopSnapper,
 } from "@/features/detours/detourStore";
+import { detourDraftSignature } from "@/features/detours/target";
+import { projectPointOnPolyline } from "@/lib/coords";
 
 const BASE: GeoLineString = {
   type: "LineString",
@@ -218,23 +221,22 @@ describe("detour store — undo/redo (US4, FR-019)", () => {
     expect(get().canRedo()).toBe(false);
   });
 
-  it("tracks label edits step by step", () => {
+  it("coalesces a label edit into one step (D4)", () => {
     const store = openNewStore();
     const get = () => store.getState();
 
     get().setLabel("Detour 9");
     get().setLabel("Detour 8");
     expect(get().label).toBe("Detour 8");
-    get().undo();
-    expect(get().label).toBe("Detour 9");
+    expect(get().past).toHaveLength(1);
     get().undo();
     expect(get().label).toBe("Detour 3"); // the seeded default
     get().redo();
-    expect(get().label).toBe("Detour 9");
+    expect(get().label).toBe("Detour 8");
 
     // Identity writes never create history noise.
     const futureBefore = get().future.length;
-    get().setLabel("Detour 9");
+    get().setLabel("Detour 8");
     expect(get().future.length).toBe(futureBefore);
   });
 });
@@ -323,7 +325,7 @@ describe("detour store — sidebar visibility toggles (display-only)", () => {
 });
 
 describe("detour store — late-bound stops (target context still supplied)", () => {
-  it("binds stops into the target once they arrive, and only once", () => {
+  it("binds stops into the target once they arrive, and ignores an identical list", () => {
     const store = createDetourStore(stubSnap);
     store.getState().openNew({ ...TARGET, stops: [] });
     const get = () => store.getState();
@@ -332,9 +334,42 @@ describe("detour store — late-bound stops (target context still supplied)", ()
     get().setTargetStops(STOPS);
     expect(get().target?.stops).toHaveLength(3);
 
-    const replaced = [...STOPS.slice(0, 1)];
-    get().setTargetStops(replaced);
-    expect(get().target?.stops).toHaveLength(3); // already bound — ignored
+    const bound = get().target?.stops;
+    get().setTargetStops(STOPS.map((stop) => ({ ...stop })));
+    expect(get().target?.stops).toBe(bound);
+  });
+
+  it("replaces the stop list a restored target arrived with (L-25)", () => {
+    const store = createDetourStore(stubSnap);
+    // A saved detour restored from the server carries the stops it was built
+    // with; the Direction has since been edited.
+    store.getState().openEdit(
+      {
+        detour_id: "det-1",
+        direction_id: TARGET.directionId,
+        label: "Flood",
+        entry: { type: "Point", coordinates: [122.5, 10.7] },
+        exit: { type: "Point", coordinates: [122.51, 10.71] },
+        detour_polyline: { type: "LineString", coordinates: [] },
+        additional_distance_meters: 400,
+        commuter_instruction: "",
+        driver_instruction: null,
+        is_active: true,
+        detour_stops: [],
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+        created_by: { userId: "user-1", name: "Owner" },
+        updated_by: { userId: "user-1", name: "Owner" },
+      },
+      TARGET,
+    );
+    const get = () => store.getState();
+    const stale = STOPS.slice(0, 1);
+    get().setTargetStops(STOPS);
+    expect(get().target?.stops).toHaveLength(3);
+    get().setTargetStops(stale);
+    expect(get().target?.stops).toHaveLength(1);
+    expect(get().target?.stops[0]?.stop_id).toBe(STOPS[0]?.stop_id);
   });
 });
 
@@ -362,5 +397,318 @@ describe("detour store — draft persistence (US4, T031)", () => {
     expect(state.exit?.index).toBe(2);
     expect(state.detourStops).toHaveLength(1);
     expect(state.draftOffer).toBe(false);
+  });
+
+  it("restores the edited detour baseline so save takes the update path (H6)", async () => {
+    const store = openNewStore();
+    placeNodes(store);
+    await vi.waitFor(() => expect(store.getState().loop).not.toBeNull());
+    const draft = store.getState().serializeDraft();
+    expect(draft).not.toBeNull();
+    if (!draft) return;
+    draft.editDetourId = "det-1";
+    draft.editBaseline = {
+      detour_id: "det-1",
+      label: draft.label,
+    } as never;
+
+    const restored = createDetourStore(stubSnap);
+    restored.getState().restoreDraft(draft);
+
+    expect(restored.getState().editBaseline?.detour_id).toBe("det-1");
+    expect(restored.getState().editDetourId).toBe("det-1");
+  });
+});
+
+describe("detour store — M2d detour hardening (D3, D4, D6, D7)", () => {
+  it("coalesces a label burst into one undo step and clears touched at the opened state (D4)", () => {
+    const store = openNewStore();
+    const get = () => store.getState();
+    expect(get().label).toBe("Detour 3");
+
+    get().setLabel("Detour 3 A");
+    get().setLabel("Detour 3 AB");
+    get().setLabel("Detour 3 ABC");
+    expect(get().past).toHaveLength(1);
+
+    get().undo();
+    expect(get().label).toBe("Detour 3");
+    // Back at the composition the editor opened with: nothing to save.
+    expect(get().touched).toBe(false);
+  });
+
+  it("surfaces a deleted saved detour and can keep the work as a new one (D6)", () => {
+    const store = createDetourStore(stubSnap);
+    const get = () => store.getState();
+    get().openNew(TARGET);
+    placeNodes(store);
+    get().setDeleted(true);
+    expect(get().deleted).toBe(true);
+
+    get().keepAsNew();
+    expect(get().deleted).toBe(false);
+    expect(get().editDetourId).toBeNull();
+    expect(get().editBaseline).toBeNull();
+    expect(get().touched).toBe(true);
+    expect(get().detourStops).toHaveLength(1);
+  });
+
+  it("refuses a split point that is no longer on the base polyline (D7)", () => {
+    const store = openNewStore();
+    const get = () => store.getState();
+    store.setState({
+      entry: { coordinate: [122.7, 10.8], index: 0 } as never,
+      exit: { coordinate: MERGE, index: 2 } as never,
+      detourStops: [
+        {
+          id: "stop-a",
+          name: "Detour stop",
+          location: WAYPOINT,
+          type: "waiting_area",
+          is_guaranteed_service: false,
+          landmark_hint: null,
+          notes: null,
+        },
+      ],
+      loop: {
+        type: "LineString",
+        coordinates: [WAYPOINT, MERGE],
+      },
+      label: "Flood bypass",
+    });
+
+    const result = get().validateSave();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toMatch(/SPLIT node is no longer on the main route/i);
+  });
+
+  it("refuses a label another detour on the Direction already uses (D7)", () => {
+    const store = createDetourStore(stubSnap);
+    store
+      .getState()
+      .openNew({ ...TARGET, existingDetourLabels: ["Flood bypass"] });
+    const get = () => store.getState();
+    store.setState({
+      entry: { coordinate: SPLIT, index: 0 } as never,
+      exit: { coordinate: MERGE, index: 2 } as never,
+      detourStops: [
+        {
+          id: "stop-a",
+          name: "Detour stop",
+          location: WAYPOINT,
+          type: "waiting_area",
+          is_guaranteed_service: false,
+          landmark_hint: null,
+          notes: null,
+        },
+      ],
+      loop: { type: "LineString", coordinates: [SPLIT, WAYPOINT, MERGE] },
+      label: "Flood bypass",
+      commuterInstruction: "Take the bypass.",
+    });
+
+    const result = get().validateSave();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toMatch(/already uses that label/i);
+  });
+});
+
+describe("detour draft signature (D3)", () => {
+  const base = {
+    directionId: "dir-1",
+    editDetourId: null,
+    entry: null,
+    exit: null,
+    loop: null,
+    label: "Detour 3",
+    commuterInstruction: "",
+    driverInstruction: "",
+    isActive: true,
+    additionalDistanceMeters: null,
+    detourStops: [
+      {
+        id: "stop-a",
+        name: "Waiting area",
+        location: [122.5, 10.6] as const,
+        type: "waiting_area",
+        is_guaranteed_service: false,
+        landmark_hint: null,
+        notes: null,
+      },
+    ],
+  };
+
+  it("changes when a detour stop is renamed or annotated", () => {
+    const original = detourDraftSignature(base);
+    expect(
+      detourDraftSignature({
+        ...base,
+        detourStops: [{ ...base.detourStops[0]!, name: "Corner" }],
+      }),
+    ).not.toBe(original);
+    expect(
+      detourDraftSignature({
+        ...base,
+        detourStops: [{ ...base.detourStops[0]!, notes: "Under the tree" }],
+      }),
+    ).not.toBe(original);
+  });
+
+  it("does not change for a render-only difference", () => {
+    expect(detourDraftSignature(base)).toBe(detourDraftSignature({ ...base }));
+  });
+});
+
+describe("detour store — M2d re-audit (RA-19, RA-31)", () => {
+  it("frees the deleted detour's own label when the work is kept as new (RA-19)", () => {
+    const store = createDetourStore(stubSnap);
+    store
+      .getState()
+      .openNew({ ...TARGET, existingDetourLabels: ["Flood bypass"] });
+    const get = () => store.getState();
+    get().setDeleted(true);
+    store.setState({
+      editDetourId: "det-1",
+      editBaseline: {
+        detour_id: "det-1",
+        label: "Flood bypass",
+      } as never,
+      label: "Flood bypass",
+    });
+
+    get().keepAsNew();
+
+    expect(get().target?.existingDetourLabels).toEqual([]);
+    expect(get().detourStops).toHaveLength(0);
+  });
+
+  it("coalesces a typed detour-stop text into one undo step (RA-31)", () => {
+    const store = openNewStore();
+    const get = () => store.getState();
+    placeNodes(store);
+    const stopId = get().detourStops[0]!.id;
+    const before = get().past.length;
+
+    get().updateDetourStop(stopId, { name: "Corner" });
+    get().updateDetourStop(stopId, { name: "Corner Store" });
+    get().updateDetourStop(stopId, { name: "Corner Store A" });
+
+    expect(get().past).toHaveLength(before + 1);
+  });
+
+  it("starts a fresh text history after opening another detour (M13)", () => {
+    const store = openNewStore();
+    const get = () => store.getState();
+    get().setLabel("First session");
+    get().openNew({ ...TARGET, existingDetourCount: 1 });
+    get().setLabel("Second session");
+
+    expect(get().past).toHaveLength(1);
+  });
+
+  it("gives two new detours distinct session identities (R4)", () => {
+    const store = openNewStore();
+    const first = store.getState().draftSessionId;
+    store.getState().openNew({ ...TARGET, existingDetourCount: 1 });
+    const second = store.getState().draftSessionId;
+
+    expect(first).toBeGreaterThan(0);
+    expect(second).toBeGreaterThan(first);
+  });
+});
+
+describe("restoring a detour draft onto a moved route (L-14)", () => {
+  // The same corridor, re-drawn: the draft was composed against BASE, the
+  // editor is now open on this path.
+  const MOVED: GeoLineString = {
+    type: "LineString",
+    coordinates: [
+      [122.5, 10.6],
+      [122.515, 10.615],
+      [122.52, 10.62],
+    ],
+  };
+  const movedTarget: DetourTarget = { ...TARGET, basePolyline: MOVED };
+
+  function draft() {
+    return {
+      target: TARGET,
+      mode: "waypoint" as const,
+      // Indices that only make sense on BASE; a restore must not trust them.
+      entry: {
+        coordinate: [122.5, 10.6] as CoordinatePair,
+        index: 7,
+        fraction: 0.9,
+        distanceMeters: 12,
+      },
+      exit: {
+        coordinate: [122.52, 10.62] as CoordinatePair,
+        index: 9,
+        fraction: 0.1,
+        distanceMeters: 8,
+      },
+      detourStops: [],
+      loop: {
+        type: "LineString",
+        coordinates: [
+          [122.5, 10.6],
+          [122.52, 10.62],
+        ],
+      } as GeoLineString,
+      label: "Bridge closed",
+      commuterInstruction: "Take the footbridge",
+      driverInstruction: "Turn right at the plaza",
+      isActive: true,
+      additionalDistanceMeters: 420,
+      editDetourId: null,
+      editBaseline: null,
+      baselineDetourCount: 2,
+    } as DetourDraftSnapshot;
+  }
+
+  it("projects the restored nodes onto the route the editor is open on", () => {
+    const store = createDetourStore(stubSnap);
+    store.getState().openNew(movedTarget);
+    store.getState().restoreDraft(draft());
+
+    const state = store.getState();
+    expect(state.target?.basePolyline).toEqual(MOVED);
+    expect(state.entry).toEqual(
+      projectPointOnPolyline([122.5, 10.6], MOVED.coordinates, 5000),
+    );
+    expect(state.exit).toEqual(
+      projectPointOnPolyline([122.52, 10.62], MOVED.coordinates, 5000),
+    );
+    expect(state.entry?.index).not.toBe(7);
+    expect(state.exit?.index).not.toBe(9);
+    expect(state.mode).toBe("waypoint");
+    expect(state.touched).toBe(true);
+    expect(state.label).toBe("Bridge closed");
+  });
+
+  it("drops a node the new path no longer reaches and returns to its phase", async () => {
+    const store = createDetourStore(stubSnap);
+    store.getState().openNew(movedTarget);
+    const gone = draft();
+    // A split left behind when the route was re-drawn 50 km away.
+    gone.entry = {
+      coordinate: [121.0, 14.0] as CoordinatePair,
+      index: 0,
+      fraction: 0,
+      distanceMeters: 0,
+    };
+    store.getState().restoreDraft(gone);
+
+    const state = store.getState();
+    expect(state.entry).toBeNull();
+    expect(state.exit).not.toBeNull();
+    expect(state.mode).toBe("entry");
+    expect(state.loop).toBeNull();
+    expect(state.additionalDistanceMeters).toBeNull();
+    await Promise.resolve();
+    // The dropped node is never snapped into a loop on its own.
+    expect(store.getState().loop).toBeNull();
   });
 });

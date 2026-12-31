@@ -16,7 +16,7 @@ import { REVEAL_DURATION_MS } from "../workspace/motion";
 const EMPTY_VALID_COPY = "Nothing in this area. Move the map and search again.";
 
 const UNAVAILABLE_COPY: Record<
-  Exclude<PoiSearchStatus, "out_of_area" | null>,
+  Exclude<PoiSearchStatus, "out_of_area" | "no_results" | null>,
   string
 > = {
   no_token:
@@ -56,6 +56,15 @@ function panelStateOf(s: SearchSnapshot) {
     candidateCount: s.candidates.length,
     status: s.status,
   });
+}
+
+/** The reason a search came back empty, or a general line for an unknown one. */
+function unavailableCopy(status: PoiSearchStatus): string {
+  if (status === null) return "Search is unavailable right now.";
+  const copy = UNAVAILABLE_COPY[
+    status as Exclude<PoiSearchStatus, "out_of_area" | "no_results" | null>
+  ] as string | undefined;
+  return copy ?? "Search is unavailable right now.";
 }
 
 /**
@@ -103,9 +112,16 @@ export function SearchResultsPanel() {
   // snapshot instead: that answer never had a plate to animate.
   const snapshotRef = useRef<SearchSnapshot | null>(null);
   const [, setTransitionTick] = useState(0);
-  if (liveState !== "absent") snapshotRef.current = live;
+  // Only a live session may update the snapshot. A late answer that lands
+  // after the session ended must not resurrect the plate. L-4: this is written
+  // after the commit, not during render — a render that React interrupts never
+  // reaches the screen, and its snapshot would replay a skeleton the operator
+  // never saw for an answer that had already arrived.
+  useEffect(() => {
+    if (searchActive && liveState !== "absent") snapshotRef.current = live;
+  });
   const closing = !searchActive && snapshotRef.current !== null;
-  const view = closing && liveState === "absent" ? snapshotRef.current! : live;
+  const view = closing ? snapshotRef.current! : live;
   const state = panelStateOf(view);
 
   useEffect(() => {
@@ -126,16 +142,22 @@ export function SearchResultsPanel() {
 
   /** Highlights the row's pin — no camera request. */
   const previewOn = (hit: GeocodeHit) => {
+    // P3: a closing plate is animating out, not accepting input. Without this
+    // the rows stayed clickable for REVEAL_DURATION_MS and a click could select
+    // a place after the session had already ended.
+    if (!searchActive) return;
     setPoiHoverId(hit.id);
   };
 
   /** Drops the highlight — and still no camera request. */
   const previewOff = () => {
+    if (!searchActive) return;
     setPoiHoverId(null);
   };
 
   /** Marks the place, flies to it and opens its popup — the surface that can add a stop. */
   const select = (hit: GeocodeHit) => {
+    if (!searchActive) return;
     setPoi(hit.location, hit.name);
     requestPoiFocus({ kind: "point", location: hit.location });
     setPoiSelection(hit);
@@ -150,6 +172,10 @@ export function SearchResultsPanel() {
     rowRefs.current[clamped]?.focus();
   };
 
+  // Once a session is over and its slide-out has finished, the plate is gone —
+  // whatever a late answer may have published to the store.
+  if (!searchActive && snapshotRef.current === null) return null;
+
   // A confident single hit is shown by the map marker and its popup; the plate
   // is deliberately absent (frame spec, five states).
   if (state === "absent") return null;
@@ -162,7 +188,11 @@ export function SearchResultsPanel() {
     <aside
       aria-label="Search results"
       aria-busy={state === "loading"}
-      className="flex h-full min-h-0 w-full flex-col overflow-hidden"
+      className={cn(
+        "flex h-full min-h-0 w-full flex-col overflow-hidden",
+        closing && "pointer-events-none",
+      )}
+      aria-hidden={closing || undefined}
     >
       <Plate
         padded="md"
@@ -283,9 +313,10 @@ export function SearchResultsPanel() {
           </p>
         ) : (
           view.status !== null &&
-          view.status !== "out_of_area" && (
+          view.status !== "out_of_area" &&
+          view.status !== "no_results" && (
             <p className="text-muted-foreground mt-2 px-1 text-xs">
-              {UNAVAILABLE_COPY[view.status]}
+              {unavailableCopy(view.status)}
             </p>
           )
         )}

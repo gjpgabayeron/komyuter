@@ -325,6 +325,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
         exit: POINT_B,
         detour_polyline: POLYLINE,
         commuter_instruction: "Follow the detour",
+        base_version: 1,
       },
     });
     expect(bad.statusCode).toBe(422);
@@ -366,6 +367,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
         detour_polyline: diversionLoop,
         additional_distance_meters: 400,
         commuter_instruction: "Take the diversion",
+        base_version: 1,
       },
     });
     expect(ok.statusCode).toBe(201);
@@ -377,7 +379,10 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
       method: "PUT",
       url: `/api/admin/detours/${ok.json().data.detour_id}`,
       headers: auth(),
-      payload: { label: "Renamed Detour" },
+      payload: {
+        label: "Renamed Detour",
+        base_version: ok.json().data.direction_version,
+      },
     });
     expect(renamed.statusCode).toBe(200);
     expect(renamed.json().data.label).toBe("Renamed Detour");
@@ -397,6 +402,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
             [122.52, 10.62],
           ],
         },
+        base_version: renamed.json().data.direction_version,
       },
     });
     expect(drifting.statusCode).toBe(422);
@@ -436,6 +442,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
           ],
         },
         commuter_instruction: "Follow the detour",
+        base_version: 1,
       },
     });
     expect(bad.statusCode).toBe(422);
@@ -479,6 +486,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
           ],
         },
         commuter_instruction: "Follow the detour",
+        base_version: 1,
       },
     });
     expect(bad.statusCode).toBe(422);
@@ -522,6 +530,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
           ],
         },
         commuter_instruction: "Follow the detour",
+        base_version: 1,
       },
     });
     expect(bad.statusCode).toBe(422);
@@ -566,6 +575,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
         },
         additional_distance_meters: -1,
         commuter_instruction: "Follow the detour",
+        base_version: 1,
       },
     });
     expect(bad.statusCode).toBe(422);
@@ -599,6 +609,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
         ],
       },
       commuter_instruction: "Follow the detour",
+      base_version: 1,
     };
     const first = await app.inject({
       method: "POST",
@@ -611,7 +622,11 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
       method: "POST",
       url: `/api/admin/directions/${directionId}/detours`,
       headers: auth(),
-      payload: { label: "Duplicate", ...base },
+      payload: {
+        label: "Duplicate",
+        ...base,
+        base_version: first.json().data.direction_version,
+      },
     });
     expect(second.statusCode).toBe(422);
     expect(second.json().error.code).toBe("VALIDATION_ERROR");
@@ -649,6 +664,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
         ],
       },
       commuter_instruction: "Follow the detour",
+      base_version: 1,
     };
 
     const createdDetour = await app.inject({
@@ -662,7 +678,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
 
     const removed = await app.inject({
       method: "DELETE",
-      url: `/api/admin/detours/${detourId}`,
+      url: `/api/admin/detours/${detourId}?base_version=${createdDetour.json().data.direction_version}`,
       headers: auth(),
     });
     expect(removed.statusCode).toBe(200);
@@ -677,7 +693,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
     expect(listed.json().data).toHaveLength(0);
     const again = await app.inject({
       method: "DELETE",
-      url: `/api/admin/detours/${detourId}`,
+      url: `/api/admin/detours/${detourId}?base_version=${removed.json().data.direction_version}`,
       headers: auth(),
     });
     expect(again.statusCode).toBe(404);
@@ -687,7 +703,11 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
       method: "POST",
       url: `/api/admin/directions/${directionId}/detours`,
       headers: auth(),
-      payload: { ...payload, label: "Doomed Detour" },
+      payload: {
+        ...payload,
+        label: "Doomed Detour",
+        base_version: removed.json().data.direction_version,
+      },
     });
     expect(relabeled.statusCode).toBe(201);
   });
@@ -743,6 +763,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
         additional_distance_meters: 250,
         commuter_instruction: "Follow the detour",
         detour_stops,
+        base_version: 1,
       },
     });
     expect(ok.statusCode).toBe(201);
@@ -779,6 +800,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
             location: { type: "Point", coordinates: [122.505, 10.605] },
           },
         ],
+        base_version: ok.json().data.direction_version,
       },
     });
     expect(replaced.statusCode).toBe(200);
@@ -791,7 +813,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
     // DELETE cascades the detour's stops.
     const removed = await app.inject({
       method: "DELETE",
-      url: `/api/admin/detours/${ok.json().data.detour_id}`,
+      url: `/api/admin/detours/${ok.json().data.detour_id}?base_version=${replaced.json().data.direction_version}`,
       headers: auth(),
     });
     expect(removed.statusCode).toBe(200);
@@ -831,6 +853,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
         from_coord_index: 0,
         to_coord_index: 99,
         kind: "no_loading",
+        base_version: 1,
       },
     });
     expect(bad.statusCode).toBe(422);
@@ -864,6 +887,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
         from_coord_index: 0,
         to_coord_index: 2,
         kind: "no_loading",
+        base_version: 1,
       },
     });
     expect(restriction.statusCode).toBe(201);
@@ -876,7 +900,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
       payload: {
         label: "Outbound",
         base_polyline: SHORT_POLYLINE,
-        base_version: 1,
+        base_version: restriction.json().data.direction_version,
         stops: [
           {
             name: "Start",
@@ -898,7 +922,11 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
       method: "PUT",
       url: `/api/admin/restrictions/${restrictionId}`,
       headers: auth(),
-      payload: { from_coord_index: 0, to_coord_index: 1 },
+      payload: {
+        from_coord_index: 0,
+        to_coord_index: 1,
+        base_version: savedBody.version,
+      },
     });
     expect(reRange.statusCode).toBe(200);
 
@@ -909,7 +937,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
       payload: {
         label: "Outbound",
         base_polyline: SHORT_POLYLINE,
-        base_version: savedBody.version,
+        base_version: reRange.json().data.direction_version,
         stops: [
           {
             name: "Start",
@@ -952,6 +980,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
         from_coord_index: 0,
         to_coord_index: 2,
         kind: "no_unloading",
+        base_version: 1,
       },
     });
 
@@ -962,7 +991,7 @@ describe("CRUD reflection and validation (SC-002/SC-003)", () => {
       payload: {
         label: "Outbound",
         base_polyline: MOVED_POLYLINE,
-        base_version: 1,
+        base_version: 2,
         stops: [
           {
             name: "Start",
@@ -1058,6 +1087,75 @@ describe("fare configuration lifecycle guards (feature 006)", () => {
     };
   }
 
+  it("refuses assigning or activating onto a deactivated fare config (RA-15)", async () => {
+    const { fare_config_id } = await createFareConfig("Refused Assign", {
+      is_default: false,
+    });
+    // Deactivating is legal: no *active* route references it yet.
+    const off = await app.inject({
+      method: "DELETE",
+      url: `/api/admin/fare-configs/${fare_config_id}`,
+      headers: auth(),
+    });
+    expect(off.statusCode).toBe(200);
+
+    const assign = await app.inject({
+      method: "POST",
+      url: "/api/admin/routes",
+      headers: auth(),
+      payload: {
+        route_id: uniqueRouteId("assign-inactive"),
+        name: "Assign inactive",
+        short_name: "AI",
+        fare_config_id,
+      },
+    });
+    expect(assign.statusCode).toBe(422);
+    expect(assign.json().error.code).toBe("VALIDATION_ERROR");
+    expect(assign.json().error.message).toMatch(/deactivated/i);
+
+    // A draft created while the config was live cannot be taken live once the
+    // config has been deactivated underneath it.
+    const live = await createFareConfig("Activated Later", {
+      is_default: false,
+    });
+    const routeId = uniqueRouteId("activate-later");
+    const draft = await createRoute(routeId, live.fare_config_id, false);
+    const deactivate = await app.inject({
+      method: "DELETE",
+      url: `/api/admin/fare-configs/${live.fare_config_id}`,
+      headers: auth(),
+    });
+    expect(deactivate.statusCode).toBe(200);
+
+    const activate = await app.inject({
+      method: "PUT",
+      url: `/api/admin/routes/${routeId}`,
+      headers: auth(),
+      payload: { is_active: true, base_version: 1 },
+    });
+    expect(activate.statusCode).toBe(422);
+    expect(activate.json().error.message).toMatch(/deactivated/i);
+    expect(draft.is_active).toBe(false);
+  });
+
+  it("reports an unknown fare config as validation, not a 500 (RA-28)", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/admin/routes",
+      headers: auth(),
+      payload: {
+        route_id: uniqueRouteId("unknown-fare"),
+        name: "Unknown fare",
+        short_name: "UF",
+        fare_config_id: "fare-does-not-exist",
+      },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    expect(res.json().error.message).toMatch(/does not exist/i);
+  });
+
   it("rejects deactivating a fare config referenced by an active route with 409", async () => {
     const { fare_config_id } = await createFareConfig("Guard Active Ref");
     const routeId = uniqueRouteId("ref-active");
@@ -1073,6 +1171,42 @@ describe("fare configuration lifecycle guards (feature 006)", () => {
 
     const read = await getFareConfig(fare_config_id);
     expect(read.is_active).toBe(true);
+  });
+
+  it("rejects deactivating a fare config referenced by an active route via PUT with 409", async () => {
+    const { fare_config_id } = await createFareConfig("Guard Put Active Ref");
+    const routeId = uniqueRouteId("put-ref-active");
+    await createRoute(routeId, fare_config_id);
+
+    const res = await app.inject({
+      method: "PUT",
+      url: `/api/admin/fare-configs/${fare_config_id}`,
+      headers: auth(),
+      payload: { is_active: false },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("CONFLICT");
+
+    const read = await getFareConfig(fare_config_id);
+    expect(read.is_active).toBe(true);
+  });
+
+  it("allows deactivating a fare config referenced only by an inactive route via PUT", async () => {
+    const { fare_config_id } = await createFareConfig("Guard Put Inactive Ref");
+    const routeId = uniqueRouteId("put-ref-inactive");
+    await createRoute(routeId, fare_config_id, false);
+
+    const res = await app.inject({
+      method: "PUT",
+      url: `/api/admin/fare-configs/${fare_config_id}`,
+      headers: auth(),
+      payload: { is_active: false },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.is_active).toBe(false);
+
+    const read = await getFareConfig(fare_config_id);
+    expect(read.is_active).toBe(false);
   });
 
   it("allows deactivating a fare config referenced only by an inactive route", async () => {

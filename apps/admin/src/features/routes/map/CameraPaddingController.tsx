@@ -8,6 +8,7 @@ import {
   REVEAL_DURATION_MS,
   revealEasing,
 } from "@/features/routes/workspace/motion";
+import { scheduleCameraMove } from "@/lib/cameraQueue";
 
 /** True when the user asked the OS to reduce motion. */
 function prefersReducedMotion(): boolean {
@@ -49,10 +50,13 @@ export function CameraPaddingController({
     if (!map) return;
 
     // The first layout establishes the padding without a visible animation:
-    // there is no previous region to travel from.
+    // there is no previous region to travel from. It still goes through the
+    // queue so a fit requested in the same commit can win (P4).
     if (appliedRef.current === null) {
       appliedRef.current = padding;
-      map.setPadding(padding);
+      scheduleCameraMove("padding", () => {
+        map.setPadding(padding);
+      });
       return;
     }
 
@@ -77,14 +81,16 @@ export function CameraPaddingController({
         return;
       }
       if (prefersReducedMotion()) {
-        map.setPadding(target);
+        scheduleCameraMove("padding", () => map.setPadding(target));
         return;
       }
-      map.easeTo({
-        padding: target,
-        duration: REVEAL_DURATION_MS,
-        easing: revealEasing,
-      });
+      scheduleCameraMove("padding", () =>
+        map.easeTo({
+          padding: target,
+          duration: REVEAL_DURATION_MS,
+          easing: revealEasing,
+        }),
+      );
     };
 
     apply();

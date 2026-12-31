@@ -2,38 +2,43 @@
 
 Fastify v5 API for the Komyuter admin dashboard. It manages the transit data
 model (routes, directions, stops, detours, restrictions, fare configurations)
-against the local Supabase stack (Postgres + PostGIS + Auth), and exports the
-complete plotted dataset as a single JSON file for the Collaboratory
-validation script.
+against Postgres + PostGIS, and exports the complete plotted dataset as a
+single JSON file for the Collaboratory validation script.
 
 ## Prerequisites
 
-- Node.js 22 LTS, pnpm 8.15.6, Docker (Docker Desktop running).
-- Supabase CLI installed and available as `supabase` (or invoke the global
-  `supabase.js` directly on Windows).
+- Node.js 22 LTS, pnpm 12.11.2 (the pin in the root `package.json`), Docker (Docker Desktop running).
 
 ## Setup
 
 ```sh
-# 1. Start the local Supabase stack (Postgres + PostGIS + Auth), applying
-#    migrations in supabase/migrations/ and supabase/seed.sql on first start.
-supabase start
-
-# 2. Create your .env from the template (fills in the credentials printed by
-#    `supabase status`).
+# 1. Create your .env from the template.
 cp apps/server/.env.example apps/server/.env
-#    DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ADMIN_EMAIL, ADMIN_PASSWORD, PORT
 
-# 3. Install workspace dependencies.
+# 2. Install workspace dependencies.
 pnpm install
+
+# 3. Build the local database from scratch: compose Postgres (port 54322),
+#    the full migration chain in db/migrations/ via the shared runner,
+#    and the seeded dev admin + default fare configuration.
+pnpm --filter server db:reset
 
 # 4. Run the server (starts Fastify on http://localhost:3000).
 pnpm --filter server dev
 ```
 
-On first start, `supabase/seed.sql` provisions the single admin account and the
-default fare configuration (FR-015/FR-016). Reset to a clean state anytime:
-`supabase db reset`.
+`db:reset` destroys only the local compose volume (`docker compose down -v`)
+then migrates and seeds; it refuses non-loopback `DATABASE_URL`s, so it can
+never touch a hosted database. Day-to-day: `db:migrate` applies pending
+migrations, `db:seed` re-provisions the dev admin and default fare
+configuration idempotently, `db:up`/`db:down` manage the compose service.
+
+The seed provisions the single admin account — as the Super Admin, holding
+the Administrator Role — and the default fare configuration (FR-015/FR-016),
+created through the Better Auth API locally. Better Auth is the server's
+only authentication (ADR-0035): sign in locally against the seeded compose
+identity with the credentials above — no provider switch, no hosted stack.
+The integration suite runs the same Better Auth against its test database.
 
 ## Authenticating as admin
 
@@ -41,7 +46,7 @@ Sign in with the seeded admin credentials (from your `.env`) to obtain an
 access token:
 
 ```sh
-# POST {SUPABASE_URL}/auth/v1/token?grant_type=password
+# POST http://localhost:3000/api/auth/login
 #   body: { "email": "<ADMIN_EMAIL>", "password": "<ADMIN_PASSWORD>" }
 # → { "access_token": "..." }
 export TOKEN="..."   # send as: Authorization: Bearer $TOKEN
@@ -81,8 +86,9 @@ pnpm --filter server typecheck   # tsc --noEmit
 pnpm --filter server test        # vitest run (unit + integration)
 ```
 
-The integration suite requires the local Supabase stack to be running and
-`apps/server/.env` to be present (the tests build the real app against
-`DATABASE_URL`/`SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`).
+The integration suite runs against the local compose Postgres (`db:reset`
+first, so the maintenance database exists) with `apps/server/.env` present
+(the tests build the real app against `DATABASE_URL` and Better Auth); it
+recreates its own `komyuter_test` database from `db/migrations/`.
 
 Full validation scenarios live in `specs/001-local-supabase-backend/quickstart.md`.

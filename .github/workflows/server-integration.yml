@@ -1,0 +1,88 @@
+name: Server integration
+
+# M2d (WP0c): the server's integration half needs a live Postgres, so it
+# cannot join the always-on `ci.yml` check job without making every docs-only
+# pull request boot a database. A separate workflow with `paths` keeps that
+# cost on the changes that can actually break the server or its schema: the
+# server itself, the shared package it imports, the migrations, the deploy
+# tooling, and the lockfile.
+#
+# PR-B/PR-C (ADR-0035): the harness runs against a service Postgres and
+# recreates its own `komyuter_test` database from `db/migrations/` (Better
+# Auth in-process — no Supabase CLI, no local stack). Adding `Server integration`
+# to the branch protection for `dev` and `main` is a repository setting, not
+# a workflow one.
+on:
+  push:
+    paths:
+      - "apps/server/**"
+      - "packages/shared/**"
+      - "db/**"
+      - "deploy/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/server-integration.yml"
+  pull_request:
+    paths:
+      - "apps/server/**"
+      - "packages/shared/**"
+      - "db/**"
+      - "deploy/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/server-integration.yml"
+
+concurrency:
+  group: server-integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: ghcr.io/railwayapp-templates/postgres-ssl:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 54322:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The harness reads the ordinary server env: the service Postgres on
+      # loopback (DATABASE_URL) and Better Auth — the server's only auth
+      # since PR-C; the harness builds its apps with the same secret.
+      # ALLOW_DEV_CREDENTIAL=true matches apps/server/.env: the login suite
+      # exercises both sides of that gate with envWith().
+      - name: Export the test environment
+        run: |
+          {
+            echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+            echo "BETTER_AUTH_SECRET=ci-only-secret-not-for-production-0123456789"
+            echo "BETTER_AUTH_URL=http://127.0.0.1:3000"
+            echo "ADMIN_EMAIL=admin@komyuter.ph"
+            echo "ADMIN_PASSWORD=komyuter-admin-dev"
+            echo "ALLOW_DEV_CREDENTIAL=true"
+          } >> "$GITHUB_ENV"
+
+      # The suite recreates its own `komyuter_test` database from the migrations,
+      # snapshots the seeded baseline, and drops the test database afterwards.
+      # It must not run files in parallel (vitest.config.ts fileParallelism=false).
+      - name: Test (server)
+        run: pnpm --filter server test

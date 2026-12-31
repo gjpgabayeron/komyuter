@@ -1,4 +1,4 @@
-import { useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { AuthForm } from "@/components/auth/AuthForm";
 import type { LoginFormData } from "@/components/auth/AuthForm";
@@ -18,12 +18,19 @@ import { useOnline } from "@/lib/useOnline";
 export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { signIn } = useAuth();
+  const { signIn, status } = useAuth();
   const online = useOnline();
 
   const returnTo = getReturnPath(location.state);
   const sessionExpired = getSessionExpired(location.state);
   const accessRevoked = getAccessRevoked(location.state);
+
+  // The login screen is terminal for an authenticated Account (S4): reaching
+  // it with a live session sends the Account back rather than offering a second
+  // identity on top of the first.
+  if (status === "authenticated") {
+    return <Navigate to={returnTo} replace />;
+  }
 
   const handleSubmit = async ({ email, password }: LoginFormData) => {
     await signIn(email, password);

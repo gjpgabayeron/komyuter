@@ -45,8 +45,11 @@ export const updateRouteSchema = createRouteSchema.partial().extend({
 });
 
 /** A detour stop input — same shape as a base stop input, scoped to its
- *  detour by the detour's own save (order comes from the array position). */
+ *  detour by the detour's own save (order comes from the array position).
+ *  `detour_stop_id` is the row the replace keeps, so its creator attribution
+ *  survives a re-save (D1). An unknown id is treated as a new stop. */
 export const detourStopSchema = z.object({
+  detour_stop_id: z.string().min(1).optional(),
   name: z.string().min(1),
   location: geoPointSchema,
   type: stopTypeSchema.optional(),
@@ -128,6 +131,10 @@ export const createDetourSchema = z.object({
   commuter_instruction: z.string().min(1),
   driver_instruction: z.string().nullable().optional(),
   detour_stops: z.array(detourStopSchema).optional(),
+  /** The Direction Version this write is based on (ADR-0020 §M2d). Optional
+   *  in the schema so body validation cannot outrank the Permission check;
+   *  the handler refuses a write without it. */
+  base_version: z.number().int().min(1).optional(),
 });
 
 export const updateDetourSchema = createDetourSchema.partial().extend({
@@ -140,6 +147,9 @@ export const createRestrictionSchema = z.object({
   kind: restrictionKindSchema,
   detour_id: z.string().nullable().optional(),
   note: z.string().nullable().optional(),
+  /** The Direction Version this write is based on (ADR-0020 §M2d). Optional
+   *  in the schema; the handler refuses a write without it. */
+  base_version: z.number().int().min(1).optional(),
 });
 
 export const updateRestrictionSchema = createRestrictionSchema

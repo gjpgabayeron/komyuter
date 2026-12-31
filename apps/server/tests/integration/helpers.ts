@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { Pool } from "pg";
 import { buildApp } from "../../src/api/app";
 import { createDb, type Db } from "../../src/config/db";
@@ -11,7 +10,12 @@ import {
   type AdminCredentials,
   type Env,
 } from "../../src/config/env";
-import { createSupabaseAdmin } from "../../src/config/supabase";
+import {
+  createBetterAuth,
+  createBetterAuthService,
+  extractToken,
+  type AuthService,
+} from "../../src/config/auth";
 import { assertLocalDatabaseUrl } from "../helpers/local-db-guard";
 
 if (existsSync(".env")) {
@@ -20,8 +24,33 @@ if (existsSync(".env")) {
 
 const env = loadEnv();
 
-// The suite signs in as the admin `supabase/seed.sql` seeds and mirrors that
-// identity into the test database, so IT needs the credential pair even though the
+const TEST_AUTH_SECRET =
+  env.BETTER_AUTH_SECRET ?? "test-only-secret-value-0123456789abcdef";
+
+let cachedTestAuth: AuthService | null = null;
+let cachedTestBetterAuth: ReturnType<typeof createBetterAuth> | null = null;
+
+/** In-process Better Auth service bound to the test DB (replaces the old
+ *  GoTrue-backed `createTestSupabase`). Singleton: one pool for the run. */
+export function createTestAuth(): AuthService {
+  cachedTestAuth ??= createBetterAuthService(createTestDb(), {
+    secret: TEST_AUTH_SECRET,
+    baseURL: "http://127.0.0.1:3000",
+  });
+  return cachedTestAuth;
+}
+
+/** Raw Better Auth instance for tests that drive the auth API directly. */
+export function createTestBetterAuth(): ReturnType<typeof createBetterAuth> {
+  cachedTestBetterAuth ??= createBetterAuth(createTestDb(), {
+    secret: TEST_AUTH_SECRET,
+    baseURL: "http://127.0.0.1:3000",
+  });
+  return cachedTestBetterAuth;
+}
+
+// The suite signs in as the admin seeded into the test database, so IT
+// needs the credential pair even though the
 // server does not (ADR-0022 §9). Required once, here: the call sites that expect
 // `testEnv().ADMIN_EMAIL` to be a string keep their type, and a missing value fails
 // loudly instead of surfacing as an unexplained wrong-password denial.
@@ -57,23 +86,22 @@ export function createTestPool(): Pool {
   return new Pool({ connectionString: testDatabaseUrl() });
 }
 
-/** The dev database's pool — only for entities the auth service owns (its
- *  users live in the MAIN database even though the CRUD data does not). */
+/** The dev database's pool — maintenance only (drop/create the test database
+ *  from a connection that is not the test DB itself). Auth identities now
+ *  live in the test DB with everything else (ADR-0035), so no test data is
+ *  read from or written to the main database any more. */
 export function createDevPool(): Pool {
-  // sweepMainDatabaseStrays/restoreBaselineState DELETE rows (auth users) on
-  // this host, so it carries the same guard as the test database.
+  // Still destructive-capable, so it carries the same guard as the test DB.
   assertLocalDatabaseUrl(env.DATABASE_URL, "createDevPool");
   return new Pool({ connectionString: env.DATABASE_URL });
-}
-
-export function createTestSupabase(): SupabaseClient {
-  return createSupabaseAdmin(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
 }
 
 export function buildTestApp(envOverride?: Env): FastifyInstance {
   return buildApp({
     db: createTestDb(),
-    supabase: createTestSupabase(),
+    auth: createTestAuth(),
+    // The harness always drives the Better Auth provider; force it AFTER any
+    // override so a defaulted `supabase` in the override cannot clobber it.
     env: envOverride ?? env,
   });
 }
@@ -93,34 +121,29 @@ export async function createTestAdmin(
   prefix = "admin",
   roleId = "administrator",
 ): Promise<{ email: string; password: string; userId: string }> {
-  const supabase = createTestSupabase();
+  const ba = createTestBetterAuth();
   const email = `${prefix}-${randomUUID()}@komyuter.test`;
   const password = "test-admin-password-1";
-  const { data, error } = await supabase.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-    user_metadata: { full_name: "Test Admin" },
+  const created = await ba.api.signUpEmail({
+    body: { name: "Test Admin", email, password },
   });
-  if (error || !data.user) {
-    throw error ?? new Error("createUser returned no user");
-  }
+  const userId = (created.user ?? created).id;
   const pool = createTestPool();
   try {
-    // The test DB needs the stub auth.users row for the FK before the
-    // admin_users insert (the REAL auth user lives in the main database).
-    await pool.query(
-      "insert into auth.users (id, email) values ($1, $2) on conflict do nothing",
-      [data.user.id, email],
-    );
+    // Better Auth's BA-level admin role (no BA handler is mounted; the app's
+    // own Role/Permission checks still govern every route).
+    await pool.query('update "user" set role = $1 where id = $2', [
+      "admin",
+      userId,
+    ]);
     await pool.query(
       "insert into admin_users (user_id, role_id) values ($1, $2)",
-      [data.user.id, roleId],
+      [userId, roleId],
     );
   } finally {
     await pool.end();
   }
-  return { email, password, userId: data.user.id };
+  return { email, password, userId };
 }
 
 /** Signs in an arbitrary Account created by `createTestAdmin`. */
@@ -128,15 +151,13 @@ export async function signInAs(
   email: string,
   password: string,
 ): Promise<string> {
-  const supabase = createTestSupabase();
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
-  if (error || !data.session) {
-    throw error ?? new Error("signInWithPassword returned no session");
+  const ba = createTestBetterAuth();
+  const res = await ba.api.signInEmail({ body: { email, password } });
+  const token = extractToken(res);
+  if (!token) {
+    throw new Error("signInEmail returned no token");
   }
-  return data.session.access_token;
+  return token;
 }
 
 /**
@@ -187,43 +208,34 @@ export async function signInAndChangePassword(
 }
 
 export async function signInAdmin(): Promise<string> {
-  const supabase = createTestSupabase();
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: testEnv().ADMIN_EMAIL,
-    password: testEnv().ADMIN_PASSWORD,
+  const ba = createTestBetterAuth();
+  const res = await ba.api.signInEmail({
+    body: {
+      email: testEnv().ADMIN_EMAIL,
+      password: testEnv().ADMIN_PASSWORD,
+    },
   });
-  if (error) {
-    throw error;
+  const token = extractToken(res);
+  if (!token) {
+    throw new Error("No token returned for admin sign-in");
   }
-  if (!data.session) {
-    throw new Error("No session returned for admin sign-in");
-  }
-  return data.session.access_token;
+  return token;
 }
 
 export async function createNonAdminToken(): Promise<string> {
-  const supabase = createTestSupabase();
+  const ba = createTestBetterAuth();
   const email = `nonadmin-${randomUUID()}@komyuter.test`;
   const password = "non-admin-test-password";
-  const { error: createError } = await supabase.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
+  // No BA admin role and no admin_users row: a plain authenticated identity.
+  await ba.api.signUpEmail({
+    body: { name: "Non Admin", email, password },
   });
-  if (createError) {
-    throw createError;
+  const res = await ba.api.signInEmail({ body: { email, password } });
+  const token = extractToken(res);
+  if (!token) {
+    throw new Error("No token returned for non-admin sign-in");
   }
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
-  if (error) {
-    throw error;
-  }
-  if (!data.session) {
-    throw new Error("No session returned for non-admin sign-in");
-  }
-  return data.session.access_token;
+  return token;
 }
 
 export function uniqueRouteId(prefix: string): string {
@@ -240,22 +252,20 @@ export interface DataBaseline {
 
 const TEST_EMAIL_SUFFIX = "%@komyuter.test";
 
-/** Snapshot of the id columns the integration suite can write to. CRUD data
- *  lives in the dedicated test database; the auth-service users live in the
- *  main database (Supabase Auth owns it). */
+/** Snapshot of the id columns the integration suite can write to. Everything
+ *  (CRUD data and Better Auth identities alike) lives in the dedicated test
+ *  database. */
 export async function captureBaselineState(): Promise<DataBaseline> {
   const pool = createTestPool();
-  const devPool = createDevPool();
   try {
     const [routeRows, fareRows, testAuthRows] = await Promise.all([
       pool.query<{ id: string }>("select route_id as id from routes"),
       pool.query<{ id: string }>(
         "select fare_config_id as id from fare_configs",
       ),
-      devPool.query<{ id: string }>(
-        "select id from auth.users where email like $1",
-        [TEST_EMAIL_SUFFIX],
-      ),
+      pool.query<{ id: string }>('select id from "user" where email like $1', [
+        TEST_EMAIL_SUFFIX,
+      ]),
     ]);
     return {
       routeIds: routeRows.rows.map((row) => row.id),
@@ -264,7 +274,6 @@ export async function captureBaselineState(): Promise<DataBaseline> {
     };
   } finally {
     await pool.end();
-    await devPool.end();
   }
 }
 
@@ -272,14 +281,13 @@ export async function captureBaselineState(): Promise<DataBaseline> {
  * Deletes everything the test run created, restoring the baseline captured
  * before the run. Routes cascade to their directions → stops → detours →
  * restrictions (schema FKs), so clearing routes first covers the plotted
- * graph; fare configs are cleared from the test database; test auth users
- * are cleared from the MAIN database (where Supabase Auth stores them).
+ * graph; fare configs and test auth identities (Better Auth `"user"` rows in
+ * the test DB) are cleared explicitly.
  */
 export async function restoreBaselineState(
   baseline: DataBaseline,
 ): Promise<void> {
   const pool = createTestPool();
-  const devPool = createDevPool();
   try {
     const routeIds = baseline.routeIds;
     if (routeIds.length === 0) {
@@ -305,23 +313,48 @@ export async function restoreBaselineState(
       );
     }
 
-    // Test auth users (created via supabase.auth.admin.createUser — outside
-    // the app's DB transaction, in the MAIN database — removed explicitly;
-    // admin_users rows cascade off via the FK).
+    // Test auth identities (Better Auth rows in the test DB) — removed in FK
+    // order: sessions/accounts reference "user", and Account rows reference
+    // the identity too (0022 FK), so children go before the user rows.
     if (baseline.testAuthUserIds.length === 0) {
-      await devPool.query("delete from auth.users where email like $1", [
+      await pool.query(
+        `delete from session where "userId" in (select id from "user" where email like $1)`,
+        [TEST_EMAIL_SUFFIX],
+      );
+      await pool.query(
+        `delete from account where "userId" in (select id from "user" where email like $1)`,
+        [TEST_EMAIL_SUFFIX],
+      );
+      await pool.query(
+        `delete from admin_users where user_id in (select id from "user" where email like $1)`,
+        [TEST_EMAIL_SUFFIX],
+      );
+      await pool.query('delete from "user" where email like $1', [
         TEST_EMAIL_SUFFIX,
       ]);
     } else {
-      await devPool.query(
-        `delete from auth.users where email like $1 and id not in (${baseline.testAuthUserIds
-          .map((_, i) => `$${i + 2}`)
-          .join(", ")})`,
-        [TEST_EMAIL_SUFFIX, ...baseline.testAuthUserIds],
+      const placeholders = baseline.testAuthUserIds
+        .map((_, i) => `$${i + 2}`)
+        .join(", ");
+      const params = [TEST_EMAIL_SUFFIX, ...baseline.testAuthUserIds];
+      await pool.query(
+        `delete from session where "userId" in (select id from "user" where email like $1 and id not in (${placeholders}))`,
+        params,
+      );
+      await pool.query(
+        `delete from account where "userId" in (select id from "user" where email like $1 and id not in (${placeholders}))`,
+        params,
+      );
+      await pool.query(
+        `delete from admin_users where user_id in (select id from "user" where email like $1 and id not in (${placeholders}))`,
+        params,
+      );
+      await pool.query(
+        `delete from "user" where email like $1 and id not in (${placeholders})`,
+        params,
       );
     }
   } finally {
     await pool.end();
-    await devPool.end();
   }
 }

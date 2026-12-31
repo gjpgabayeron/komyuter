@@ -281,7 +281,7 @@ function ToolToggle({ disabled }: { disabled: boolean }) {
   const tool = usePlottingStore((s) => s.tool);
   const setTool = usePlottingStore((s) => s.setTool);
   const restrictionEditing = useRestrictionStore((s) => s.editing);
-  const startNew = useRestrictionStore((s) => s.startNew);
+  const startNew = useRestrictionStore((s) => s.requestStartNew);
 
   const selectLabel = restrictionEditing
     ? "Select restriction"
@@ -320,7 +320,7 @@ function ToolToggle({ disabled }: { disabled: boolean }) {
 function EditorModeToggle() {
   const editing = useRestrictionStore((s) => s.editing);
   const enter = useRestrictionStore((s) => s.enter);
-  const exit = useRestrictionStore((s) => s.exit);
+  const exit = useRestrictionStore((s) => s.requestExit);
   const saving = usePlottingStore((s) => s.saving);
   const restrictionSaving = useRestrictionStore((s) => s.saving);
   const detourOpen = useDetourStore((s) => s.open);

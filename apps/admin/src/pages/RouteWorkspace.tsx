@@ -4,6 +4,7 @@ import { SaveIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { usePlottingStore } from "@/lib/plottingStore";
+import { dialogOwnsKeyboard } from "@/lib/keyboardGate";
 import { clearSelection } from "@/lib/selection";
 import { RouteMap } from "@/features/routes/RouteMap";
 import { MapProvider } from "react-map-gl/maplibre";
@@ -19,6 +20,7 @@ import { useDetourStore } from "@/features/detours/detourStore";
 import { DetourLayer } from "@/features/detours/DetourLayer";
 import { RestrictionLayer } from "@/features/restrictions/RestrictionLayer";
 import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import { useRestrictionDraftPersistence } from "@/features/restrictions/useRestrictionDraftPersistence";
 import { RestrictionList } from "@/features/restrictions/RestrictionList";
 import { RestrictionPanel } from "@/features/restrictions/RestrictionPanel";
 import { PropertiesPanel } from "@/features/routes/PropertiesPanel";
@@ -82,6 +84,7 @@ function RouteWorkspaceInner() {
     conflict,
     conflictOwner,
     saveHalf,
+    restrictionWarnings,
     justSaved,
     draftRestored,
     openNewRoute,
@@ -92,15 +95,13 @@ function RouteWorkspaceInner() {
     discardDraft,
     onLoadLatest,
     onDismissConflict,
+    onDismissRestrictionWarnings,
   } = useRouteWorkspace();
 
   // Child dialogs (route delete, stop delete) are detected via the DOM — any
   // open role=dialog/alertdialog owns Esc. (The provider's own dialogs are
   // covered by the reactive `anyDialogOpen` from the hook.)
-  const childDialogOpen = () =>
-    document.querySelector(
-      '[role="dialog"], [role="alertdialog"], [role="menu"]',
-    ) !== null;
+  const childDialogOpen = () => dialogOwnsKeyboard(false, document);
 
   // Everything this page offers comes from the Account's effective set: a
   // read-only Account keeps the layout, the map, the lists and the selection,
@@ -113,13 +114,9 @@ function RouteWorkspaceInner() {
   const restrictionEditing = useRestrictionStore((s) => s.editing);
   const restrictionSaving = useRestrictionStore((s) => s.saving);
   const routeId = usePlottingStore((s) => s.routeId);
+  const directionId = usePlottingStore((s) => s.directionId);
 
-  useEffect(() => {
-    useRestrictionStore.getState().exit();
-    return () => {
-      useRestrictionStore.getState().exit();
-    };
-  }, [routeId]);
+  useRestrictionDraftPersistence(routeId, directionId);
 
   // Restriction editing follows the focused path. Switching alternatives or
   // returning to Main must re-scope the editor instead of leaving markers and
@@ -129,14 +126,32 @@ function RouteWorkspaceInner() {
     if (!store.editing) return;
     if (detourOpen) {
       if (editDetourId) {
-        if (store.detourId !== editDetourId) store.enter(editDetourId);
+        if (store.detourId !== editDetourId) store.requestEnter(editDetourId);
       } else {
-        store.exit();
+        store.requestExit();
       }
     } else if (store.detourId !== null) {
-      store.enter(null);
+      store.requestEnter(null);
     }
   }, [detourOpen, editDetourId]);
+
+  // P3: restriction mode is a different editing session, so a place search
+  // cannot outlive it. Left open, the session hid the search plate for the
+  // whole range-picking flow and replayed a stale answer when the editor
+  // closed. Entering the editor abandons both the search and its popup.
+  useEffect(() => {
+    if (!restrictionEditing) return;
+    usePlottingStore.getState().clearSearchSession();
+    usePlottingStore.getState().setPoi(null);
+  }, [restrictionEditing]);
+  // RA-21: an ambiguous search session owns the right column and would hide the
+  // detour editor that just opened. Opening an alternative route abandons the
+  // search so the editor's plate is always reachable.
+  useEffect(() => {
+    if (!detourOpen) return;
+    usePlottingStore.getState().clearSearchSession();
+  }, [detourOpen]);
+
   // A search session owns the right column while it lasts: results when the
   // answer is ambiguous, nothing when a single hit is being shown on the map.
   const searchActive = usePlottingStore((s) => s.searchActive);
@@ -180,6 +195,8 @@ function RouteWorkspaceInner() {
   useHotkeys(
     "mod+z",
     () => {
+      // L-17: a dialog owns the keyboard while it is open.
+      if (dialogOwnsKeyboard(anyDialogOpen, document)) return;
       const detour = useDetourStore.getState();
       if (detour.open) detour.undo();
       else usePlottingStore.getState().undo();
@@ -192,6 +209,7 @@ function RouteWorkspaceInner() {
   useHotkeys(
     "mod+shift+z",
     () => {
+      if (dialogOwnsKeyboard(anyDialogOpen, document)) return;
       const detour = useDetourStore.getState();
       if (detour.open) detour.redo();
       else usePlottingStore.getState().redo();
@@ -210,7 +228,9 @@ function RouteWorkspaceInner() {
   useHotkeys(
     "esc",
     () => {
-      if (childDialogOpen()) return;
+      if (childDialogOpen()) {
+        return;
+      }
       const el = document.activeElement;
       if (
         el instanceof HTMLInputElement ||
@@ -328,10 +348,14 @@ function RouteWorkspaceInner() {
                       conflict={conflict}
                       conflictOwner={conflictOwner}
                       saveHalf={saveHalf}
+                      restrictionWarnings={restrictionWarnings}
                       onRestoreDraft={(entry) => restoreDraft(entry)}
                       onDiscardDraft={(entry) => discardDraft(entry)}
                       onLoadLatest={onLoadLatest}
                       onDismissConflict={onDismissConflict}
+                      onDismissRestrictionWarnings={
+                        onDismissRestrictionWarnings
+                      }
                     />
                   </div>
                   {/* The toolbar stays centred in the map the admin can see.

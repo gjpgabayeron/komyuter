@@ -1,9 +1,17 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
-import { ApiError } from "@/lib/api";
-import { routeKeys } from "@/lib/queryKeys";
-import { readOverviewCache, writeOverviewCache } from "@/lib/overviewCache";
+import { fareConfigKeys, routeKeys } from "@/lib/queryKeys";
+import {
+  readOverviewCache,
+  writeOverviewCache,
+  clearOverviewCache,
+} from "@/lib/overviewCache";
 import {
   patchRouteCreated,
   patchRouteDeleted,
@@ -46,6 +54,20 @@ import {
   updateRestriction,
   updateRoute,
 } from "./routesApi";
+
+/**
+ * P5: the overview mirror is a persisted copy of route geometry, so any write
+ * that changes a route makes it wrong for the next reload (a deleted route came
+ * back, an edited polyline was stale). Drop the mirror and refetch the live
+ * query when one is mounted.
+ */
+function refreshOverviewCache(
+  queryClient: QueryClient,
+  key: readonly unknown[],
+) {
+  clearOverviewCache();
+  void queryClient.invalidateQueries({ queryKey: key });
+}
 
 /** Route summary list (listRoutes); refetched on window focus so remote
  *  (multi-admin) changes surface without push infrastructure. */
@@ -126,6 +148,9 @@ export function useCreateRouteMutation() {
     mutationFn: (payload: CreateRoutePayload) => createRoute(payload),
     onSuccess: (route: RouteSummary) => {
       patchRouteCreated(queryClient, route);
+      refreshOverviewCache(queryClient, routeKeys.overview);
+      // F4: active_route_count in the fare list just changed.
+      void queryClient.invalidateQueries({ queryKey: fareConfigKeys.all });
       toast.success(`Route "${route.name}" created.`);
     },
     onError: (error: Error) => {
@@ -147,6 +172,8 @@ export function useDeleteRouteMutation() {
     }) => deleteRoute(routeId, baseVersion),
     onSuccess: (_result, { routeId }) => {
       patchRouteDeleted(queryClient, routeId);
+      refreshOverviewCache(queryClient, routeKeys.overview);
+      void queryClient.invalidateQueries({ queryKey: fareConfigKeys.all });
       toast.success("Route deleted.");
     },
     onError: (error: Error) => {
@@ -163,11 +190,12 @@ export function useUpdateRouteMutation(routeId: string) {
       updateRoute(routeId, patch),
     onSuccess: (route: RouteSummary) => {
       patchRouteMeta(queryClient, route);
+      refreshOverviewCache(queryClient, routeKeys.overview);
+      void queryClient.invalidateQueries({ queryKey: fareConfigKeys.all });
       toast.success("Route updated.");
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    // X2: the workspace save owns the failure message; a hook-level toast here
+    // duplicated it with different wording.
   });
 }
 
@@ -180,17 +208,15 @@ export function useSaveDirectionMutation(routeId: string) {
       saveDirection(routeId, payload),
     onSuccess: (result: DirectionSaveResult) => {
       patchRouteFromSave(queryClient, result);
+      // A direction write changes the polyline the overview draws.
+      refreshOverviewCache(queryClient, routeKeys.overview);
+      // RA-02: the branch switcher and the restriction picker read this list
+      // (geometry + version). A save that left it cached showed the old path.
+      void queryClient.invalidateQueries({
+        queryKey: routeKeys.directions(result.route_id),
+      });
     },
-    onError: (error: Error) => {
-      // A save conflict surfaces as an inline banner, not a toast; a stale base
-      // is a Save Conflict too, and the resolver owns the message (M2c).
-      if (
-        error instanceof ApiError &&
-        (error.code === "CONFLICT" || error.code === "VERSION_CONFLICT")
-      )
-        return;
-      toast.error(error.message);
-    },
+    // X2: the workspace save owns every failure (conflict plate or one toast).
   });
 }
 
@@ -203,14 +229,12 @@ export function useReplaceDirectionMutation(directionId: string) {
       replaceDirection(directionId, payload),
     onSuccess: (result: DirectionSaveResult) => {
       patchRouteFromSave(queryClient, result);
-    },
-    onError: (error: Error) => {
-      if (
-        error instanceof ApiError &&
-        (error.code === "CONFLICT" || error.code === "VERSION_CONFLICT")
-      )
-        return;
-      toast.error(error.message);
+      // A direction write changes the polyline the overview draws.
+      refreshOverviewCache(queryClient, routeKeys.overview);
+      // RA-02: same list, same staleness — see useSaveDirectionMutation.
+      void queryClient.invalidateQueries({
+        queryKey: routeKeys.directions(result.route_id),
+      });
     },
   });
 }
@@ -235,11 +259,9 @@ export function useCreateDetourMutation(directionId: string) {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.detours(directionId),
       });
-      toast.success("Detour saved.");
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    // X2/L-24: the detour editor shows the refusal inline, and the workspace
+    // says "saved" only once it accepts the result it asked for.
   });
 }
 
@@ -253,11 +275,9 @@ export function useUpdateDetourMutation(directionId: string) {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.detours(directionId),
       });
-      toast.success("Detour updated.");
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    // X2/L-24: the detour editor owns the refusal (inline) and the RouteHeader
+    // toggle decides its own message, so the hook claims nothing.
   });
 }
 
@@ -265,13 +285,19 @@ export function useUpdateDetourMutation(directionId: string) {
 export function useDeleteDetourMutation(directionId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (detourId: string) => deleteDetour(detourId),
-    onSuccess: (_result, detourId) => {
+    mutationFn: ({
+      detourId,
+      baseVersion,
+    }: {
+      detourId: string;
+      baseVersion: number;
+    }) => deleteDetour(detourId, baseVersion),
+    onSuccess: (_result, variables) => {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.detours(directionId),
       });
       queryClient.removeQueries({
-        queryKey: routeKeys.detour(directionId, detourId),
+        queryKey: routeKeys.detour(directionId, variables.detourId),
       });
       toast.success("Detour deleted.");
     },
@@ -301,11 +327,9 @@ export function useCreateRestrictionMutation(directionId: string) {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.restrictions(directionId),
       });
-      toast.success("Restriction saved.");
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    // X2/L-24: the restriction editor shows the refusal inline, and the
+    // workspace speaks for the save it accepts.
   });
 }
 
@@ -321,11 +345,9 @@ export function useUpdateRestrictionMutation(directionId: string) {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.restrictions(directionId),
       });
-      toast.success("Restriction updated.");
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    // X2/L-24: the restriction editor shows the refusal inline; a later save
+    // of the same editor speaks for itself.
   });
 }
 
@@ -333,7 +355,13 @@ export function useUpdateRestrictionMutation(directionId: string) {
 export function useDeactivateRestrictionMutation(directionId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (restrictionId: string) => deactivateRestriction(restrictionId),
+    mutationFn: ({
+      restrictionId,
+      baseVersion,
+    }: {
+      restrictionId: string;
+      baseVersion: number;
+    }) => deactivateRestriction(restrictionId, baseVersion),
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: routeKeys.restrictions(directionId),

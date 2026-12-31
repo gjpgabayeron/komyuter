@@ -161,9 +161,8 @@ export function FareConfigTable({
                             <Button
                               variant="ghost"
                               size="icon"
-                              aria-disabled="true"
-                              className="pointer-events-none opacity-50"
-                              tabIndex={0}
+                              disabled
+                              className="opacity-50"
                               aria-label={`Deactivate ${config.label} (disabled: ${guardLabel})`}
                             >
                               <Trash2 />

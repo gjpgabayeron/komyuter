@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Plate } from "@/components/shared/Plate";
+import { QueryError } from "@/components/shared/QueryError";
 import { usePlottingStore } from "@/lib/plottingStore";
 import {
   useDetoursQuery,
@@ -29,8 +30,8 @@ export function RestrictionList() {
   const detoursQuery = useDetoursQuery(directionId);
   const selectedId = useRestrictionStore((s) => s.selectedId);
   const detourId = useRestrictionStore((s) => s.detourId);
-  const select = useRestrictionStore((s) => s.select);
-  const startNew = useRestrictionStore((s) => s.startNew);
+  const select = useRestrictionStore((s) => s.requestSelect);
+  const startNew = useRestrictionStore((s) => s.requestStartNew);
   const setTool = usePlottingStore((s) => s.setTool);
 
   const direction =
@@ -100,9 +101,11 @@ export function RestrictionList() {
             </p>
           ) : null}
           {restrictionsQuery.isError ? (
-            <p className="text-destructive px-1 py-2 text-xs">
-              Could not load restrictions.
-            </p>
+            <QueryError
+              compact
+              title="Could not load restrictions."
+              onRetry={() => void restrictionsQuery.refetch()}
+            />
           ) : null}
           {!restrictionsQuery.isLoading &&
           !restrictionsQuery.isError &&
@@ -156,6 +159,12 @@ export function RestrictionList() {
                 <span className="text-muted-foreground block truncate text-[11px]">
                   {restrictionRangeLabel(restriction)}
                 </span>
+                {isInherited ? (
+                  <span className="text-muted-foreground mt-0.5 block text-[10px] leading-snug">
+                    Kept from the main route: it lies entirely outside the
+                    detour, so it cannot be edited here.
+                  </span>
+                ) : null}
               </button>
             );
           })}

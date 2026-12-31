@@ -1,14 +1,15 @@
 import type { Pool } from "pg";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { isUniqueViolation } from "../db/errors";
-import { findUserIdByEmail } from "./identity";
 
 export type OwnerPromotionResult =
-  "promoted" | "already" | "missing-identity" | "missing-account";
+  | "promoted"
+  | "already"
+  | "missing-identity"
+  | "missing-account"
+  | "inactive-account";
 
 export interface PromoteOwnerInput {
   pool: Pool;
-  supabase: SupabaseClient;
   email: string;
 }
 
@@ -20,23 +21,33 @@ export interface PromoteOwnerInput {
  */
 export async function promoteOwner({
   pool,
-  supabase,
   email,
 }: PromoteOwnerInput): Promise<OwnerPromotionResult> {
-  const userId = await findUserIdByEmail(supabase, email);
+  const identity = await pool.query<{ id: string }>(
+    'select id from "user" where lower(email) = lower($1)',
+    [email],
+  );
+  const userId = identity.rows[0]?.id;
   if (!userId) {
     return "missing-identity";
   }
 
-  const existing = await pool.query<{ is_super_admin: boolean }>(
-    "select is_super_admin from admin_users where user_id = $1",
-    [userId],
-  );
+  const existing = await pool.query<{
+    is_super_admin: boolean;
+    is_active: boolean;
+  }>("select is_super_admin, is_active from admin_users where user_id = $1", [
+    userId,
+  ]);
   if (existing.rowCount === 0) {
     return "missing-account";
   }
   if (existing.rows[0].is_super_admin) {
     return "already";
+  }
+  // A3: an inactive owner could never sign in to repair it, and nobody below
+  // the owner can reach the Account to reactivate it. Reactivation first.
+  if (!existing.rows[0].is_active) {
+    return "inactive-account";
   }
 
   try {

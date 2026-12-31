@@ -37,6 +37,7 @@ export default function ChangePassword() {
   const [showPassword, setShowPassword] = useState(false);
   const [issue, setIssue] = useState<PasswordChangeIssue | null>(null);
   const [rootError, setRootError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -49,13 +50,33 @@ export default function ChangePassword() {
     }
     setIssue(null);
     setRootError(null);
+    setNotice(null);
     setSubmitting(true);
     try {
-      await changeOwnPassword(currentPassword, newPassword);
+      const outcome = await changeOwnPassword(currentPassword, newPassword);
+      if (outcome.status === "changed") {
+        toast.success("Password changed");
+        // Resume the page the Account was on; the flag is clear, so RequireAuth
+        // now lets it through.
+        navigate(returnTo, { replace: true });
+        return;
+      }
+      if (outcome.status === "superseded") {
+        // Another session took this tab over while the request was in flight.
+        // The change may well have landed, so claiming either outcome here
+        // would be a guess; the honest answer is that this tab cannot say.
+        setRootError(
+          "This tab's session was replaced before the change finished. Sign in again to continue.",
+        );
+        return;
+      }
+      // The password changed and the rotated session was adopted, but this tab
+      // could not re-read the identity. Saying it failed would be a lie that
+      // asks for a current password which no longer exists.
       toast.success("Password changed");
-      // Resume the page the Account was on; the flag is clear, so RequireAuth
-      // now lets it through.
-      navigate(returnTo, { replace: true });
+      setNotice(
+        "Your password changed, but this tab could not refresh your session. Reload the page to continue.",
+      );
     } catch (error) {
       setRootError(passwordChangeErrorMessage(error));
     } finally {
@@ -177,6 +198,13 @@ export default function ChangePassword() {
             <p role="alert" className="text-destructive text-center text-sm">
               {rootError}
             </p>
+          ) : null}
+
+          {notice ? (
+            <NoticePlate noticeRole="status">
+              <KeyRound className="size-4 shrink-0" />
+              <span>{notice}</span>
+            </NoticePlate>
           ) : null}
 
           <Button type="submit" className="w-full" disabled={submitting}>

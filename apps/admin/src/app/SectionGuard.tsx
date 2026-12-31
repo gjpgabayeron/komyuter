@@ -1,6 +1,6 @@
 import { Outlet, useLocation } from "react-router-dom";
 import { useCapabilities } from "@/features/auth/useCapabilities";
-import { canSeeSection, getSectionByPath } from "@/lib/sections";
+import { canOpenPath } from "@/lib/sections";
 import NotFound from "@/pages/NotFound";
 
 /**
@@ -21,9 +21,9 @@ import NotFound from "@/pages/NotFound";
 export function SectionGuard() {
   const { pathname } = useLocation();
   const capabilities = useCapabilities();
-  const section = getSectionByPath(pathname);
 
-  if (section !== undefined && !canSeeSection(section, capabilities)) {
+  // L-12: an address the registry does not describe is refused, not allowed.
+  if (!canOpenPath(pathname, capabilities)) {
     return <NotFound />;
   }
 

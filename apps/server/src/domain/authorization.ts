@@ -87,6 +87,7 @@ export function accountSummaryOf(
     },
     isSuperAdmin: account.isSuperAdmin,
     isActive: account.isActive,
+    mustChangePassword: account.mustChangePassword,
     lastSignInAt: identity.lastSignInAt,
   };
 }

@@ -117,4 +117,11 @@ describe("canResetPassword — the row's Reset password action", () => {
     expect(canResetPassword(targetOf(ADMINISTRATOR), superActor)).toBe(true);
     expect(canResetPassword(targetOf(VIEWER), superActor)).toBe(true);
   });
+
+  it("offers no reset on a deactivated row (RA-14)", () => {
+    // The server refuses a reset while the Account is inactive; reactivating it
+    // first is the documented handover path.
+    const inactive = { ...targetOf(PLOTTER), isActive: false };
+    expect(canResetPassword(inactive, actorOf(ADMINISTRATOR))).toBe(false);
+  });
 });

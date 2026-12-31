@@ -1,4 +1,4 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { AuthService } from "../config/auth";
 import type { Attribution } from "@komyuter/shared";
 import { listAllIdentities } from "./identity";
 
@@ -53,7 +53,7 @@ export function attributionResolverFrom(
  * response never costs one identity lookup per entity.
  */
 export async function loadAttributionResolver(
-  supabase: SupabaseClient,
+  auth: AuthService,
 ): Promise<AttributionResolver> {
-  return attributionResolverFrom(await listAllIdentities(supabase));
+  return attributionResolverFrom(await listAllIdentities(auth));
 }

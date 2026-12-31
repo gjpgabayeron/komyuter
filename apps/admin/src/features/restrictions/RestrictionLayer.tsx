@@ -276,7 +276,8 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
       const restriction = scopedRestrictions.find(
         (candidate) => candidate.restriction_id === restrictionId,
       );
-      if (restriction) useRestrictionStore.getState().select(restriction);
+      if (restriction)
+        useRestrictionStore.getState().requestSelect(restriction);
     };
     map.on("click", RESTRICTION_LAYER_IDS, onClick);
     return () => {
@@ -370,7 +371,7 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
       const restriction = scopedRestrictions.find(
         (candidate) => candidate.restriction_id === marker.restrictionId,
       );
-      if (restriction) state.select(restriction);
+      if (restriction) state.requestSelect(restriction);
     }
     useRestrictionStore.getState().moveEndpoint(marker.role, index);
   };

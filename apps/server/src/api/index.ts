@@ -19,7 +19,7 @@ export async function registerAdminRoutes(
   app: AppInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const authGuard = createAdminAuthGuard(deps.supabase, deps.db);
+  const authGuard = createAdminAuthGuard(deps.auth, deps.db);
 
   await app.register(registerStatus, deps);
   await app.register(registerAuth, deps);

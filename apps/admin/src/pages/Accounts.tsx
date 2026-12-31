@@ -1,5 +1,6 @@
 import { ShieldCheck, UserPlus } from "lucide-react";
 import { useState } from "react";
+import type { AccountSummary } from "@komyuter/shared";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -12,6 +13,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { AccountTable } from "@/features/accounts/AccountTable";
 import { InviteAccountDialog } from "@/features/accounts/InviteAccountDialog";
+import { ResetPasswordDialog } from "@/features/accounts/ResetPasswordDialog";
 import { useAccountsQuery } from "@/features/accounts/queries";
 import type { RoleActor } from "@/features/accounts/roles";
 import {
@@ -58,6 +60,9 @@ function AccountsSurface({ actor }: { actor: RoleActor }) {
   // The list keeps Deactivated Accounts, so the filter is what answers "who
   // can still sign in?" — All is where the surface starts.
   const [filter, setFilter] = useState<AccountStatusFilter>("all");
+  // H8: the Reset dialog lives here, not inside the table. A failed refetch
+  // replaces the table, but the once-only Temporary Password must survive.
+  const [resetAccount, setResetAccount] = useState<AccountSummary | null>(null);
   const rows = filterAccountsByStatus(data ?? [], filter);
 
   return (
@@ -101,6 +106,12 @@ function AccountsSurface({ actor }: { actor: RoleActor }) {
         open={inviting}
         onOpenChange={setInviting}
         actor={actor}
+      />
+      <ResetPasswordDialog
+        account={resetAccount}
+        onOpenChange={(open) => {
+          if (!open) setResetAccount(null);
+        }}
       />
 
       {isLoading ? (
@@ -175,7 +186,11 @@ function AccountsSurface({ actor }: { actor: RoleActor }) {
           </Empty>
         </div>
       ) : (
-        <AccountTable accounts={rows} actor={actor} />
+        <AccountTable
+          accounts={rows}
+          actor={actor}
+          onResetPassword={setResetAccount}
+        />
       )}
     </div>
   );

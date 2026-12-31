@@ -208,6 +208,8 @@ export interface AccountSummary {
   isSuperAdmin: boolean;
   /** False for a Deactivated Account — its access is refused, nothing deleted. */
   isActive: boolean;
+  /** True while a Temporary Password is still in place (invited or reset). */
+  mustChangePassword: boolean;
   /** The last successful sign-in, or null when the identity never recorded one. */
   lastSignInAt: string | null;
 }

@@ -5,7 +5,7 @@ steps into a pipeline (merge to `dev` → staging, merge to `main` → productio
 runbook). **When any of it goes wrong, stop here and read `docs/ROLLBACK.md`** — the recovery procedure,
 the verification checklist and the two drill designs live there, and they are not repeated below. The
 topology and its rationale are decided in `docs/adr/0018-deployment-topology.md`, the
-branch, environment and Supabase-project mapping in
+branch, environment and database mapping in
 `docs/adr/0021-branching-and-environments.md`, and which platform primitives implement it in
 `docs/adr/0022-railway-platform-utilization.md`; this file is the procedure.
 
@@ -21,33 +21,30 @@ SPA is configured at run time, so the same image serves staging and production.
 Two long-lived environments, and promotion runs one way. The mapping and its reasoning are
 `docs/adr/0021-branching-and-environments.md`; this is the operational view.
 
-| Stage     | Ref                         | Environment                                  | Supabase project | Migrations                            |
-| --------- | --------------------------- | -------------------------------------------- | ---------------- | ------------------------------------- |
-| Work      | `feat/*`, `fix/*`, `docs/*` | none                                         | local stack      | `supabase db reset`                   |
-| Integrate | `dev` (PR + CI required)    | —                                            | local stack      | the SQL chain is the source of truth  |
-| Stage     | merge into `dev`            | Railway environment **staging**              | staging project  | `supabase db push` **before** deploy  |
-| Release   | merge `dev` → `main`        | Railway environment **production**, approval | production       | same files, then deploy the container |
+| Stage     | Ref                         | Environment                                  | Database               | Migrations                            |
+| --------- | --------------------------- | -------------------------------------------- | ---------------------- | ------------------------------------- |
+| Work      | `feat/*`, `fix/*`, `docs/*` | none                                         | local compose DB       | `pnpm --filter server db:reset`       |
+| Integrate | `dev` (PR + CI required)    | —                                            | local stack            | the SQL chain is the source of truth  |
+| Stage     | merge into `dev`            | Railway environment **staging**              | Railway PG, staging    | shared runner **before** deploy       |
+| Release   | merge `dev` → `main`        | Railway environment **production**, approval | Railway PG, production | same files, then deploy the container |
 
 - Merging into `dev` deploys staging; merging into `main` deploys production. Tags (`vX.Y.Z`) **record**
   the release — they do not trigger the deploy.
 - **Never `drizzle-kit push`** against any environment: it mutates a database directly and records no
   migration history, which is how the local stack's history once fell three migrations behind its schema.
-- Never apply `supabase/seed.sql` to a Cloud environment, and keep `ALLOW_DEV_CREDENTIAL=false` in both.
+- Never apply a local seed script to a deployed environment, and keep `ALLOW_DEV_CREDENTIAL=false` in both.
 - `ADMIN_ORIGINS` must equal the environment's own origin **before** the first sign-in: the origin guard
   refuses an un-allowlisted `Origin`, and browsers send one on same-origin POSTs.
 
 ## Status
 
 The application side is in place and verified locally (see [Local rehearsal](#local-rehearsal)). The
-staging data plane exists and is healthy: Supabase Cloud project `prmccdmsqtywprmfaluf` in
-**`ap-southeast-1` (Singapore)**, Postgres 17.11 — the region §3.2 pins Railway to, so the service and its
-database share one (ADR-0022 §6.1). An earlier project had been created in `ap-northeast-2` (Seoul) and was
-replaced before any migration was applied to it, so nothing was lost and the topology now matches the
-decision rather than contradicting it. The staging **service** is live as well: the Railway project
+staging database is declared in IaC as a Railway Postgres in
+**`ap-southeast-1` (Singapore)**, PG17 + PostGIS — the region §3.2 pins Railway to, so the service and its
+database share one (ADR-0022 §6.1). The staging **service** is live as well: the Railway project
 `komyuter` holds both environments, `staging` runs one service — the container built from this repository,
-with the domain, variables and health check §3.2–§3.3 describe — and `production` is still empty, because it
-belongs to M4. The migration chain is applied **through `0006`** on staging, and `0006` is in effect: the
-publishable key that read `admin_users` and `routes` is refused (`401`) now. §1's auth policy is set for
+with the domain, variables and health check §3.2–§3.3 describe — and `production` runs the same declared service with its own database (ADR-0021 approval-gated). The migration chain applies through `0022` on both environments; the Railway databases are
+provisioned at the PR-C cutover (plan Phases 5–6), after which the Supabase projects are retired. §1's auth policy is set for
 everything the plan allows, and this branch is pushed and awaiting merge — so M1 is down to its exit
 criterion.
 
@@ -70,13 +67,12 @@ deploy (#82) and both staging drills (#81) remain live steps. No release tag is 
 
 ## What the image contains
 
-| Path                    | What it is                                                               |
-| ----------------------- | ------------------------------------------------------------------------ |
-| `server/dist/server.js` | The API, bundled into one file so plain `node` can run it.               |
-| `apps/admin/dist`       | The SPA this same process serves; `ADMIN_DIST_DIR` points at it.         |
-| `server/node_modules`   | The server's **production** dependencies only (~53 MB).                  |
-| `supabase` (CLI)        | v2.111.0 on `PATH` — used only by the pre-deploy step, never by serving. |
-| `supabase/migrations`   | The chain that step applies; `seed.sql` is deliberately **absent**.      |
+| Path                    | What it is                                                                |
+| ----------------------- | ------------------------------------------------------------------------- |
+| `server/dist/server.js` | The API, bundled into one file so plain `node` can run it.                |
+| `apps/admin/dist`       | The SPA this same process serves; `ADMIN_DIST_DIR` points at it.          |
+| `server/node_modules`   | The server's **production** dependencies only (~53 MB).                   |
+| `db/migrations`         | The chain the pre-deploy step applies; no seed script ships in the image. |
 
 The bundle exists for two reasons, both of which make the API unrunnable as emitted by `tsc`:
 `moduleResolution: Bundler` emits extensionless relative specifiers that Node's ESM resolver rejects,
@@ -99,9 +95,10 @@ docker build -t komyuter:local .
 docker run --rm -p 3000:3000 --env-file apps/server/.env komyuter:local
 ```
 
-Against the local Supabase stack the container needs to reach the host, so override the two URLs.
-**The stack must be running** (`supabase start`) — without it every Supabase-touching call, login
-included, takes the unified-denial path and looks like a credential bug. Note `ALLOW_DEV_CREDENTIAL=true`
+Against the local compose Postgres the container needs to reach the host, so override `DATABASE_URL`.
+**The compose DB must be running** (`pnpm --filter server db:up`, or `db:reset` for a seeded dev DB) —
+without it every database-touching call, login included, takes the unified-denial path and looks like a
+credential bug. Note `ALLOW_DEV_CREDENTIAL=true`
 here: locally the admin password _is_ the documented dev credential, so the production setting would
 refuse your own sign-in. Seeing that refusal is itself a check — see step 8.
 
@@ -109,7 +106,7 @@ refuse your own sign-in. Seeing that refusal is itself a check — see step 8.
 docker run --rm -p 3131:3000 --add-host host.docker.internal:host-gateway \
   --env-file apps/server/.env \
   -e DATABASE_URL="postgresql://postgres:postgres@host.docker.internal:54322/postgres" \
-  -e SUPABASE_URL="http://host.docker.internal:54321" \
+  -e BETTER_AUTH_SECRET="local-rehearsal-only-not-a-secret" \
   -e ADMIN_ORIGINS="http://localhost:3131" \
   -e ALLOW_DEV_CREDENTIAL=true \
   komyuter:local
@@ -123,7 +120,7 @@ Then check, in order:
 3. `GET /api/status` returns the dataset counts — this proves the container reaches **Postgres**.
 4. `POST /api/auth/login` with the owner credentials returns 200 and an `access_token`, and that token is
    then accepted by `GET /api/auth/me`, `GET /api/admin/routes` and `GET /api/admin/export/dataset` —
-   this proves the container reaches **Supabase Auth** (a different path from step 3: `/api/status` never
+   this proves the in-process **Better Auth** path (a different path from step 3: `/api/status` never
    touches it, so a broken auth route can otherwise hide behind a healthy status check).
 5. `GET /api/admin/routes` with no token returns 401.
 6. An unknown `/api/*` path returns the 404 envelope rather than HTML.
@@ -141,33 +138,33 @@ Then check, in order:
    so the counts move by two directions and four stops; deleting a stop on its own returns **409** while it is
    a direction terminal, which is why the route goes first; and a fare config's `DELETE` is a _soft_ delete
    (`is_active = false`), so if you add one to exercise that foreign key, `stats.fare_configs` stays one
-   higher for good. Run this after any migration that changes grants or RLS: it is the only check that proves
-   `postgres` still reads _and writes_ its own data under `0006`'s deny-all policies.
+   higher for good. Run this after any migration that changes constraints or triggers: it is the only check that proves
+   `postgres` still reads _and writes_ its own data under the chain's constraints.
 
 Rehearse the migration step here too — run the command the platform will run, inside the image, against
 the local stack:
 
 ```bash
-docker run --rm --add-host host.docker.internal:host-gateway \
-  --entrypoint supabase komyuter:local \
-  db push --dry-run \
-  --db-url "postgresql://postgres:postgres@host.docker.internal:54322/postgres?sslmode=disable"
+docker run --rm -e DATABASE_URL=postgresql://postgres:postgres@host.docker.internal:54322/postgres \
+  --add-host host.docker.internal:host-gateway \
+  --entrypoint node komyuter:local \
+  deploy/db-migrate.mjs --env local --dry-run
 ```
 
 This is what keeps a broken migration out of a pre-deploy step, where its only possible outcome is a
-failed deploy. `--dry-run` is deliberate here: it proves the invocation — the CLI is on `PATH`, it finds
-`/app/supabase/migrations` from the image's working directory, no `supabase/config.toml` is needed, and it
-can read the target's history — without writing to the stack you develop against. Expect
-`Remote database is up to date.` against a stack whose migrations are all applied;
-`supabase migration list --db-url "<url>"` shows why, listing local and remote side by side.
+failed deploy. `--dry-run` is deliberate here: it proves the invocation — the runner is in the image, it
+finds the chain at `/app/db/migrations`, and it can read the target's history — without writing to the
+stack you develop against. Expect a `DONE` line with `dryRun: true` and no pending files against a stack
+whose migrations are all applied.
 
-**Do not drop `?sslmode=disable` for a local URL.** The CLI requires TLS by default and the local stack
-serves plaintext, so without it this fails as
-`tls error (The server does not support SSL connections)` — a rehearsal failure that looks like a broken
-image rather than a URL that needs one parameter. A Supabase Cloud URL has TLS and needs no such
-parameter.
+A loopback URL needs no TLS parameters: the runner connects without TLS on loopback hosts and with
+`rejectUnauthorized: false` otherwise (the same posture the server's pool uses).
 
-## 1. Supabase Cloud project (staging)
+## 1. Supabase Cloud project (staging) — superseded by ADR-0035
+
+> **Historical record.** Since ADR-0035 (PR-C), each environment's database is a Railway Postgres and
+> authentication is Better Auth in-process; nothing below describes live infrastructure. The section is
+> kept as the record of the staging project the cutover migrated away from (plan Phases 5–6).
 
 **This first project is the staging data plane** (`docs/adr/0021-branching-and-environments.md`) — created
 as `prmccdmsqtywprmfaluf` in **`ap-southeast-1` (Singapore)**, the same region §3.2 pins Railway to, so the
@@ -306,7 +303,7 @@ their own branch.
 root manifests (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, `turbo.json`),
 **all five** workspace manifests — `apps/mobile/package.json` included, because the Dockerfile's
 dependency layer COPYs it — `apps/server/**`, `apps/admin/**`, `packages/shared/**`,
-`packages/ui/**`, and **`supabase/migrations/**`**, which §3.4 copies into the image and the pre-deploy
+`packages/ui/**`, and **`db/migrations/**`**, which §3.4 copies into the image and the pre-deploy
 step applies: a migration that lands without a rebuild would be applied by the previous image's copy of
 the chain. `apps/mobile` source beyond its manifest, `navbench`, `docs` and `.impeccable` stay
 out: `.dockerignore` keeps them out of the build context anyway.
@@ -331,14 +328,14 @@ has started looking healthy.
 
 ### 3.3 Variables
 
-| Variable                    | Value                                                                          |
-| --------------------------- | ------------------------------------------------------------------------------ |
-| `DATABASE_URL`              | Supabase Cloud connection string (Postgres/PostGIS).                           |
-| `SUPABASE_URL`              | The project URL.                                                               |
-| `SUPABASE_SERVICE_ROLE_KEY` | Service-role key (backend-proxied auth, ADR-0006).                             |
-| `ADMIN_ORIGINS`             | The service's **own** origin — defence in depth, not a cross-origin necessity. |
-| `ALLOW_DEV_CREDENTIAL`      | `false`. The documented dev credential must be refused.                        |
-| `MAPBOX_SECRET_TOKEN`       | Server-side snapping/geocoding token (ADR-0016).                               |
+| Variable               | Value                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| `DATABASE_URL`         | Railway Postgres private-network connection string (Postgres/PostGIS).         |
+| `BETTER_AUTH_URL`      | Better Auth base URL (optional; local rehearsal).                              |
+| `BETTER_AUTH_SECRET`   | Better Auth signing secret — required (ADR-0035).                              |     |
+| `ADMIN_ORIGINS`        | The service's **own** origin — defence in depth, not a cross-origin necessity. |
+| `ALLOW_DEV_CREDENTIAL` | `false`. The documented dev credential must be refused.                        |
+| `MAPBOX_SECRET_TOKEN`  | Server-side snapping/geocoding token (ADR-0016).                               |
 
 `ADMIN_DIST_DIR` is set by the image and has no useful fallback in a runtime image, because the walk-up
 that finds `apps/admin/dist` in a checkout finds no workspace there. Unset, the server still starts and
@@ -353,29 +350,19 @@ Two further variables are set on the service, and both are easy to mistake for n
 - **`NODE_ENV=production`** makes the production-only HSTS gate in `securityHeaders` explicit, instead of
   depending on the image's `ENV` surviving untouched.
 
-**`DATABASE_URL` must be one the container can actually reach, and Supabase's direct host is IPv6-only.**
-For a project created now, `db.<ref>.supabase.co` resolves to an `AAAA` record and **no** `A` record:
-
-```bash
-nslookup -type=A    db.<ref>.supabase.co   # NOERROR, no address
-nslookup -type=AAAA db.<ref>.supabase.co   # NOERROR, 2406:da18:…
-```
-
-The direct connection therefore works only where the container has outbound IPv6. Either enable IPv6 egress
-on the service (`deploy.ipv6EgressEnabled`) or point `DATABASE_URL` at the **Session pooler**
-(`aws-0-<region>.pooler.supabase.com`, port 5432, username `postgres.<ref>`), which is IPv4 and is
-Supabase's documented answer for IPv4-only environments. Getting this wrong produces no readable connection
-error: `/api/status` returns 500, the deploy logs show only drizzle's `Failed query: …` wrapper (the app
-logs that without `error.cause`, so the errno never appears), and the service's **network-flow** logs show
-no egress to port 5432 at all. That absence is also how credentials are excluded — a wrong password
-completes the TCP handshake first and fails at authentication, which would leave an egress flow behind.
+**`DATABASE_URL` is the database's private-network address.** The IaC wires it from the declared
+Postgres (`postgresDb.env.DATABASE_URL`, a `*.railway.internal` host), so no public endpoint, pooler
+or IPv6 egress is involved: app service and database sit in the same Railway environment and region.
+If `/api/status` returns 500 after a deploy, check the database service is running and the variable
+still references it before suspecting credentials — a wrong password still completes the TCP
+handshake and fails at authentication, which the service logs distinguish.
 
 **`ADMIN_EMAIL` and `ADMIN_PASSWORD` are deliberately absent** (ADR-0022 §9, implemented). Nothing in the
 running server reads them: login refuses a hardcoded dev credential, and the script in §2 reads the
 owner's through `loadAdminCredentials()`, which requires them of _its_ caller. Setting them on the
 service would put the owner's real password into the serving container for no runtime reason, so they
 stay in the operator's shell at the moment §2 runs. The pair remains in `apps/server/.env.example` as the
-documented local mirror of `supabase/seed.sql`.
+documented local seed pair `seed-local.ts` creates.
 
 ### 3.4 Migrations before the live container
 
@@ -384,13 +371,13 @@ at container boot. Railway's `deploy.preDeployCommand` is that step: it runs in 
 phase, it is not boot, and a failure fails the deployment instead of shipping a new container against an
 old schema (ADR-0022 §3).
 
-**Implemented in M4.** The runtime image carries `deploy/pre-deploy.mjs` (the guarded runner) and the
-chain at `/app/supabase/migrations`, and the IaC sets
-`preDeploy: ["/app/deploy/pre-deploy.mjs"]` with `preDeployTimeoutSeconds: 300`. The runner requires
-`DATABASE_URL`, `RAILWAY_ENVIRONMENT_NAME`, `EXPECTED_ENVIRONMENT` and `EXPECTED_SUPABASE_PROJECT_REF`,
-derives the Supabase project ref from a direct host or the session-pooler username, refuses a mismatch,
-and only then runs `supabase migration list` and `supabase db push`. It is unit-tested in CI; the live
-staging rehearsal is the remaining confirmation.
+**Implemented in M4, switched in PR-C.** The runtime image carries `deploy/pre-deploy.mjs` (the guarded
+wrapper) and the chain at `/app/db/migrations`, and the IaC sets
+`preDeploy: ["/app/deploy/pre-deploy.mjs"]` with `preDeployTimeoutSeconds: 300`. The wrapper requires
+`DATABASE_URL`, `RAILWAY_ENVIRONMENT_NAME` and `EXPECTED_ENVIRONMENT`, refuses a mismatch, and only
+then runs the shared runner (`node deploy/db-migrate.mjs --env <name>`, plus `--confirm-production` in
+production) against the database's private endpoint. It is unit-tested in CI; the live staging
+rehearsal is the remaining confirmation.
 
 For M1 it was left **empty** and the chain was applied by hand, which is what §1 already does. The table
 below records why the earlier command form could not be used and why the image-owned executable is the
@@ -411,10 +398,10 @@ already does. M4 replaced that with the image-owned executable above.
 
 Two properties of the eventual step are settled, and are worth carrying forward:
 
-- **It needs no `supabase/config.toml`.** With only the migrations directory copied, `db push` finds the
-  chain and compares it against the target's history.
-- **The connection should not be the transaction pooler.** This step holds an advisory lock and runs
-  multi-statement DDL, neither of which survives transaction-mode pooling.
+- **It needs no config file.** With only the migrations directory copied, the runner finds the
+  chain and compares it against the target's `schema_migrations` history.
+- **The connection is the database's private endpoint.** This step runs one client with per-file
+  transactions over Railway's private network; there is no pooler in the path.
 
 A failed pre-deploy does not take the site down — the previous healthy deployment keeps serving — which is
 why four failed deployments during this provisioning left the URL answering throughout.
@@ -423,10 +410,10 @@ Applying the chain by hand is therefore the M1 procedure, and the documents say 
 the platform does it:
 
 ```bash
-supabase db push --db-url "<this environment's DATABASE_URL>"
+DATABASE_URL="<this environment's DATABASE_URL>" node deploy/db-migrate.mjs --env staging
 ```
 
-A _local_ URL needs `?sslmode=disable` while a Cloud URL needs TLS; see
+A _local_ URL needs no TLS parameters (the runner skips TLS on loopback hosts); see
 [Local rehearsal](#local-rehearsal).
 
 #### The expand/contract rule
@@ -439,7 +426,7 @@ it.
 ### 3.5 Cost and notification
 
 - Set a workspace **soft** limit (email alert) and **hard** limit (spend cap) before the first deploy.
-  Two environments and two Supabase Cloud projects is the intended cost shape, and it should not be
+  Two environments and two Railway Postgres databases is the intended cost shape, and it should not be
   discovered on an invoice (ADR-0022 §8.1).
 - Add a **project webhook** on deployment failure. Webhooks are project-scoped, so one covers both
   environments; test the endpoint before creating it, because repeated failures pause a webhook for 24
@@ -489,7 +476,7 @@ railway environment edit --project <project-id> --environment staging --service-
 railway environment edit --project <project-id> --environment staging --service-config <service> \
   build.dockerfilePath Dockerfile
 railway environment edit --project <project-id> --environment staging --service-config <service> \
-  build.watchPatterns '["Dockerfile",".dockerignore","package.json","pnpm-lock.yaml","pnpm-workspace.yaml",".npmrc","turbo.json","apps/mobile/package.json","apps/server/**","apps/admin/**","packages/shared/**","packages/ui/**","supabase/migrations/**"]'
+  build.watchPatterns '["Dockerfile",".dockerignore","package.json","pnpm-lock.yaml","pnpm-workspace.yaml",".npmrc","turbo.json","apps/mobile/package.json","apps/server/**","apps/admin/**","packages/shared/**","packages/ui/**","db/migrations/**"]'
 railway environment edit --project <project-id> --environment staging --service-config <service> \
   deploy.healthcheckPath /api/status
 railway environment edit --project <project-id> --environment staging --service-config <service> \
@@ -598,11 +585,10 @@ The authoring file is the same for both environments. `ctx.isEnvironment("produc
 - `EXPECTED_ENVIRONMENT=production` (staging: `staging`);
 - App Sleeping off (staging: on).
 
-`EXPECTED_SUPABASE_PROJECT_REF` is the literal production ref
-(`nhqprycfpafwvspzeehh`), not `preserve()`: the ref is not a secret and was created by #75, so writing it
-makes the pre-deploy guard explicit instead of leaving an operator to remember a preserved variable. The
-operator still supplies `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and
-`MAPBOX_SECRET_TOKEN`. The production service is declared but not applied until #82. Run
+`EXPECTED_ENVIRONMENT` is a literal per environment: the pre-deploy guard refuses to migrate a
+database whose Railway environment does not match it. The operator supplies `BETTER_AUTH_SECRET`
+(a preserved variable) and `MAPBOX_SECRET_TOKEN`; `DATABASE_URL` is wired from the declared Postgres.
+The production service is declared but not applied until its cutover flip. Run Run
 `railway config plan --environment production` first and treat a create-only plan as the reviewed change.
 
 CI has two drift jobs. `iac-drift` covers staging on every push and pull request. `iac-drift-production`
@@ -652,7 +638,11 @@ checkout that has the repository (the scripts need `tsx`, which is deliberately 
    mapping and the export timestamp the seed is required to carry. Verify the counts in SQL first, then
    through `/api/status` after the first production deploy.
 
-## 3.12 Production data plane (ticket #75)
+## 3.12 Production data plane (ticket #75) — superseded by ADR-0035
+
+> **Historical record.** The verification below was run against the former Supabase production
+> project. Since ADR-0035 (PR-C) the production database is a Railway Postgres provisioned at the
+> cutover; `pnpm check:data-plane -- --env production` is the probe that now verifies it.
 
 The production Supabase project exists: `komyuter-production`, ref `nhqprycfpafwvspzeehh`, organization
 `lkytnwldwnfjrlxwsbgf`, region **`ap-southeast-1` (Singapore)**, created 2026-11-08. It is a second
@@ -707,21 +697,20 @@ list in the dashboard SQL Editor:
 select version from supabase_migrations.schema_migrations order by version;
 ```
 
-Save the result as `production-migrations.txt` (one version per line), then:
+With the target's `DATABASE_URL` in hand (for example via `railway run --environment production`):
 
 ```bash
-SUPABASE_URL="https://nhqprycfpafwvspzeehh.supabase.co" \
-SUPABASE_SERVICE_ROLE_KEY="<service-role key>" \
-ADMIN_EMAIL="admin@komyuter.ph" \
-pnpm check:data-plane -- --migration-list production-migrations.txt
+pnpm check:data-plane -- --env production
 ```
 
-The checker compares the saved list with `supabase/migrations/` and fails on a missing or extra version.
-`--migration-list` also accepts a saved `supabase migration list` table.
+The probe checks reachability, PostGIS presence, migration parity against `db/migrations/` (the
+`schema_migrations` history must match the chain exactly), and a seeded Super Admin owner. PR-C
+replaced the Supabase-era probe (auth-policy checks against the hosted Auth API) with this
+target-native version.
 
 **Residual risk.** The owner's email is the documented dev email. The password is not the dev credential
 — the script's dev-credential probe refuses it — and `ALLOW_DEV_CREDENTIAL=false` is the second line of
-defence, but a production Account should not reuse the dev identity's email. Renaming it is an Auth
+defence, but a production Account should not reuse the dev identity's email. Renaming it is an Accounts-UI
 operation with no repository step; do it before the first release if that address is not the owner's.
 
 ## 4. Exit criterion (M1 is closed by this, not by the merge)

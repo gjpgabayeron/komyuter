@@ -260,6 +260,8 @@ export interface DetourStopEntity {
 
 /** A detour-stop authoring input (order comes from the array position). */
 export interface DetourStopInput {
+  /** The existing row this input replaces (D1). Unknown ids create a stop. */
+  detour_stop_id?: string;
   name: string;
   location: GeoPoint;
   type?: StopType;
@@ -284,9 +286,15 @@ export interface DetourEntity {
   updated_at: string;
   created_by: Attribution;
   updated_by: Attribution;
+  /** The Direction Version the write produced (M2d aggregate versioning). */
+  direction_version?: number;
+  /** RA-10: detour-scoped ranges the loop move invalidated. */
+  restriction_warnings?: string[];
 }
 
 export interface SaveDetourPayload {
+  /** The Direction Version this write is based on (M2d). */
+  base_version?: number;
   label: string;
   entry: GeoPoint;
   exit: GeoPoint;
@@ -334,15 +342,19 @@ export async function updateDetour(
 
 export async function deleteDetour(
   detourId: string,
-): Promise<{ detour_id: string }> {
-  const { data } = await api.delete<{ detour_id: string }>(
-    `/api/admin/detours/${detourId}`,
-  );
+  baseVersion: number,
+): Promise<{ detour_id: string; direction_version: number }> {
+  const { data } = await api.delete<{
+    detour_id: string;
+    direction_version: number;
+  }>(`/api/admin/detours/${detourId}?base_version=${baseVersion}`);
   return data;
 }
 
 /** A restriction's writable fields. `from`/`to` are base-polyline indices. */
 export interface SaveRestrictionPayload {
+  /** The Direction Version this write is based on (M2d). */
+  base_version?: number;
   from_coord_index: number;
   to_coord_index: number;
   kind: RestrictionKind;
@@ -351,6 +363,11 @@ export interface SaveRestrictionPayload {
 
 export type UpdateRestrictionPayload = Partial<SaveRestrictionPayload> & {
   is_active?: boolean;
+};
+
+/** A restriction plus the Direction Version its write produced. */
+export type RestrictionSaveResult = Restriction & {
+  direction_version?: number;
 };
 
 export async function listRestrictions(
@@ -365,8 +382,8 @@ export async function listRestrictions(
 export async function createRestriction(
   directionId: string,
   payload: SaveRestrictionPayload,
-): Promise<Restriction> {
-  const { data } = await api.post<Restriction>(
+): Promise<RestrictionSaveResult> {
+  const { data } = await api.post<RestrictionSaveResult>(
     `/api/admin/directions/${directionId}/restrictions`,
     payload,
   );
@@ -376,8 +393,8 @@ export async function createRestriction(
 export async function updateRestriction(
   restrictionId: string,
   patch: UpdateRestrictionPayload,
-): Promise<Restriction> {
-  const { data } = await api.put<Restriction>(
+): Promise<RestrictionSaveResult> {
+  const { data } = await api.put<RestrictionSaveResult>(
     `/api/admin/restrictions/${restrictionId}`,
     patch,
   );
@@ -386,10 +403,16 @@ export async function updateRestriction(
 
 export async function deactivateRestriction(
   restrictionId: string,
-): Promise<{ restriction_id: string; is_active: boolean }> {
+  baseVersion: number,
+): Promise<{
+  restriction_id: string;
+  is_active: boolean;
+  direction_version: number;
+}> {
   const { data } = await api.delete<{
     restriction_id: string;
     is_active: boolean;
-  }>(`/api/admin/restrictions/${restrictionId}`);
+    direction_version: number;
+  }>(`/api/admin/restrictions/${restrictionId}?base_version=${baseVersion}`);
   return data;
 }
