@@ -24,14 +24,14 @@ Two long-lived environments, and promotion runs one way. The mapping and its rea
 | Stage     | Ref                         | Environment                                  | Database               | Migrations                            |
 | --------- | --------------------------- | -------------------------------------------- | ---------------------- | ------------------------------------- |
 | Work      | `feat/*`, `fix/*`, `docs/*` | none                                         | local compose DB       | `pnpm --filter server db:reset`       |
-| Integrate | `dev` (PR + CI required)    | —                                            | local stack            | the SQL chain is the source of truth  |
+| Integrate | `dev` (PR + CI required)    | —                                            | local compose Postgres | the SQL chain is the source of truth  |
 | Stage     | merge into `dev`            | Railway environment **staging**              | Railway PG, staging    | shared runner **before** deploy       |
 | Release   | merge `dev` → `main`        | Railway environment **production**, approval | Railway PG, production | same files, then deploy the container |
 
 - Merging into `dev` deploys staging; merging into `main` deploys production. Tags (`vX.Y.Z`) **record**
   the release — they do not trigger the deploy.
 - **Never `drizzle-kit push`** against any environment: it mutates a database directly and records no
-  migration history, which is how the local stack's history once fell three migrations behind its schema.
+  migration history, which is how the local database's history once fell three migrations behind its schema.
 - Never apply a local seed script to a deployed environment, and keep `ALLOW_DEV_CREDENTIAL=false` in both.
 - `ADMIN_ORIGINS` must equal the environment's own origin **before** the first sign-in: the origin guard
   refuses an un-allowlisted `Origin`, and browsers send one on same-origin POSTs.
@@ -137,7 +137,7 @@ Then check, in order:
    `postgres` still reads _and writes_ its own data under the chain's constraints.
 
 Rehearse the migration step here too — run the command the platform will run, inside the image, against
-the local stack:
+the local compose Postgres:
 
 ```bash
 docker run --rm -e DATABASE_URL=postgresql://postgres:postgres@host.docker.internal:54322/postgres \
@@ -236,18 +236,19 @@ fails. The dashboard remains the only **writer**; this is the read side.
 
 No dashboard surface can create the first Account: every admin route is behind the auth guard, which
 checks membership of `admin_users`, and login refuses any identity not already in that table. So the
-first Account is created out of band, holding the service-role key:
+first Account is created out of band, directly against the database and the in-process auth store
+(ADR-0035):
 
 ```bash
-# From a checkout, with production values exported:
-#   DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ADMIN_EMAIL, ADMIN_PASSWORD
+# From a checkout, with the target DATABASE_URL reachable (e.g. through a tunnel):
+#   DATABASE_URL, BETTER_AUTH_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD
 pnpm --filter server bootstrap:owner
 ```
 
-It creates the auth identity (with `email_confirm: true` — `signInWithPassword` refuses an unconfirmed
-email) and the `admin_users` row, and is idempotent: re-running adopts the existing identity. As of
-migration `0007`, that row also carries `role_id = 'administrator'` and `is_super_admin = true`: the
-ownership property, not a Role (ADR-0019).
+It creates the Better Auth identity (the `"user"` row) and the `admin_users` row — the foreign key
+between them means neither exists without the other — and is idempotent: re-running adopts the existing
+identity. The `admin_users` row carries `role_id = 'administrator'` and `is_super_admin = true`; that
+is the ownership property, not a Role (ADR-0019).
 
 ### 2.1 Promote the owner on an environment that predates M2a
 
@@ -256,7 +257,7 @@ does not guess which Account is the owner — `admin_users` had no timestamp to 
 SQL would be wrong for every environment but one. Mark the owner explicitly, once per environment:
 
 ```bash
-# OWNER_EMAIL, plus DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+# OWNER_EMAIL, plus DATABASE_URL
 OWNER_EMAIL=owner@example.com pnpm --filter server promote:owner
 ```
 
@@ -271,11 +272,12 @@ management is used.
 > email/password pair whenever `ALLOW_DEV_CREDENTIAL=false` — regardless of whether the identity is a
 > real Account. So seeding production with the dev credential _and_ setting `ALLOW_DEV_CREDENTIAL=false`
 > (which step 3 requires) yields an owner who cannot sign in at all, which would break M1's exit
-> criterion rather than satisfy it. Choose a different password when bootstrapping the Cloud project.
+> criterion rather than satisfy it. Choose a different password when bootstrapping the owner.
 
 Run this from a machine that has the repository, **not** inside the service: the script needs `tsx`,
-which is a devDependency and deliberately absent from the runtime image, and the service-role key
-should not be baked into the image either.
+which is a devDependency and deliberately absent from the runtime image, and the owner credential and
+auth secret should not be baked into the image either. The database has no public endpoint, so point
+`DATABASE_URL` at the tunnel (see `docs/ROLLBACK.md` Path B).
 
 ## 3. Railway service
 
@@ -327,7 +329,7 @@ has started looking healthy.
 | ---------------------- | ------------------------------------------------------------------------------ |
 | `DATABASE_URL`         | Railway Postgres private-network connection string (Postgres/PostGIS).         |
 | `BETTER_AUTH_URL`      | Better Auth base URL (optional; local rehearsal).                              |
-| `BETTER_AUTH_SECRET`   | Better Auth signing secret — required (ADR-0035).                              |     |
+| `BETTER_AUTH_SECRET`   | Better Auth signing secret — required (ADR-0035).                              |
 | `ADMIN_ORIGINS`        | The service's **own** origin — defence in depth, not a cross-origin necessity. |
 | `ALLOW_DEV_CREDENTIAL` | `false`. The documented dev credential must be refused.                        |
 | `MAPBOX_SECRET_TOKEN`  | Server-side snapping/geocoding token (ADR-0016).                               |
@@ -371,12 +373,9 @@ wrapper) and the chain at `/app/db/migrations`, and the IaC sets
 `preDeploy: ["/app/deploy/pre-deploy.mjs"]` with `preDeployTimeoutSeconds: 300`. The wrapper requires
 `DATABASE_URL`, `RAILWAY_ENVIRONMENT_NAME` and `EXPECTED_ENVIRONMENT`, refuses a mismatch, and only
 then runs the shared runner (`node deploy/db-migrate.mjs --env <name>`, plus `--confirm-production` in
-production) against the database's private endpoint. It is unit-tested in CI; the live staging
-rehearsal is the remaining confirmation.
-
-For M1 it was left **empty** and the chain was applied by hand, which is what §1 already does. The table
-below records why the earlier command form could not be used and why the image-owned executable is the
-replacement.
+production) against the database's private endpoint. It is unit-tested in CI and has run in both
+environments since the 2026-12-31 cutover. The table below preserves the M1 measurement that ruled out
+the earlier inline command forms and led to the image-owned executable.
 
 What does **not** work is the command this section previously documented. Each row below was measured
 against the platform rather than assumed:
@@ -388,8 +387,8 @@ against the platform rather than assumed:
 | `… --db-url ${{DATABASE_URL}}`                    | Accepted by validation; substitution unconfirmed                                                                                                                    |
 | `SUPABASE_DB_URL` instead of `--db-url`           | **Dead end** — the CLI ignores it (`Cannot find project ref. Have you run supabase link?`)                                                                          |
 
-So `deploy.preDeployCommand` was left **empty** for M1 and the chain was applied by hand, which is what §1
-already does. M4 replaced that with the image-owned executable above.
+So `deploy.preDeployCommand` was left **empty** for M1 and the chain was applied by hand. M4 replaced that
+with the image-owned executable above.
 
 Two properties of the eventual step are settled, and are worth carrying forward:
 
@@ -401,11 +400,12 @@ Two properties of the eventual step are settled, and are worth carrying forward:
 A failed pre-deploy does not take the site down — the previous healthy deployment keeps serving — which is
 why four failed deployments during this provisioning left the URL answering throughout.
 
-Applying the chain by hand is therefore the M1 procedure, and the documents say so rather than implying
-the platform does it:
+Applying the chain by hand is now an incident tool rather than the normal path: a guarded run against a
+deployed database goes over a tunnel to the private endpoint (`docs/ROLLBACK.md` Path B) — the normal
+path is the platform running `pre-deploy.mjs` before each deploy:
 
 ```bash
-DATABASE_URL="<this environment's DATABASE_URL>" node deploy/db-migrate.mjs --env staging
+DATABASE_URL="<tunnel URL>" node deploy/db-migrate.mjs --env staging --dry-run
 ```
 
 A _local_ URL needs no TLS parameters (the runner skips TLS on loopback hosts); see
@@ -459,7 +459,8 @@ identically, with and without `railway link` — so go through the dashboard for
 expose and verify each field afterwards with `describe-service`. And `source.checkSuites` ("Wait for CI") is
 not among the flags below because nothing reachable here can set it: neither MCP tool exposes it, and the
 CLI's edit is a no-op, so §3.1's requirement is a dashboard setting. `deploy.preDeployCommand` is likewise
-absent, deliberately — §3.4 records why it stays empty.
+absent from the CLI example below: `.railway/railway.ts` owns `preDeploy: ["/app/deploy/pre-deploy.mjs"]`
+(§3.4).
 
 ```bash
 railway link --project komyuter
@@ -719,19 +720,21 @@ refused.
 - **Rollback automation.** The procedure is `docs/ROLLBACK.md`, deliberately operator-driven: the
   three recovery paths are chosen on evidence (the boot provenance line, the deployment list, the
   migration history) that the platform does not hold in a form a button could read. **IaC adoption**
-  (`.railway/railway.ts`) and the pipeline form of merge→staging are implemented on `feat/m4-cicd`; the
-  live production service, the seed and both drills remain M4's closing steps.
+  (`.railway/railway.ts`) and the pipeline form of merge→staging are merged and live in both
+  environments; production was seeded and deployed and both rollback drills ran on staging on
+  2026-11-10 (their record is `docs/ROLLBACK.md` §Exercise log, kept from the Supabase era; the
+  Railway-native equivalents are written but not re-run).
   `docs/adr/0022-railway-platform-utilization.md` §2 refuses `railway.json`/`railway.toml` outright —
   the format cannot be adopted by a new service and stops being read on 2026-12-01.
-- **A claim that either rollback drill has been performed.** `docs/ROLLBACK.md` designs two staging
-  drills and dates neither: its exercise log is empty until someone runs them.
+- **A claim that either rollback drill has been performed on the Railway Postgres stack.** The two
+  recorded drills predate the 2026-12-31 cutover; `docs/ROLLBACK.md` dates them and does not claim more.
 - **CDN caching.** One origin serves the SPA and `/api/*`, so edge caching would cache API responses.
   This is the one platform feature that is actively unsafe in this topology (ADR-0022, non-goals).
 - **Buckets, volumes, WAF Under Attack Mode, static outbound IP and shared variables** are each refused,
   with reasons, in ADR-0022's non-goals.
 - **PR preview environments** are out of scope: an ephemeral environment per pull request needs a
   per-PR database, which is not justified at this scale.
-- **Server tests in CI.** CI runs format, lint, typecheck, the admin suite and build — the server's
-  integration suite stays a local pre-merge obligation, so a server-side regression can still merge
-  green. `docs/ROADMAP.md` records this as a known risk rather than a covered one. The platform's "wait
-  for CI" setting (§3.1) refuses a red pipeline but does not change this.
+- **Server tests in the main CI job.** `.github/workflows/ci.yml` runs format, lint, typecheck, the
+  admin suite and build; the server suite (unit + integration) runs in the path-filtered
+  `.github/workflows/server-integration.yml` against a service Postgres. A server change still waits on
+  that separate workflow, and the platform's "wait for CI" setting (§3.1) only refuses a red pipeline.

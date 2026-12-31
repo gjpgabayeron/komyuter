@@ -17,7 +17,7 @@
 - **Safety net:** drafts (24 h local storage), undo/redo (5 history kinds), styled confirm dialogs, connection-banner + session-expiry handling, atomic save with conflict recovery.
 - **Auth:** one Account per person, invited with a server-generated Temporary Password; email + password over `POST /api/auth/login`; token kept in `localStorage`; `GET /api/admin/me` re-validates on boot; global revocation on logout. A Temporary Password holds the Account on `/change-password` outside the AppShell and the server admits nothing else meanwhile (`403 PASSWORD_CHANGE_REQUIRED`); any Account may change its own password later from the account menu by supplying the current one.
 - **Design language:** The Route Sign — flat enamel sign-plate grammar, pure white ground, signboard green-blue + signal amber, ≤4 px corners, no shadows (see `DESIGN.md`, Appendix E).
-- **Not yet built (roadmap):** no-stop segments, shared fare calculator, Overview + Export pages (currently placeholders), dataset import. Each is marked `Planned` in the FR/SC tables and expanded in §6.
+- **Not yet built (roadmap):** Overview and Export pages (currently placeholders) and the dataset import UI. No-stop segments, the shared fare calculator, geocoding and the detour/restriction editors are implemented (§6). Each remaining item is marked `Planned` in the FR/SC tables and expanded in §6.
 
 ## 2. Repo layout & how the admin fits
 
@@ -72,7 +72,7 @@ komyuter/
 | Client store      | zustand                                                                    | `plottingStore`, `uiStore` (sidebar mode)                                    |
 | HTTP              | axios                                                                      | envelope unwrap, token header, session expiry, connection banner             |
 | State persistence | localStorage                                                               | admin session token + route **drafts** (24 h TTL)                            |
-| Tests             | Vitest (node env, no jsdom)                                                | 42 suites in `apps/admin/src/tests` (see §5.11)                              |
+| Tests             | Vitest (node + jsdom)                                                      | `apps/admin/src/tests` (see §5.11)                                           |
 | Build             | `tsc && vite build`                                                        |                                                                              |
 
 **Server surface (what the dashboard talks to):**
@@ -214,7 +214,7 @@ Metadata is part of the Draft too: a name/code/colour/active/fare-config change 
 
 Pure logic lives in `lib/` and is unit-tested: `capabilities` (including `fareAccess`), `coords`, `connections`, `draft`, `merge` (three-way merge + resolution), `plottingStore`, `plottingHistory`, `overlap`, `overviewCache`, `overviewFade`, `routeColors`, `sections`, `stopShapes`, `tiles`, `workspaceGeometry`, `workspaceUiState`, `poiSearch`, `session`, `sessionExpired`, `requireAuth`, `restore`, `features/routes/conflict/mergeInputs` (workspace ↔ merge mapping), fare `format`/`validation`.
 
-**Tests:** 76 Vitest suites / 713 tests in `apps/admin/src/tests` (node + jsdom; `pnpm --filter admin test` reports both counts), plus 22 tests in `packages/shared` (fare calculator and export contract). Quality gates: `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm --filter admin test`, `pnpm --filter @komyuter/shared test`, plus the server gates (`pnpm --filter server typecheck`, `pnpm --filter server test` — the integration suite needs the local compose Postgres + `apps/server/.env`).
+**Tests:** Vitest suites in `apps/admin/src/tests` (node + jsdom; `pnpm --filter admin test` reports the current file and test counts), plus the shared suite for the fare calculator and export contract (`pnpm --filter @komyuter/shared test`). Quality gates: `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm --filter admin test`, `pnpm --filter @komyuter/shared test`, plus the server gates (`pnpm --filter server typecheck`, `pnpm --filter server test` — the integration suite needs the local compose Postgres + `apps/server/.env`).
 
 ## 6. Roadmap — planned & upcoming
 
@@ -356,7 +356,7 @@ pnpm dev                                  # turbo: runs server + admin
 
 Open `http://localhost:5173`, sign in with the admin credential. Without `MAPBOX_SECRET_TOKEN`, plotting works but snapping shows the degraded mock-path warning.
 
-Quality gates before commit: `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm --filter admin test`, `pnpm --filter server typecheck`, `pnpm --filter server test` (integration suite needs the local stack up). Tests are written first per `specs/001-local-supabase-backend/tasks.md` (TDD: red before implementation).
+Quality gates before commit: `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm --filter admin test`, `pnpm --filter server typecheck`, `pnpm --filter server test` (integration suite needs the local compose Postgres up: `pnpm --filter server db:up`, plus `apps/server/.env`). Tests are written first (TDD: red before implementation); the server's original per-task plan is `specs/001-local-supabase-backend/tasks.md`.
 
 ---
 
@@ -375,7 +375,7 @@ discounted = fare × (1 - discount_rate)
 
 - The **displayed** fare is always the exact per-leg total.
 - The Dijkstra **internal** cost is base-on-board + marginal ₱1.80/km — deliberately NOT the per-edge LTFRB formula. Do not "fix" it.
-- Planned: `@komyuter/shared` owns `fareCalculator` + shared types — reuse, never reimplement.
+- `@komyuter/shared` owns `fareCalculator` + shared types — reuse, never reimplement.
 
 ## Appendix E — Design tokens (`apps/admin/src/index.css`, Route Sign grammar)
 
@@ -406,9 +406,23 @@ discounted = fare × (1 - discount_rate)
 | 0015 | Workspace floating plates over the map (five-track grid)                         | live                                                |
 | 0016 | Require `MAPBOX_SECRET_TOKEN`; remove mock/OSM fallbacks                         | **proposed** — not yet implemented                  |
 | 0017 | Backend navigation runtime — keep Node CRUD, extract a native navigation service | decided — seam only, no migration                   |
-| 0018 | Deployment topology and production data plane                                    | decided — implemented in milestone M1               |
+| 0018 | Deployment topology and production data plane                                    | decided — implemented (M1); pipeline live (M4)      |
 | 0019 | Authorization model — Roles as data, Super Admin as ownership                    | decided — implemented in milestones M2a and M2b     |
 | 0020 | Concurrent-plotting safety — version stamp and client-side merge                 | decided — implemented in milestone M2c              |
+| 0021 | Branching, environments, one database per environment                            | decided — live; database now Railway (0035)         |
+| 0022 | Railway platform utilization and deploy mechanics                                | decided — implemented and live (M1, M4)             |
+| 0023 | Documentation scope — why and rules, not how                                     | decided — live                                      |
+| 0024 | Route workspace context column (supersedes ADR-0015 §2's track list)             | decided — implemented                               |
+| 0025 | Attribution — `created_by`/`updated_by` are Account references                   | decided — implemented                               |
+| 0026 | Service area and coverage — two boundaries, server-enforced                      | decided — implementation not started                |
+| 0027 | Dataset versions, proposals and publish — snapshots with a pointer               | decided — implementation not started                |
+| 0028 | Direction waypoints — shaping points, snap modes and manual segments             | decided — implementation not started                |
+| 0029 | Open routing and geocoding stack — remove Mapbox from the critical path          | decided — implementation not started                |
+| 0030 | Mobile renderer and Geo-AR — MapLibre on both surfaces                           | decided — implementation not started                |
+| 0031 | Stop identity survives a save — upsert instead of replace                        | decided — implemented in milestone M2c              |
+| 0033 | Route header and detour switcher                                                 | accepted — implemented 2026-11-03                   |
+| 0034 | A lossless dataset export (v1.2)                                                 | decided — implemented in milestone M4               |
+| 0035 | Railway Postgres + in-app auth (Better Auth), retiring Supabase                  | decided — implemented; cutover 2026-12-31           |
 
 ## Appendix H — Glossary
 
@@ -418,7 +432,7 @@ discounted = fare × (1 - discount_rate)
 - **Connection** — a `from`/`to` stop pair; the chain of connections produces the direction polyline.
 - **Draft** — in-progress plotted stops persisted to `localStorage` per Account (24 h TTL), with the base it was loaded from.
 - **Snap** — road-following of the chain polyline via the Mapbox directions proxy; auto-committed into history.
-- **Detour** — a nested alternative path for a direction, defined by entry/exit points + a detour polyline + commuter/driver instructions + notable stops (ADR-0008); data + API exist, UI planned (R1).
-- **Restriction** — a **coordinate-index range** of a direction's base polyline with boarding/alighting rules (`reason` + `affects`); `affects = both` = no-stop segment (UI planned, R3).
+- **Detour** — a nested alternative path for a direction, defined by entry/exit points + a detour polyline + commuter/driver instructions + notable stops (ADR-0008); edited in the right properties rail and managed from the header branch popover (ADR-0033).
+- **Restriction** — a **coordinate-index range** of a direction's base polyline with boarding/alighting rules (`reason` + `affects`); `affects = both` = no-stop segment (dedicated restriction mode, R3).
 - **Fare configuration** — a named LTFRB fare table; exactly one default.
 - **Base / Return** — the two directions of a route; return is auto-derived from base (ADR-0011).
