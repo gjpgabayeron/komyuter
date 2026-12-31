@@ -24,9 +24,22 @@ let pg;
 try {
   pg = createRequire(import.meta.url)("pg");
 } catch {
-  pg = createRequire(new URL("../apps/server/package.json", import.meta.url))(
-    "pg",
-  );
+  // Repo layout (apps/server/node_modules) and image layout
+  // (/app/server/node_modules) anchor `pg` differently.
+  let lastErr;
+  for (const anchor of [
+    "../apps/server/package.json",
+    "../server/package.json",
+  ]) {
+    try {
+      pg = createRequire(new URL(anchor, import.meta.url))("pg");
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (!pg) throw lastErr;
 }
 
 const DEFAULT_DIR = fileURLToPath(new URL("../db/migrations", import.meta.url));
