@@ -39,7 +39,11 @@ import { useRestrictionSave } from "@/features/restrictions/useRestrictionSave";
 import type { DraftBase, DraftPayload, DraftSummary } from "@/lib/draft";
 import type { DraftStop } from "@/lib/plottingStore";
 import { connectionsFromStops } from "@/lib/connections";
-import type { DirectionEntity, RouteDetail } from "@/features/routes/routesApi";
+import type {
+  DirectionEntity,
+  DirectionSaveResult,
+  RouteDetail,
+} from "@/features/routes/routesApi";
 import { getRoute, snapPreview } from "@/features/routes/routesApi";
 import { toDraftStops } from "@/features/routes/stopPayload";
 import {
@@ -1128,62 +1132,92 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const applySavedDirection = (
+    startRouteId: string | null,
+    result: DirectionSaveResult,
+    rebase: SaveRebase | undefined,
+    owned: boolean,
+  ): void => {
+    toast.success("Route plotted and saved.");
+    const restrictionWarnings = result.restriction_warnings ?? [];
+    if (restrictionWarnings.length > 0) {
+      toast.warning(
+        `Saved, but ${restrictionWarnings.length} restriction${
+          restrictionWarnings.length === 1 ? "" : "s"
+        } no longer match the new path. Re-range them: ${restrictionWarnings.join(" ")}`,
+        { duration: 12000 },
+      );
+    }
+    if (!owned) {
+      // The visitor left after the write: the departed Route's draft slot is
+      // the only thing that still belongs to this save.
+      if (userId && startRouteId) {
+        clearDraft(userId, startRouteId, result.direction_id);
+      }
+      return;
+    }
+    // Reflect the persisted state in the draft and clear any pending edits.
+    const store = usePlottingStore.getState();
+    store.setDirectionId(result.direction_id);
+    store.setStops(toDraftStops(result.stops), result.base_polyline);
+    applyBaseRebase(rebase);
+    void queryClient.invalidateQueries({
+      queryKey: routeKeys.restrictions(result.direction_id),
+    });
+    store.captureSavedBaseline(result.version);
+    store.setSnap({
+      status: "idle",
+      polyline: null,
+      distanceMeters: null,
+      snapped: false,
+      warning: null,
+    });
+    store.setSelection(clearSelection);
+    store.clearHistory();
+    // RA-33: the create slot (directionId === null) is superseded by the
+    // Direction this save created.
+    if (userId) clearDraft(userId, store.routeId, null);
+    if (userId) clearDraft(userId, store.routeId, store.directionId);
+    draftWriterRef.current?.cancel();
+    refreshDrafts();
+    setConflict(false);
+    setSaveHalf(null);
+  };
+
   /** Applies one Save Cycle outcome to the workspace (the adapter half). */
   const applySaveOutcome = (
     startRouteId: string | null,
+    startEpoch: number,
     outcome: SaveOutcome,
   ): void => {
+    const isOwned = (): boolean => {
+      const live = usePlottingStore.getState();
+      return live.routeId === startRouteId && live.routeVisit === startEpoch;
+    };
     if (outcome.kind === "saved") {
+      const owned = isOwned();
       if (outcome.direction && outcome.directionOwnershipLost) {
-        applyBaseRebase(outcome.rebase);
-        applyMetaRebase(outcome.rebase);
+        // The Direction write succeeded but the visitor had already left;
+        // only the departed draft slot is cleared (no toast, no store write).
         if (userId && startRouteId) {
           clearDraft(userId, startRouteId, outcome.direction.direction_id);
         }
         return;
       }
       if (outcome.direction) {
-        const result = outcome.direction;
-        toast.success("Route plotted and saved.");
-        const restrictionWarnings = result.restriction_warnings ?? [];
-        if (restrictionWarnings.length > 0) {
-          toast.warning(
-            `Saved, but ${restrictionWarnings.length} restriction${
-              restrictionWarnings.length === 1 ? "" : "s"
-            } no longer match the new path. Re-range them: ${restrictionWarnings.join(" ")}`,
-            { duration: 12000 },
-          );
-        }
-        // Reflect the persisted state in the draft and clear any pending edits.
-        const store = usePlottingStore.getState();
-        store.setDirectionId(result.direction_id);
-        store.setStops(toDraftStops(result.stops), result.base_polyline);
+        applySavedDirection(
+          startRouteId,
+          outcome.direction,
+          outcome.rebase,
+          owned,
+        );
+      } else if (owned) {
         applyBaseRebase(outcome.rebase);
-        void queryClient.invalidateQueries({
-          queryKey: routeKeys.restrictions(result.direction_id),
-        });
-        store.captureSavedBaseline(result.version);
-        store.setSnap({
-          status: "idle",
-          polyline: null,
-          distanceMeters: null,
-          snapped: false,
-          warning: null,
-        });
-        store.setSelection(clearSelection);
-        store.clearHistory();
-        // RA-33: the create slot (directionId === null) is superseded by the
-        // Direction this save created.
-        if (userId) clearDraft(userId, store.routeId, null);
-        if (userId) clearDraft(userId, store.routeId, store.directionId);
-        draftWriterRef.current?.cancel();
-        refreshDrafts();
-        setConflict(false);
-        setSaveHalf(null);
+        applyMetaRebase(outcome.rebase);
       }
       if (outcome.metadata) {
         const metadata = outcome.metadata;
-        applyMetaRebase(outcome.rebase);
+        if (owned) applyMetaRebase(outcome.rebase);
         if (usePlottingStore.getState().routeId === startRouteId) {
           usePlottingStore.getState().setRouteMeta(metadata.meta);
         }
@@ -1197,7 +1231,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
           draftWriterRef.current?.cancel();
           refreshDrafts();
         }
-      } else {
+      } else if (outcome.direction && owned) {
         applyMetaRebase(outcome.rebase);
       }
       if (usePlottingStore.getState().routeId === startRouteId) {
@@ -1210,9 +1244,23 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       }
       return;
     }
-    // Every non-saved outcome carries only base/meta-version re-base values.
-    applyBaseRebase(outcome.rebase);
-    applyMetaRebase(outcome.rebase);
+    // Non-saved outcomes: a saved Direction result is carried when the
+    // metadata half failed after the Direction half persisted. Apply its
+    // effects before the conflict/refusal handling, exactly as the old
+    // savePlot sequence did; ownership guards the deferred writes.
+    const owned = isOwned();
+    if ("direction" in outcome && outcome.direction) {
+      applySavedDirection(
+        startRouteId,
+        outcome.direction,
+        outcome.rebase,
+        owned,
+      );
+    }
+    if (owned) {
+      applyBaseRebase(outcome.rebase);
+      applyMetaRebase(outcome.rebase);
+    }
     switch (outcome.kind) {
       case "superseded":
         return;
@@ -1359,6 +1407,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     saveInFlightRef.current = true;
     const startStore = usePlottingStore.getState();
     const startRouteId = startStore.routeId;
+    const startEpoch = startStore.routeVisit;
     const snapshot: SaveCycleSnapshot = {
       routeId: startRouteId,
       store: liveSaveState(),
@@ -1436,7 +1485,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
           replace: (warnings) => setRestrictionWarnings(warnings),
         },
       });
-      applySaveOutcome(startRouteId, outcome);
+      applySaveOutcome(startRouteId, startEpoch, outcome);
     } finally {
       saveInFlightRef.current = false;
       usePlottingStore.getState().setSaving(false);

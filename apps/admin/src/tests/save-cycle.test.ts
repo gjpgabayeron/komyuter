@@ -466,6 +466,56 @@ describe("runSaveCycle", () => {
     expect(outcome.kind).toBe("saved");
   });
 
+  it("carries the saved direction on a metadata conflict", async () => {
+    const ports = makePorts();
+    vi.mocked(ports.updateMetadata).mockRejectedValue(
+      new ApiError("VERSION_CONFLICT", "The route moved.", 409, 7),
+    );
+    const outcome = await runSaveCycle(
+      snapshot({ store: storeState({ routeMeta: { ...meta, name: "New" } }) }),
+      ports,
+    );
+    expect(outcome.kind).toBe("conflict");
+    if (outcome.kind === "conflict") {
+      expect(outcome.half).toBe("metadata");
+      expect(outcome.direction).toEqual(savedResult);
+    }
+  });
+
+  it("carries the saved direction on a non-conflict metadata error", async () => {
+    const ports = makePorts();
+    vi.mocked(ports.updateMetadata).mockRejectedValue(
+      new Error("network down"),
+    );
+    const outcome = await runSaveCycle(
+      snapshot({ store: storeState({ routeMeta: { ...meta, name: "New" } }) }),
+      ports,
+    );
+    expect(outcome).toMatchObject({
+      kind: "refused",
+      code: "save-failed",
+      message: "network down",
+      direction: savedResult,
+    });
+  });
+
+  it("carries the saved direction when ownership is lost on a metadata conflict", async () => {
+    const live = storeState();
+    const ports = makePorts(live);
+    vi.mocked(ports.updateMetadata).mockImplementation(async () => {
+      live.routeVisit = 2;
+      throw new ApiError("CONFLICT", "The route moved.", 409);
+    });
+    const outcome = await runSaveCycle(
+      snapshot({ store: storeState({ routeMeta: { ...meta, name: "New" } }) }),
+      ports,
+    );
+    expect(outcome).toMatchObject({
+      kind: "superseded",
+      direction: savedResult,
+    });
+  });
+
   it("maps a missing route to a deleted outcome", async () => {
     const ports = makePorts();
     vi.mocked(ports.saveDirection).mockRejectedValue(

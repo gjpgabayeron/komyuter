@@ -410,7 +410,12 @@ export async function runSaveCycle(
           ) {
             // W4: a batch that outlived its Route must not raise a conflict
             // plate over the Route that is open now.
-            if (!stillOwned()) return withRebase({ kind: "superseded" });
+            if (!stillOwned()) {
+              return withRebase({
+                kind: "superseded",
+                direction: savedDirection,
+              });
+            }
             // RA-24/H2: remember the version the metadata write lost
             // against, whether or not a Direction was saved in this batch.
             if (error.currentVersion != null) {
@@ -422,12 +427,14 @@ export async function runSaveCycle(
               half: "metadata",
               directionSaved,
               currentVersion: error.currentVersion,
+              direction: savedDirection,
             });
           }
           return withRebase({
             kind: "refused",
             code: "save-failed",
             message: error instanceof Error ? error.message : undefined,
+            direction: savedDirection,
           });
         }
       } else {

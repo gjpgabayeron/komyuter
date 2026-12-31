@@ -149,7 +149,13 @@ export type SaveOutcome = {
       baseMetaVersion: number | null;
       baseSeedKey: string;
     }
-  | { kind: "refused"; code: SaveRefusalCode; message?: string }
+  | {
+      kind: "refused";
+      code: SaveRefusalCode;
+      message?: string;
+      /** Present when the Direction half already persisted before this refusal. */
+      direction?: DirectionSaveResult;
+    }
   | {
       kind: "conflict";
       half: "direction" | "metadata" | "child";
@@ -161,13 +167,14 @@ export type SaveOutcome = {
       mergeOpened?: boolean;
       /** True when the direction half completed before the metadata conflict. */
       directionSaved?: boolean;
+      /** Present when the Direction half already persisted before this conflict. */
+      direction?: DirectionSaveResult;
     }
-  | { kind: "superseded" }
+  | { kind: "superseded"; direction?: DirectionSaveResult }
   | {
       kind: "deleted";
       routeExists: boolean;
       routeName: string;
-      directionGone?: boolean;
     }
 );
 
