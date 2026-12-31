@@ -21,7 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isStopSelected, clearSelection, selectStop } from "@/lib/selection";
 import { usePlottingStore } from "@/lib/plottingStore";
-import { projectPointOnPolyline } from "@/lib/coords";
+import { projectPointOnPolyline } from "@komyuter/shared";
 import { getStopShape, type StopShape } from "@/lib/stopShapes";
 import { SHAPE_CLASS } from "./map/constants";
 import { pathFromConnections } from "@/lib/connections";

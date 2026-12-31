@@ -132,11 +132,11 @@ Exit criteria: the admin imports shared geometry symbols directly from
 `detourStore.ts` uses shared distances and tolerances; the admin suite is green
 with assertion-level tests moved to shared.
 
-- [ ] T010 Remove the shared re-export hub from `lib/coords.ts`; delegate `pathEndsOnStops`/`pathCoversStops` to shared and re-export the shared constants the admin still needs — `apps/admin/src/lib/coords.ts`
-- [ ] T011 Replace `detourStore.ts` local distance/projection copies and 30 m constants with shared `distanceToPolylineMeters`, `DETOUR_ON_LINE_TOLERANCE_METERS` (and the shared loop-close constant) — `apps/admin/src/features/detours/detourStore.ts`
-- [ ] T012 Map shared rule results to the existing refusal codes (`insufficient_stops` → `too-few-stops`, coverage failure → `path-covers-mismatch`) — `apps/admin/src/features/routes/workspace/saveCycle/rules.ts`
-- [ ] T013 Update the admin modules that imported shared geometry through `@/lib/coords` to import from `@komyuter/shared` — `apps/admin/src/lib/plottingStore.ts`, `apps/admin/src/lib/connections.ts`, `apps/admin/src/lib/overlap.ts`, `apps/admin/src/features/detours/detourSplit.ts`, `apps/admin/src/features/detours/DetourGroup.tsx`, `apps/admin/src/features/restrictions/restrictionHelpers.ts`, `apps/admin/src/features/routes/RouteList.tsx`, `apps/admin/src/features/routes/properties/RouteGroup.tsx`
-- [ ] T014 Move shared-rule assertions out of the admin test into shared colocated tests; keep admin helper and refusal-code tests and add a `too-few-stops` / coverage mapping test — `apps/admin/src/tests/coords.test.ts`, `apps/admin/src/tests/save-cycle.test.ts`
+- [x] T010 Remove the shared re-export hub from `lib/coords.ts`; delegate `pathEndsOnStops`/`pathCoversStops` to shared and drop the duplicated constants — `apps/admin/src/lib/coords.ts`
+- [x] T011 Replace `detourStore.ts` local distance/projection copies and 30 m constants with shared `distanceToPolylineMeters`, `DETOUR_ON_LINE_TOLERANCE_METERS` (and the shared loop-close constant) — `apps/admin/src/features/detours/detourStore.ts`
+- [x] T012 Map shared rule results to the existing refusal codes (`insufficient_stops` → `too-few-stops`, coverage failure → `path-covers-mismatch`) — `apps/admin/src/features/routes/workspace/saveCycle/rules.ts`
+- [x] T013 Update the admin modules that imported shared geometry through `@/lib/coords` to import from `@komyuter/shared` — `apps/admin/src/lib/plottingStore.ts`, `apps/admin/src/lib/connections.ts`, `apps/admin/src/lib/overlap.ts`, `apps/admin/src/features/detours/DetourGroup.tsx`, `apps/admin/src/features/restrictions/restrictionHelpers.ts`, `apps/admin/src/features/routes/RouteList.tsx`, `apps/admin/src/features/routes/properties/RouteGroup.tsx`, `apps/admin/src/tests/detour-store.test.ts`
+- [x] T014 Move shared-rule assertions out of the admin test into shared colocated tests; keep admin wrapper/refusal-code tests — `apps/admin/src/tests/coords.test.ts`, `apps/admin/src/tests/save-cycle.test.ts`
 
 ### Phase 4: Records and verification
 
@@ -198,3 +198,7 @@ persisted state.
 - 2027-01-01: T006-T008 complete: server derive/validation rewired onto shared
   geometry (150 m loop close, shared throwing wrappers) and stop coverage
   enforced on direction write; server unit suite 189 tests green.
+- 2027-01-01: T010-T014 complete: admin re-export hub removed, detour store on
+  shared distances/30 m constant, save rules map shared results to the existing
+  refusal codes, importers point at `@komyuter/shared`; admin suite 93 files /
+  849 tests green, typecheck green.

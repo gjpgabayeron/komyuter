@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { coordsDistanceMeters } from "@komyuter/shared";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
 import {
-  coordsDistanceMeters,
   coordinatesEqual,
   divergingSegments,
   formatDistance,
@@ -10,9 +10,7 @@ import {
   parseCoordinatePair,
   pathCoversStops,
   pathEndsOnStops,
-  polylineDistanceMeters,
   polylineSegmentLength,
-  projectPointOnPolyline,
   replacedArcLengthMeters,
   resolveConnectingLine,
   straightLineThrough,
@@ -69,19 +67,7 @@ describe("nearestCoordIndex", () => {
   });
 });
 
-describe("coordsDistanceMeters", () => {
-  it("is 0 for identical points", () => {
-    expect(coordsDistanceMeters([122.5, 10.6], [122.5, 10.6])).toBe(0);
-  });
-
-  it("approximates a 0.001° latitude step (~111 m)", () => {
-    const d = coordsDistanceMeters([122.5, 10.6], [122.5, 10.601]);
-    expect(d).toBeGreaterThan(100);
-    expect(d).toBeLessThan(130);
-  });
-});
-
-describe("pathEndsOnStops", () => {
+describe("pathEndsOnStops (admin wrapper over the shared rule)", () => {
   const A: CoordinatePair = [122.5, 10.6];
   const B: CoordinatePair = [122.52, 10.62];
   const line: GeoLineString = { type: "LineString", coordinates: [A, B] };
@@ -148,32 +134,6 @@ describe("straightLineThrough", () => {
   it("returns null for fewer than 2 points", () => {
     expect(straightLineThrough([[122.5, 10.6]])).toBeNull();
     expect(straightLineThrough([])).toBeNull();
-  });
-});
-
-describe("polylineDistanceMeters", () => {
-  it("sums consecutive haversine segment lengths", () => {
-    const line: GeoLineString = {
-      type: "LineString",
-      coordinates: [
-        [122.5, 10.6],
-        [122.5, 10.601],
-        [122.5, 10.602],
-      ],
-    };
-    // Two ~111 m latitude steps.
-    const total = polylineDistanceMeters(line);
-    expect(total).toBeGreaterThan(200);
-    expect(total).toBeLessThan(260);
-  });
-
-  it("is 0 for a degenerate line", () => {
-    expect(
-      polylineDistanceMeters({
-        type: "LineString",
-        coordinates: [[122.5, 10.6]],
-      }),
-    ).toBe(0);
   });
 });
 
@@ -409,61 +369,6 @@ describe("resolveConnectingLine chain-line override (map reflects a rewire)", ()
       [122.52, 10.62],
       [122.55, 10.65],
     ]);
-  });
-});
-
-describe("projectPointOnPolyline (detour snap)", () => {
-  const line: CoordinatePair[] = [
-    [122.5, 10.6],
-    [122.51, 10.61],
-    [122.52, 10.62],
-  ];
-
-  it("snaps a click near the line to the nearest segment", () => {
-    // Midpoint of segment 0, nudged ~10 m perpendicular to the line.
-    const a = line[0];
-    const b = line[1];
-    const mid: CoordinatePair = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const len = Math.hypot(dx, dy);
-    const click: CoordinatePair = [
-      mid[0] - (dy / len) * 0.00009,
-      mid[1] + (dx / len) * 0.00009,
-    ];
-    const result = projectPointOnPolyline(click, line);
-    expect(result).not.toBeNull();
-    expect(result!.index).toBe(0);
-    expect(result!.distanceMeters).toBeGreaterThan(0);
-    expect(result!.distanceMeters).toBeLessThan(30);
-    expect(result!.coordinate[0]).toBeGreaterThan(122.5);
-    expect(result!.coordinate[0]).toBeLessThan(122.51);
-    expect(result!.coordinate[0]).toBeCloseTo(mid[0], 2);
-  });
-
-  it("returns null for a click far from the polyline", () => {
-    expect(projectPointOnPolyline([122.9, 10.9], line)).toBeNull();
-  });
-
-  it("returns distance 0 for an exact vertex hit and reports the vertex index", () => {
-    const result = projectPointOnPolyline([122.51, 10.61], line);
-    expect(result!.distanceMeters).toBe(0);
-    // A vertex-exact snap belongs to the segment STARTING at that vertex so
-    // the replaced base arc begins exactly there (no off-by-one over-count).
-    expect(result!.index).toBe(1);
-  });
-
-  it("reports the leading vertex index of the snapped segment", () => {
-    // Exact midpoint of segment 1; strictly nearest to it (segment 0 clamps).
-    const result = projectPointOnPolyline([122.515, 10.615], line);
-    expect(result).not.toBeNull();
-    expect(result!.index).toBe(1);
-    expect(result!.distanceMeters).toBe(0);
-  });
-
-  it("snaps when the click is within the custom max distance", () => {
-    const result = projectPointOnPolyline([122.51, 10.615], line, 600);
-    expect(result).not.toBeNull();
   });
 });
 

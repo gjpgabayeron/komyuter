@@ -1,19 +1,14 @@
-import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
 import {
   coordsDistanceMeters,
-  polylineDistanceMeters,
+  DETOUR_ON_LINE_TOLERANCE_METERS,
+  ENDPOINT_TOLERANCE_METERS,
+  LOOP_CLOSE_TOLERANCE_METERS,
+  pathCoversStops as sharedPathCoversStops,
+  pathEndpointsOnStops as sharedPathEndpointsOnStops,
   projectPointOnPolyline,
-  DEFAULT_DETOUR_SNAP_TOLERANCE_METERS,
-  type ProjectedPoint,
+  STOP_COVERAGE_TOLERANCE_METERS,
 } from "@komyuter/shared";
-
-export {
-  coordsDistanceMeters,
-  polylineDistanceMeters,
-  projectPointOnPolyline,
-  DEFAULT_DETOUR_SNAP_TOLERANCE_METERS,
-  type ProjectedPoint,
-};
+import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
 
 /** Parses a "lng,lat" string into a coordinate pair. Throws on malformed input. */
 export function parseCoordinatePair(input: string): CoordinatePair {
@@ -59,13 +54,8 @@ export function nearestCoordIndex(
   return bestDistanceSq <= maxDistanceDeg * maxDistanceDeg ? bestIndex : -1;
 }
 
-/** The distance (meters) within which two stops count as "closing" a route
- *  loop (FR-004) — shared by the snap waypoint closure, the chain closure,
- *  and the transient stub logic so the three never disagree. */
-export const LOOP_CLOSE_TOLERANCE_METERS = 150;
-
 /** True when the polyline's last coordinate lies within `LOOP_CLOSE_TOLERANCE_METERS`
- *  of `point` (FR-004 closed-loop detection; mirrors the server's endpoint rule). */
+ *  of `point` (FR-004 closed-loop detection; the shared loop-close tolerance). */
 export function polylineClosesOn(
   polyline: GeoLineString | null | undefined,
   point: CoordinatePair,
@@ -115,39 +105,25 @@ export function divergingSegments(
 }
 
 /**
- * Client-side save pre-validation (mirrors the server's ≈100 m rule): the
- * plotted path must start and end on a stop (FR-017); a loop ending on the
- * start stop is allowed (FR-004).
+ * Client-side save pre-validation over the shared endpoint rule (the server
+ * enforces the same rule): the plotted path must start and end on a stop
+ * (FR-017); a loop ending on the start stop is allowed (FR-004).
  */
 export function pathEndsOnStops(
   polyline: GeoLineString,
   stops: readonly { location: CoordinatePair }[],
-  toleranceMeters = 100,
+  toleranceMeters = ENDPOINT_TOLERANCE_METERS,
 ): { ok: true } | { ok: false; reason: "start" | "end" } {
-  const coordinates = polyline.coordinates;
-  if (coordinates.length === 0 || stops.length < 2) {
-    return { ok: false, reason: "start" };
-  }
-  if (
-    coordsDistanceMeters(coordinates[0], stops[0].location) > toleranceMeters
-  ) {
-    return { ok: false, reason: "start" };
-  }
-  if (
-    coordsDistanceMeters(
-      coordinates[coordinates.length - 1],
-      stops[stops.length - 1].location,
-    ) > toleranceMeters &&
-    coordsDistanceMeters(
-      coordinates[coordinates.length - 1],
-      stops[0].location,
-    ) > toleranceMeters
-  ) {
-    // A loop ends on the START stop, so the end may match either the last or
-    // the first stop (FR-004).
-    return { ok: false, reason: "end" };
-  }
-  return { ok: true };
+  const result = sharedPathEndpointsOnStops(
+    polyline,
+    stops.map((stop) => stop.location),
+    toleranceMeters,
+  );
+  if (result.ok) return { ok: true };
+  return {
+    ok: false,
+    reason: result.reason === "end_mismatch" ? "end" : "start",
+  };
 }
 
 /**
@@ -218,27 +194,24 @@ export function formatDistance(meters: number, unit: "m" | "km"): string {
 }
 
 /**
- * True when EVERY stop lies within `toleranceMeters` of the polyline.
+ * True when EVERY stop lies within `toleranceMeters` of the polyline (the
+ * shared stop-coverage rule; the server enforces the same rule on write).
  *
  * Auto-commit keeps the committed path in lockstep with the stops, so this
  * only fails on genuinely inconsistent drafts — a partial undo that popped the
  * path change but not the stop edit, or a snap failure that left a stale path.
- * Save blocks on it rather than persist mismatched route data (the server only
- * checks endpoints).
+ * Save blocks on it rather than persist mismatched route data.
  */
 export function pathCoversStops(
   polyline: GeoLineString,
   stops: readonly { location: CoordinatePair }[],
-  toleranceMeters = 150,
+  toleranceMeters = STOP_COVERAGE_TOLERANCE_METERS,
 ): boolean {
-  return stops.every((stop) => {
-    const index = nearestCoordIndex(stop.location, polyline.coordinates);
-    if (index < 0) return false;
-    return (
-      coordsDistanceMeters(polyline.coordinates[index], stop.location) <=
-      toleranceMeters
-    );
-  });
+  return sharedPathCoversStops(
+    polyline,
+    stops.map((stop) => stop.location),
+    toleranceMeters,
+  ).ok;
 }
 
 /**
@@ -358,11 +331,6 @@ export type FlankResult =
     }
   | { ok: false; reason: FlankFailureReason };
 
-/** Base polyline whose first/last vertices are this close is a LOOP (Iloilo
- *  routes are loops) — flanking then wraps across the chain ends so the
- *  closing arc is a legitimate detour segment ("last stop → first stop"). */
-const LOOP_CLOSURE_TOLERANCE_METERS = 150;
-
 export function inferDetourFlanks(
   basePolyline: GeoLineString,
   orderedStops: readonly {
@@ -371,16 +339,20 @@ export function inferDetourFlanks(
     location: CoordinatePair;
   }[],
   click: CoordinatePair,
-  snapToleranceMeters = 30,
+  snapToleranceMeters = DETOUR_ON_LINE_TOLERANCE_METERS,
 ): FlankResult {
   if (orderedStops.length < 2) return { ok: false, reason: "no_stops" };
   const coords = basePolyline.coordinates;
   if (coords.length < 2) return { ok: false, reason: "no_path" };
 
+  // Base polyline whose first/last vertices are within the loop-close
+  // tolerance is a LOOP (Iloilo routes are loops) — flanking then wraps across
+  // the chain ends so the closing arc is a legitimate detour segment
+  // ("last stop → first stop").
   const isLoop =
     coords.length >= 3 &&
     coordsDistanceMeters(coords[0], coords[coords.length - 1]) <
-      LOOP_CLOSURE_TOLERANCE_METERS;
+      LOOP_CLOSE_TOLERANCE_METERS;
 
   const positioned = orderedStops.map((stop) => ({
     stop,

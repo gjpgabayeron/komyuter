@@ -1,8 +1,16 @@
+import {
+  coordsDistanceMeters,
+  DETOUR_ON_LINE_TOLERANCE_METERS,
+  distanceToPolylineMeters,
+  polylineDistanceMeters,
+  projectPointOnPolyline,
+} from "@komyuter/shared";
 import type {
   Attribution,
   CoordinatePair,
   GeoLineString,
   GeoPoint,
+  ProjectedPoint,
   StopType,
 } from "@komyuter/shared";
 import { create } from "zustand";
@@ -11,13 +19,7 @@ import type {
   DetourStopInput,
 } from "@/features/routes/routesApi";
 import { snapPreview } from "@/features/routes/routesApi";
-import {
-  coordsDistanceMeters,
-  polylineDistanceMeters,
-  projectPointOnPolyline,
-  replacedArcLengthMeters,
-  type ProjectedPoint,
-} from "@/lib/coords";
+import { replacedArcLengthMeters } from "@/lib/coords";
 
 /**
  * Detour (alternative route) planning state — BRANCHING-NODE model (product
@@ -90,8 +92,6 @@ export type LoopSnapper = (
 
 const COMPOSE_OFF_ROUTE =
   "That point is too far from the route — place the split/merge node near it.";
-/** Split and merge closer than this are degenerate (mirrors server). */
-const NODE_TOO_CLOSE_METERS = 30;
 
 /** "click-to-place" phase of the open detour editor (split → merge → path). */
 export type DetourPlacementMode = "entry" | "exit" | "waypoint";
@@ -133,55 +133,6 @@ export interface DetourDraftSnapshot extends DetourSnapshot {
 }
 
 const HISTORY_LIMIT = 50;
-
-const EARTH_RADIUS_METERS = 6_371_000;
-
-/** D7: planar distance to a segment, matching the server's 30 m on-base test. */
-function distanceToSegmentMeters(
-  point: readonly [number, number],
-  a: readonly [number, number],
-  b: readonly [number, number],
-): number {
-  const scaleX =
-    EARTH_RADIUS_METERS *
-    Math.cos((point[1] * Math.PI) / 180) *
-    (Math.PI / 180);
-  const scaleY = EARTH_RADIUS_METERS * (Math.PI / 180);
-  const px = point[0] * scaleX;
-  const py = point[1] * scaleY;
-  const ax = a[0] * scaleX;
-  const ay = a[1] * scaleY;
-  const bx = b[0] * scaleX;
-  const by = b[1] * scaleY;
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lengthSquared = dx * dx + dy * dy;
-  const t =
-    lengthSquared === 0
-      ? 0
-      : Math.max(
-          0,
-          Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSquared),
-        );
-  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
-}
-
-function distanceToLineMeters(
-  point: readonly [number, number],
-  line: readonly (readonly [number, number])[],
-): number {
-  let min = Number.POSITIVE_INFINITY;
-  for (let index = 1; index < line.length; index += 1) {
-    const a = line[index - 1];
-    const b = line[index];
-    if (!a || !b) continue;
-    min = Math.min(min, distanceToSegmentMeters(point, a, b));
-  }
-  return min;
-}
-
-/** The server's `DETOUR_ON_LINE_TOLERANCE_METERS`. */
-const ON_BASE_TOLERANCE_METERS = 30;
 
 async function snapToLoop(
   coordinates: CoordinatePair[],
@@ -588,7 +539,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           }
           if (
             coordsDistanceMeters(entry.coordinate, snap.coordinate) <
-            NODE_TOO_CLOSE_METERS
+            DETOUR_ON_LINE_TOLERANCE_METERS
           ) {
             set({ snap, refusal: { kind: "degenerate" }, composeError: null });
             return;
@@ -675,7 +626,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         if (
           exit &&
           coordsDistanceMeters(projected.coordinate, exit.coordinate) <
-            NODE_TOO_CLOSE_METERS
+            DETOUR_ON_LINE_TOLERANCE_METERS
         ) {
           set({ refusal: { kind: "degenerate" }, composeError: null });
           return;
@@ -708,7 +659,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         if (
           entry &&
           coordsDistanceMeters(entry.coordinate, projected.coordinate) <
-            NODE_TOO_CLOSE_METERS
+            DETOUR_ON_LINE_TOLERANCE_METERS
         ) {
           set({ refusal: { kind: "degenerate" }, composeError: null });
           return;
@@ -1003,22 +954,22 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         // composition is refused before it is sent, not after a full build.
         const target = get().target;
         if (target) {
-          const splitDistance = distanceToLineMeters(
+          const splitDistance = distanceToPolylineMeters(
             entry.coordinate,
             target.basePolyline.coordinates,
           );
-          if (splitDistance > ON_BASE_TOLERANCE_METERS) {
+          if (splitDistance > DETOUR_ON_LINE_TOLERANCE_METERS) {
             return {
               ok: false,
               reason:
                 "The SPLIT node is no longer on the main route — place it again.",
             };
           }
-          const mergeDistance = distanceToLineMeters(
+          const mergeDistance = distanceToPolylineMeters(
             exit.coordinate,
             target.basePolyline.coordinates,
           );
-          if (mergeDistance > ON_BASE_TOLERANCE_METERS) {
+          if (mergeDistance > DETOUR_ON_LINE_TOLERANCE_METERS) {
             return {
               ok: false,
               reason:

@@ -1,5 +1,6 @@
+import { LOOP_CLOSE_TOLERANCE_METERS } from "@komyuter/shared";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
-import { LOOP_CLOSE_TOLERANCE_METERS, polylineClosesOn } from "./coords";
+import { polylineClosesOn } from "./coords";
 
 /**
  * Stop-chain helpers for the plotting draft. Single-mode (auto) plotting

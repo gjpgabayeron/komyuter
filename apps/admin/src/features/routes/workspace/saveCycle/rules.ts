@@ -1,5 +1,5 @@
+import { pathCoversStops, pathEndpointsOnStops } from "@komyuter/shared";
 import type { GeoLineString } from "@komyuter/shared";
-import { pathCoversStops, pathEndsOnStops } from "@/lib/coords";
 import { pathFromConnections, type Connection } from "@/lib/connections";
 import { ROUTE_COLORS } from "@/features/routes/routeColors";
 import { toStopInput } from "@/features/routes/stopPayload";
@@ -116,20 +116,23 @@ export function validateDirectionSave(
 
   if (saveStops.length < 2) return { ok: false, code: "too-few-stops" };
   if (!polyline) return { ok: false, code: "no-polyline" };
-  const endpoints = pathEndsOnStops(polyline, saveStops);
+  const stopLocations = saveStops.map((stop) => stop.location);
+  const endpoints = pathEndpointsOnStops(polyline, stopLocations);
   if (!endpoints.ok) {
     return {
       ok: false,
       code:
-        endpoints.reason === "start"
-          ? "path-start-mismatch"
-          : "path-end-mismatch",
+        endpoints.reason === "insufficient_stops"
+          ? "too-few-stops"
+          : endpoints.reason === "start_mismatch"
+            ? "path-start-mismatch"
+            : "path-end-mismatch",
     };
   }
   // The committed path must cover EVERY stop, not just the endpoints. A
   // partial undo (path change popped, stop edit still applied) or a snap
   // failure can leave a stale polyline — never persist mismatched data.
-  if (!pathCoversStops(polyline, saveStops)) {
+  if (!pathCoversStops(polyline, stopLocations).ok) {
     return { ok: false, code: "path-covers-mismatch" };
   }
   // The path must also have been derived for the CURRENT stop sequence —

@@ -7,7 +7,7 @@ import {
   type LoopSnapper,
 } from "@/features/detours/detourStore";
 import { detourDraftSignature } from "@/features/detours/target";
-import { projectPointOnPolyline } from "@/lib/coords";
+import { projectPointOnPolyline } from "@komyuter/shared";
 
 const BASE: GeoLineString = {
   type: "LineString",
