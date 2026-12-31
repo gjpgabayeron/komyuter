@@ -103,11 +103,11 @@ Entry criteria: decisions agreed (grilling rounds 1–2).
 Exit criteria: `packages/shared` builds and its full test suite (existing plus
 the new colocated geometry tests) is green; no consumer changed yet.
 
-- [ ] T001 Add the canonical tolerances and their doc comments — `packages/shared/src/geometry/tolerances.ts`
-- [ ] T002 Add `distanceToPolylineMeters`, point `projectPointOnPolyline` at the shared 30 m constant, drop `DEFAULT_DETOUR_SNAP_TOLERANCE_METERS` — `packages/shared/src/geometry/coords.ts`
-- [ ] T003 Add `pathEndpointsOnStops`, `pathCoversStops` and `checkDetourLoopEndpoints` — `packages/shared/src/geometry/path.ts`
-- [ ] T004 Re-export geometry modules from the package entry — `packages/shared/src/index.ts`
-- [ ] T005 [P] Add colocated geometry tests covering every rule, the gap cases (`distanceToSegment`, projection fraction/terminal vertex/empty line/boundary at 30 m, exact 100/150 m boundaries, failing `stopIndex`) — `packages/shared/src/geometry/coords.test.ts`, `packages/shared/src/geometry/path.test.ts`
+- [x] T001 Add the canonical tolerances and their doc comments — `packages/shared/src/geometry/tolerances.ts`
+- [x] T002 Add `distanceToPolylineMeters`, point `projectPointOnPolyline` at the shared 30 m constant, drop `DEFAULT_DETOUR_SNAP_TOLERANCE_METERS` — `packages/shared/src/geometry/coords.ts`
+- [x] T003 Add `pathEndpointsOnStops`, `pathCoversStops` and `checkDetourLoopEndpoints` — `packages/shared/src/geometry/path.ts`
+- [x] T004 Re-export geometry modules from the package entry — `packages/shared/src/index.ts`
+- [x] T005 [P] Add colocated geometry tests covering every rule, the gap cases (`distanceToSegment`, projection fraction/terminal vertex/empty line/boundary at 30 m, exact 100/150 m boundaries, failing `stopIndex`) — `packages/shared/src/geometry/coords.test.ts`, `packages/shared/src/geometry/path.test.ts`
 
 ### Phase 2: Server adopts shared geometry
 
@@ -135,7 +135,7 @@ with assertion-level tests moved to shared.
 - [ ] T010 Remove the shared re-export hub from `lib/coords.ts`; delegate `pathEndsOnStops`/`pathCoversStops` to shared and re-export the shared constants the admin still needs — `apps/admin/src/lib/coords.ts`
 - [ ] T011 Replace `detourStore.ts` local distance/projection copies and 30 m constants with shared `distanceToPolylineMeters`, `DETOUR_ON_LINE_TOLERANCE_METERS` (and the shared loop-close constant) — `apps/admin/src/features/detours/detourStore.ts`
 - [ ] T012 Map shared rule results to the existing refusal codes (`insufficient_stops` → `too-few-stops`, coverage failure → `path-covers-mismatch`) — `apps/admin/src/features/routes/workspace/saveCycle/rules.ts`
-- [ ] T013 Update the admin modules that imported shared geometry through `@/lib/coords` to import from `@komyuter/shared` — `apps/admin/src/features/routes/workspace/plottingStore.ts`, `apps/admin/src/features/routes/workspace/connections.ts`, `apps/admin/src/features/detours/detourSplit.ts`, `apps/admin/src/features/detours/DetourGroup.tsx`, `apps/admin/src/features/routes/RouteList.tsx`, `apps/admin/src/features/routes/properties/RouteGroup.tsx`, `apps/admin/src/features/routes/workspace/overlap.ts`
+- [ ] T013 Update the admin modules that imported shared geometry through `@/lib/coords` to import from `@komyuter/shared` — `apps/admin/src/lib/plottingStore.ts`, `apps/admin/src/lib/connections.ts`, `apps/admin/src/lib/overlap.ts`, `apps/admin/src/features/detours/detourSplit.ts`, `apps/admin/src/features/detours/DetourGroup.tsx`, `apps/admin/src/features/restrictions/restrictionHelpers.ts`, `apps/admin/src/features/routes/RouteList.tsx`, `apps/admin/src/features/routes/properties/RouteGroup.tsx`
 - [ ] T014 Move shared-rule assertions out of the admin test into shared colocated tests; keep admin helper and refusal-code tests and add a `too-few-stops` / coverage mapping test — `apps/admin/src/tests/coords.test.ts`, `apps/admin/src/tests/save-cycle.test.ts`
 
 ### Phase 4: Records and verification
@@ -193,3 +193,5 @@ persisted state.
 - 2027-01-01: Plan created on `feat/shared-geometry-truth`; scope, unified
   tolerances, shared rule shapes, test ownership and workflow agreed in
   grilling rounds 1–2.
+- 2027-01-01: T001-T005 complete: canonical tolerances, shared distance/rule
+  modules and 42 colocated geometry tests; shared suite 64 tests green.
