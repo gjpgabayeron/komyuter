@@ -81,9 +81,22 @@ export function buildDerivedReturn(base: PlotBaseInput): DerivedReturn {
     coordsDistanceMeters(lastCoordinate, base.stops[0].location.coordinates) <=
       LOOP_CLOSE_TOLERANCE_METERS;
   const reversed = [...base.stops].reverse();
-  const stopOrder = isClosed
-    ? [reversed[reversed.length - 1], ...reversed.slice(0, reversed.length - 1)]
-    : reversed;
+  const rotated = [
+    reversed[reversed.length - 1],
+    ...reversed.slice(0, reversed.length - 1),
+  ];
+  // Rotating is only valid when the returned stop list still satisfies the
+  // shared endpoint rule (the return polyline starts at the base's last
+  // coordinate). Between the endpoint tolerance and the loop-close tolerance
+  // the rotation would leave the return's first stop more than 100 m from its
+  // own start, so keep the unrotated reversed stop order instead.
+  const rotatedPassesEndpoints =
+    isClosed &&
+    sharedPathEndpointsOnStops(
+      polyline,
+      rotated.map((stop) => stop.location.coordinates),
+    ).ok;
+  const stopOrder = rotatedPassesEndpoints ? rotated : reversed;
   return {
     label: deriveReturnLabel(base.stops),
     polyline,

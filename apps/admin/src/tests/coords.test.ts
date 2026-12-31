@@ -10,11 +10,17 @@ import {
   parseCoordinatePair,
   pathCoversStops,
   pathEndsOnStops,
+  polylineClosesOn,
   polylineSegmentLength,
   replacedArcLengthMeters,
   resolveConnectingLine,
   straightLineThrough,
 } from "@/lib/coords";
+
+const EARTH_RADIUS_METERS = 6_371_000;
+function offsetNorth(base: CoordinatePair, meters: number): CoordinatePair {
+  return [base[0], base[1] + (meters * 180) / (Math.PI * EARTH_RADIUS_METERS)];
+}
 
 describe("parseCoordinatePair", () => {
   it("parses a lng,lat pair", () => {
@@ -514,6 +520,60 @@ describe("inferDetourFlanks (quick-mode detour authoring)", () => {
     expect(
       inferDetourFlanks(base, chainStops.slice(0, 1), [122.505, 10.605]),
     ).toEqual({ ok: false, reason: "no_stops" });
+  });
+});
+
+describe("loop-close boundary uses one inclusive 150 m rule", () => {
+  const first: CoordinatePair = [122.5, 10.6];
+
+  it("treats a near-150 m base as a loop and a past-150 m base as a chain", () => {
+    const loopStops = [
+      { stop_id: "A", name: "A", location: first },
+      { stop_id: "B", name: "B", location: offsetNorth(first, 100) },
+      { stop_id: "C", name: "C", location: offsetNorth(first, 149) },
+    ];
+    const loopBase: GeoLineString = {
+      type: "LineString",
+      coordinates: loopStops.map((s) => s.location),
+    };
+    const loopResult = inferDetourFlanks(
+      loopBase,
+      loopStops,
+      offsetNorth(first, 149),
+    );
+    expect(loopResult.ok).toBe(true);
+    if (loopResult.ok) {
+      expect(loopResult.viaStop?.stop_id).toBe("C");
+      expect(loopResult.before.stop_id).toBe("B");
+      expect(loopResult.after.stop_id).toBe("A");
+    }
+
+    const chainStops = [
+      { stop_id: "A", name: "A", location: first },
+      { stop_id: "B", name: "B", location: offsetNorth(first, 100) },
+      { stop_id: "C", name: "C", location: offsetNorth(first, 151) },
+    ];
+    const chainBase: GeoLineString = {
+      type: "LineString",
+      coordinates: chainStops.map((s) => s.location),
+    };
+    const chainResult = inferDetourFlanks(
+      chainBase,
+      chainStops,
+      offsetNorth(first, 151),
+    );
+    expect(chainResult).toEqual({ ok: false, reason: "after_last" });
+  });
+
+  it("polylineClosesOn accepts the exact tolerance boundary inclusively", () => {
+    const line: GeoLineString = {
+      type: "LineString",
+      coordinates: [first, offsetNorth(first, 80), offsetNorth(first, 149.9)],
+    };
+    const last = line.coordinates[line.coordinates.length - 1];
+    const measured = coordsDistanceMeters(last, first);
+    expect(polylineClosesOn(line, first, measured)).toBe(true);
+    expect(polylineClosesOn(line, first, measured * (1 - 1e-9))).toBe(false);
   });
 });
 

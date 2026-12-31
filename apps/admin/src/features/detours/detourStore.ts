@@ -1,4 +1,5 @@
 import {
+  checkDetourLoopEndpoints,
   coordsDistanceMeters,
   DETOUR_ON_LINE_TOLERANCE_METERS,
   distanceToPolylineMeters,
@@ -538,7 +539,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
             return;
           }
           if (
-            coordsDistanceMeters(entry.coordinate, snap.coordinate) <
+            coordsDistanceMeters(entry.coordinate, snap.coordinate) <=
             DETOUR_ON_LINE_TOLERANCE_METERS
           ) {
             set({ snap, refusal: { kind: "degenerate" }, composeError: null });
@@ -625,7 +626,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         }
         if (
           exit &&
-          coordsDistanceMeters(projected.coordinate, exit.coordinate) <
+          coordsDistanceMeters(projected.coordinate, exit.coordinate) <=
             DETOUR_ON_LINE_TOLERANCE_METERS
         ) {
           set({ refusal: { kind: "degenerate" }, composeError: null });
@@ -658,7 +659,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         }
         if (
           entry &&
-          coordsDistanceMeters(entry.coordinate, projected.coordinate) <
+          coordsDistanceMeters(entry.coordinate, projected.coordinate) <=
             DETOUR_ON_LINE_TOLERANCE_METERS
         ) {
           set({ refusal: { kind: "degenerate" }, composeError: null });
@@ -974,6 +975,35 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
               ok: false,
               reason:
                 "The MERGE node is no longer on the main route — place it again.",
+            };
+          }
+          // Mirror the shared detour loop gate the server enforces, so a stale
+          // loop left by an in-flight rebuild or restored draft is refused
+          // here instead of failing as a 422 after the save is sent.
+          const loopFailure = checkDetourLoopEndpoints(
+            loop,
+            entry.coordinate,
+            exit.coordinate,
+          );
+          if (loopFailure) {
+            if (loopFailure.reason === "start") {
+              return {
+                ok: false,
+                reason:
+                  "The detour path does not start at the SPLIT node — rebuild the path.",
+              };
+            }
+            if (loopFailure.reason === "end") {
+              return {
+                ok: false,
+                reason:
+                  "The detour path does not end at the MERGE node — rebuild the path.",
+              };
+            }
+            return {
+              ok: false,
+              reason:
+                "The SPLIT and MERGE nodes are too close together — place them farther apart.",
             };
           }
           const trimmedLabel = label.trim().toLowerCase();

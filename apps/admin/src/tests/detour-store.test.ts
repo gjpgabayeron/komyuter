@@ -56,6 +56,23 @@ const SPLIT = [122.5, 10.6] as CoordinatePair;
 const MERGE = [122.52, 10.62] as CoordinatePair;
 const WAYPOINT = [122.505, 10.605] as CoordinatePair;
 
+const EARTH_RADIUS_METERS = 6_371_000;
+function offsetNorth(base: CoordinatePair, meters: number): CoordinatePair {
+  return [base[0], base[1] + (meters * 180) / (Math.PI * EARTH_RADIUS_METERS)];
+}
+
+function detourStopFixture() {
+  return {
+    id: "stop-a",
+    name: "Detour stop",
+    location: WAYPOINT,
+    type: "waiting_area" as const,
+    is_guaranteed_service: false,
+    landmark_hint: null,
+    notes: null,
+  };
+}
+
 function openNewStore() {
   const store = createDetourStore(stubSnap);
   store.getState().openNew(TARGET);
@@ -481,6 +498,89 @@ describe("detour store — M2d detour hardening (D3, D4, D6, D7)", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.reason).toMatch(/SPLIT node is no longer on the main route/i);
+  });
+
+  it("refuses a stale loop that does not start at the split (shared detour rule)", () => {
+    const store = openNewStore();
+    const get = () => store.getState();
+    placeNodes(store);
+    store.setState({
+      loop: {
+        type: "LineString",
+        coordinates: [[122.51, 10.61], WAYPOINT, MERGE],
+      },
+      commuterInstruction: "Take the bypass.",
+    });
+
+    const result = get().validateSave();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toMatch(/does not start at the SPLIT/i);
+  });
+
+  it("refuses a stale loop that does not end at the merge (shared detour rule)", () => {
+    const store = openNewStore();
+    const get = () => store.getState();
+    placeNodes(store);
+    store.setState({
+      loop: {
+        type: "LineString",
+        coordinates: [SPLIT, WAYPOINT, [122.53, 10.63]],
+      },
+      commuterInstruction: "Take the bypass.",
+    });
+
+    const result = get().validateSave();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toMatch(/does not end at the MERGE/i);
+  });
+
+  it("refuses a degenerate split/merge pair at save (shared detour rule)", () => {
+    const store = openNewStore();
+    const get = () => store.getState();
+    store.setState({
+      entry: { coordinate: SPLIT, index: 0 } as never,
+      exit: { coordinate: SPLIT, index: 0 } as never,
+      detourStops: [detourStopFixture()],
+      loop: { type: "LineString", coordinates: [SPLIT, WAYPOINT, SPLIT] },
+      label: "Flood bypass",
+      commuterInstruction: "Take the bypass.",
+    });
+
+    const result = get().validateSave();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toMatch(/too close together/i);
+  });
+
+  it("aligns the placement degenerate boundary with the shared 30 m rule", () => {
+    const baseCoords = [
+      SPLIT,
+      offsetNorth(SPLIT, 29.9),
+      offsetNorth(SPLIT, 30.1),
+      offsetNorth(SPLIT, 100),
+    ];
+    const target: DetourTarget = {
+      ...TARGET,
+      basePolyline: { type: "LineString", coordinates: baseCoords },
+    };
+
+    const withinStore = createDetourStore(stubSnap);
+    withinStore.getState().openNew(target);
+    withinStore.getState().handleMapClick(SPLIT);
+    withinStore.getState().handleMapClick(offsetNorth(SPLIT, 29.9));
+    expect(withinStore.getState().refusal?.kind).toBe("degenerate");
+    expect(withinStore.getState().exit).toBeNull();
+
+    const beyondStore = createDetourStore(stubSnap);
+    beyondStore.getState().openNew(target);
+    beyondStore.getState().handleMapClick(SPLIT);
+    beyondStore.getState().handleMapClick(offsetNorth(SPLIT, 30.1));
+    expect(beyondStore.getState().refusal).toBeNull();
+    expect(beyondStore.getState().exit?.coordinate).toEqual(
+      offsetNorth(SPLIT, 30.1),
+    );
   });
 
   it("refuses a label another detour on the Direction already uses (D7)", () => {

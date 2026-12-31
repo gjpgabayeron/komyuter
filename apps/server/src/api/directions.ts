@@ -785,6 +785,23 @@ export async function registerDirections(
         };
       }
 
+      // A stored plotted direction cannot replace its geometry without the
+      // stops that define the endpoint and coverage rules (the same contract
+      // the plotted branch above enforces). Legacy directions without stop
+      // rows keep the historical patch path.
+      if (body.base_polyline !== undefined) {
+        const storedStops = await db
+          .select({ stop_id: stopsTable.stop_id })
+          .from(stopsTable)
+          .where(eq(stopsTable.direction_id, directionId))
+          .limit(1);
+        if (storedStops.length > 0) {
+          throw validationError(
+            "Replacing a plotted direction's base_polyline requires stops",
+          );
+        }
+      }
+
       const patch: Record<string, unknown> = {};
       if (body.label !== undefined) patch.label = body.label;
       if (body.base_polyline !== undefined)

@@ -350,9 +350,7 @@ export function inferDetourFlanks(
   // the chain ends so the closing arc is a legitimate detour segment
   // ("last stop → first stop").
   const isLoop =
-    coords.length >= 3 &&
-    coordsDistanceMeters(coords[0], coords[coords.length - 1]) <
-      LOOP_CLOSE_TOLERANCE_METERS;
+    coords.length >= 3 && polylineClosesOn(basePolyline, coords[0]);
 
   const positioned = orderedStops.map((stop) => ({
     stop,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
+import { pathEndpointsOnStops as sharedPathEndpointsOnStops } from "@komyuter/shared";
 import {
   buildDerivedReturn,
   deriveReturnLabel,
@@ -106,19 +107,26 @@ describe("buildDerivedReturn", () => {
     expect(derived.label).toBe("To A");
   });
 
-  it("treats a base whose end is within 150 m of the first stop as closed", () => {
-    // 149 m from A: inside the shared loop-close tolerance, so the stop list
-    // rotates to keep A leading the return.
-    const nearClose = offsetNorth(A, 149);
+  it("keeps the unrotated stop order when rotation would violate the endpoint rule", () => {
+    // A valid base in the 100-150 m band: end is 102 m from A (closed by the
+    // 150 m loop-close rule) and 20 m from the last stop C (122 m from A).
+    // Rotating would put A first while the reversed polyline starts at `end`
+    // (>100 m from A), so the derived return must keep the reversed order.
+    const c122 = offsetNorth(A, 122);
+    const end = offsetNorth(A, 102);
     const derived = buildDerivedReturn({
-      label: "Loop",
-      polyline: {
-        type: "LineString",
-        coordinates: [A, B, C, nearClose],
-      },
-      stops: [stop("A", A, 1), stop("B", B, 2), stop("C", C, 3)],
+      label: "Band",
+      polyline: { type: "LineString", coordinates: [A, end] },
+      stops: [stop("A", A, 1), stop("C", c122, 2)],
     });
-    expect(derived.stops.map((s) => s.name)).toEqual(["A", "C", "B"]);
+    expect(derived.stops.map((s) => s.name)).toEqual(["C", "A"]);
+    expect(derived.polyline.coordinates).toEqual([end, A]);
+    expect(
+      sharedPathEndpointsOnStops(
+        derived.polyline,
+        derived.stops.map((s) => s.location.coordinates),
+      ),
+    ).toEqual({ ok: true });
   });
 
   it("does not treat a base ending past 150 m as closed", () => {
