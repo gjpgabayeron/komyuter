@@ -336,6 +336,61 @@ ADR-0031: stop ids are stable from the first save, for both Directions of the pa
 ADR-0028 required that before they could be implemented; the requirement is met, and neither ADR is
 implemented yet.
 
+## Architecture review recommendations (2026-12-31)
+
+The 2026-12-31 architecture review (`improve-codebase-architecture` audit) found nine places where a
+module's interface is larger, or its implementation more duplicated, than the work warrants. They
+are recorded here in recommended order: the three **Strong** candidates first, then the five **Worth
+exploring**, then the one **Speculative**. None is a milestone — each changes shape, not product
+surface — and each travels the M4 pipeline as a `chore/*` or `refactor/*` pull request to `dev`. An
+item that changes a rule the ADRs own records that decision before its code. The audit report itself
+is not checked in; these entries are the record.
+
+**Strong — the recommended next work.**
+
+1. **Pull the Save Cycle out of `RouteWorkspaceProvider`** (in-process). One module owns route
+   queries, draft persistence, conflict merge, history patching and navigation guards, so save rules
+   can only be tested through a jsdom harness. Deepening: a plain-TypeScript Save Cycle module behind
+   a small interface — ownership token, base versions, ordered cycle, conflict re-base — with the
+   provider as the adapter that binds hooks and toasts. ADR-0020's rule is enforced in one place.
+2. **Share one geometry truth** (in-process). The server reimplements distances already in
+   `@komyuter/shared`, and the admin copies the endpoint rule with a different result shape, so
+   save-time and publish-time validation can disagree. Deepening: every distance, tolerance and
+   path-validity rule lives once in shared geometry, consumed by server validation, server derive
+   and admin save validation (ADR-0028 §8).
+3. **One wire contract in `@komyuter/shared`** (in-process). Route, Stop, Direction and Detour are
+   described four times — shared types, shared schemas, server entities, admin `routesApi` — and the
+   copies have drifted. Deepening: one schema per wire entity in shared, with server and admin
+   types derived from it (ADR-0025, ADR-0034).
+
+**Worth exploring — recorded after the Strong three.**
+
+4. **Deploy scripts: one target and guard module** (local-substitutable). Environment guards, pg
+   resolution and chain listing are rewritten in `db-migrate`, `check-data-plane`, `pre-deploy` and
+   `db-reset`, and they have drifted: a modified applied migration fails one script and passes the
+   other. Deepening: one guard module every script imports (ADR-0035 §6).
+5. **One editing-session controller for the four stores** (in-process). "Which editor is live" spans
+   the plotting, detour, detour-preview and restriction stores, with the header, page and provider
+   each writing them directly. Deepening: one module owns opening, closing, Esc order and undo/redo
+   routing.
+6. **One child-write save protocol** (in-process). Detour and restriction saves each carry their own
+   outcome, ownership check and conflict mapping, and the Save Cycle repeats re-base and warning
+   union for both. Deepening: one protocol, two thin adapters, one outcome shape (ADR-0020 §M2d).
+7. **Server read-model seam** (in-process). Row-to-wire mapping is hand-built in every handler,
+   `iso()` is copied in seven modules, and the overview endpoint over-fetches full directions.
+   Deepening: one read-model module — mappers, attribution resolver, direction guard, summary
+   loader — extending the `version.ts` seam.
+8. **One route-metadata module** (in-process). The same five Route metadata fields are compared and
+   normalised with different default rules in five places, including inside the provider file.
+   Deepening: one pure module for fields, defaults, dirty check, patch, equality and merge.
+
+**Speculative — recorded last.**
+
+9. **Storage seam: one adapter, one draft store** (local-substitutable). Four storage paths handle
+   persistence differently, the `StorageLike` seam is copied verbatim, and two barrels re-export
+   nothing. Deepening: one storage adapter over `StorageLike`, one draft store for all three key
+   families, and the pass-through barrels deleted.
+
 ## Deferred and out of scope
 
 These items are deliberately **not** in any milestone. Two of them carry a risk worth stating plainly
