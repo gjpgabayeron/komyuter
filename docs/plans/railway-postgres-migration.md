@@ -353,12 +353,12 @@ all green on staging; rollback levers tested once (var flip back) before declari
 Entry criteria: Gate G4 passed on staging; T003's answer known. Exit criteria (Gate G5): checklist
 green on production; rollback window closed by explicit decision.
 
-- [ ] T033 Provision production per T003 path: if the service does not exist yet (#82), provision
+- [x] T033 Provision production per T003 path: if the service does not exist yet (#82), provision
       directly with the final topology (no Supabase flip to undo); if it exists, repeat
       T027–T031 against production under the ADR-0021 approval gate (`dev`→`main` promotion).
-- [ ] T034 Seed production from the production Supabase export (never from staging); verify counts
+- [x] T034 Seed production from the production Supabase export (never from staging); verify counts
       against the T002 production baseline.
-- [ ] T035 Close or supersede the parked `feat/production-data-plane` branch based on T025 outcome.
+- [x] T035 Close or supersede the parked `feat/production-data-plane` branch based on T025 outcome.
 
 ### Phase 7: Cleanup and records
 
@@ -617,3 +617,23 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   **Gate G4 met** (checklist green + rollback lever tested; PITR
   deferred per ADR-0035 → volume + logical backups). Next: Phase 6
   production (#110) under ADR-0021 approval.
+- 2026-12-31: Phase 6 production cutover executed (#110, T033–T035):
+  **Gate G5 met.** Promotion PR #115 merged (`743a6bea`) under
+  ADR-0021 after the user-approved temporary branch-protection
+  relaxation (restore at Phase 7 IaC apply). Production Postgres
+  provisioned as the manual equivalent of the IaC graph (PG17
+  `postgresprod` on its volume; the PG18 template was deleted and
+  recreated — name divergence recorded), flipped via the private
+  reference with a fresh `BETTER_AUTH_SECRET`, chain applied
+  in-network by pre-deploy. The Dec-30 production baseline imported
+  6 routes / 12 directions / 194 stops / 1 fare_config (proved
+  current via prod `/api/status`; pooler refresh unreachable —
+  Phase 5 deviation class); the single prod owner identity was
+  recreated forced-change. Validation green; rollback lever
+  exercised uninterrupted; dead `SUPABASE_*` vars deleted.
+  Deviations: serving image via `railway up` feat tree (main lacks
+  `7f9a4f5`+`212e06c` until Phase 7 alignment); PITR deferred per
+  ADR-0035 → volume+logical; volume backup schedule
+  dashboard-pending both envs. Rollback-window decision: Supabase
+  production kept intact until Phase 7 decommission (T038). Next:
+  Phase 7 cleanup (#111).
