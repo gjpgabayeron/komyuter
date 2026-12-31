@@ -14,10 +14,10 @@ import {
   isRouteMetaDirty,
   metaFromRoute,
   routeMetaPatch,
-  runSaveCycle,
+  SaveCycle,
   validateDirectionSave,
-  type SaveCyclePorts,
-  type SaveCycleSnapshot,
+  type SaveCycleContext,
+  type SaveCycleDeps,
   type SaveCycleStoreState,
 } from "@/features/routes/workspace/saveCycle";
 
@@ -146,52 +146,73 @@ function storeState(
   };
 }
 
-function snapshot(
-  overrides: Partial<SaveCycleSnapshot> = {},
-): SaveCycleSnapshot {
+function contextState(
+  overrides: Partial<SaveCycleContext> = {},
+): SaveCycleContext {
   return {
-    routeId: "r1",
-    store: storeState(),
     routeQuery: { isPending: false, isError: false, data: detail },
     routes: [summary],
     detourOpen: false,
     restrictionDirty: false,
-    base,
-    baseMeta: meta,
-    baseMetaVersion: 5,
-    metaVersion: null,
     ...overrides,
   };
 }
 
-function makePorts(live: SaveCycleStoreState = storeState()) {
-  const ports: SaveCyclePorts = {
-    live: vi.fn(() => live),
-    resolvePendingSnap: vi.fn(async () => {}),
-    saveDetour: vi.fn(async (version: number) => ({
-      ok: true as const,
-      directionVersion: version + 1,
-    })),
-    saveRestriction: vi.fn(async (version: number) => ({
-      ok: true as const,
-      directionVersion: version + 1,
-    })),
-    saveDirection: vi.fn(async () => savedResult),
-    updateMetadata: vi.fn(async () => summary),
-    resolveDirectionConflict: vi.fn(async () => "resolved" as const),
-    readBase: vi.fn(() => ({
-      base,
-      baseMeta: meta,
-      baseMetaVersion: 5,
-      metaVersion: null,
-    })),
-    warnings: {
-      add: vi.fn(),
-      clearId: vi.fn(),
-      replace: vi.fn(),
+function makeCycle(
+  options: {
+    live?: SaveCycleStoreState;
+    context?: SaveCycleContext;
+    seed?: boolean;
+    deps?: Partial<SaveCycleDeps>;
+  } = {},
+) {
+  const live = options.live ?? storeState();
+  const context = options.context ?? contextState();
+  const deps: SaveCycleDeps = {
+    store: {
+      read: vi.fn(() => live),
+      resolvePendingSnap: vi.fn(async () => {}),
     },
+    context: vi.fn(() => context),
+    persistDirection: vi.fn(async () => savedResult),
+    persistMetadata: vi.fn(async () => summary),
+    children: {
+      detour: vi.fn(async (version: number) => ({
+        ok: true as const,
+        directionVersion: version + 1,
+      })),
+      restriction: vi.fn(async (version: number) => ({
+        ok: true as const,
+        directionVersion: version + 1,
+      })),
+    },
+    resolveConflict: vi.fn(async () => "resolved" as const),
+    setWarnings: vi.fn(),
+    ...options.deps,
   };
-  return ports;
+  const cycle = new SaveCycle(
+    deps,
+    options.seed === false
+      ? {}
+      : {
+          base,
+          baseMeta: meta,
+          baseMetaVersion: 5,
+          metaVersion: null,
+          baseSeedKey: "r1/d1",
+        },
+  );
+  return { cycle, deps, live, context };
+}
+
+function collectedWarnings(
+  setWarnings: SaveCycleDeps["setWarnings"],
+): string[] {
+  let current: string[] = [];
+  for (const call of vi.mocked(setWarnings).mock.calls) {
+    current = call[0](current);
+  }
+  return current;
 }
 
 describe("saveCycle rules", () => {
@@ -276,110 +297,98 @@ describe("saveCycle rules", () => {
   });
 });
 
-describe("runSaveCycle", () => {
+describe("SaveCycle controller", () => {
   it("saves the halves in order and threads the direction version", async () => {
-    const live = storeState();
-    const ports = makePorts(live);
-    vi.mocked(ports.saveDetour).mockImplementation(async (version) => ({
+    const { cycle, deps } = makeCycle({
+      context: contextState({ detourOpen: true, restrictionDirty: true }),
+    });
+    vi.mocked(deps.children.detour).mockImplementation(async (version) => ({
       ok: true,
       directionVersion: version + 1,
       warningsAdded: ["w-detour"],
     }));
-    vi.mocked(ports.saveRestriction).mockImplementation(async (version) => ({
-      ok: true,
-      directionVersion: version + 1,
-      warningIdsCleared: ["r1"],
-    }));
-    const outcome = await runSaveCycle(
-      snapshot({ detourOpen: true, restrictionDirty: true }),
-      ports,
+    vi.mocked(deps.children.restriction).mockImplementation(
+      async (version) => ({
+        ok: true,
+        directionVersion: version + 1,
+        warningIdsCleared: ["r1"],
+      }),
     );
-    expect(ports.saveDetour).toHaveBeenCalledWith(3);
-    expect(ports.saveRestriction).toHaveBeenCalledWith(4);
-    expect(ports.saveDirection).toHaveBeenCalledWith(
+    const outcome = await cycle.save();
+    expect(deps.children.detour).toHaveBeenCalledWith(3);
+    expect(deps.children.restriction).toHaveBeenCalledWith(4);
+    expect(deps.persistDirection).toHaveBeenCalledWith(
       expect.objectContaining({ editingId: "d1", baseVersion: 5 }),
     );
-    expect(outcome.kind).toBe("saved");
-    expect(ports.warnings.add).toHaveBeenCalledWith(["w-detour"]);
-    expect(ports.warnings.clearId).toHaveBeenCalledWith("r1");
-    expect(ports.warnings.replace).toHaveBeenCalledWith([]);
+    expect(outcome.status).toBe("saved");
+    expect(outcome.applied.direction).toEqual(savedResult);
+    expect(collectedWarnings(deps.setWarnings)).toEqual(["w-detour"]);
+    expect(outcome.next?.base?.version).toBe(6);
+    expect(outcome.next?.baseSeedKey).toBe("r1/d1");
   });
 
-  it("saves metadata after the direction and reports the new base", async () => {
-    const ports = makePorts();
+  it("saves metadata after the direction and advances the base", async () => {
     const editedMeta = { ...meta, name: "New" };
-    vi.mocked(ports.saveDirection).mockResolvedValue({
+    const { cycle, deps } = makeCycle({
+      live: storeState({ routeMeta: editedMeta }),
+    });
+    vi.mocked(deps.persistDirection).mockResolvedValue({
       ...savedResult,
       restriction_warnings: ["r-stale"],
     });
-    vi.mocked(ports.updateMetadata).mockResolvedValue({
+    vi.mocked(deps.persistMetadata).mockResolvedValue({
       ...summary,
       name: "New",
       version: 6,
     });
-    const outcome = await runSaveCycle(
-      snapshot({ store: storeState({ routeMeta: editedMeta }) }),
-      ports,
-    );
-    expect(ports.updateMetadata).toHaveBeenCalledWith({
+    const outcome = await cycle.save();
+    expect(deps.persistMetadata).toHaveBeenCalledWith({
       patch: { name: "New" },
       baseVersion: 5,
     });
-    expect(ports.warnings.replace).toHaveBeenCalledWith(["r-stale"]);
-    expect(outcome.kind).toBe("saved");
-    if (outcome.kind === "saved") {
-      expect(outcome.directionSaved).toBe(true);
-      expect(outcome.metadata).toMatchObject({
-        kind: "written",
-        version: 6,
-        meta: { name: "New" },
-      });
-    }
-    expect(outcome.rebase).toMatchObject({
-      baseSeedKey: "r1/d1",
-      baseMetaVersion: 6,
-      metaVersion: null,
+    expect(outcome.status).toBe("saved");
+    expect(outcome.applied.metadata).toMatchObject({
+      kind: "written",
+      version: 6,
+      meta: { name: "New" },
     });
-    expect(outcome.rebase?.base?.version).toBe(6);
+    expect(outcome.next?.baseMetaVersion).toBe(6);
+    expect(outcome.next?.metaVersion).toBeNull();
   });
 
   it("adopts the existing base direction on a create draft", async () => {
     const live = storeState({ directionId: null, draftDirty: true });
-    const ports = makePorts(live);
-    const outcome = await runSaveCycle(
-      snapshot({ store: storeState({ directionId: null }), base: null }),
-      ports,
-    );
-    expect(outcome.kind).toBe("adopted");
-    if (outcome.kind === "adopted") {
-      expect(outcome.directionId).toBe("d1");
-      expect(outcome.base.version).toBe(3);
-      expect(outcome.baseSeedKey).toBe("r1/d1");
-    }
-    expect(ports.saveDirection).not.toHaveBeenCalled();
+    const { cycle, deps } = makeCycle({ live, seed: false });
+    const outcome = await cycle.save();
+    expect(outcome.status).toBe("adopted");
+    expect(outcome.applied.adoptedDirectionId).toBe("d1");
+    expect(cycle.state().base?.version).toBe(3);
+    expect(cycle.state().baseSeedKey).toBe("r1/d1");
+    expect(deps.persistDirection).not.toHaveBeenCalled();
   });
 
   it("refuses a create draft while the route detail is still loading", async () => {
     const live = storeState({ directionId: null });
-    const ports = makePorts(live);
-    const outcome = await runSaveCycle(
-      snapshot({
-        store: storeState({ directionId: null }),
-        base: null,
+    const { cycle } = makeCycle({
+      live,
+      seed: false,
+      context: contextState({
         routeQuery: { isPending: true, isError: false, data: undefined },
       }),
-      ports,
-    );
-    expect(outcome).toEqual({ kind: "refused", code: "route-not-loaded" });
+    });
+    const outcome = await cycle.save();
+    expect(outcome).toMatchObject({
+      status: "refused",
+      reason: "route-not-loaded",
+    });
   });
 
   it("refuses a create draft when the base direction is deactivated", async () => {
     const live = storeState({ directionId: null });
-    const ports = makePorts(live);
-    const outcome = await runSaveCycle(
-      snapshot({
-        store: storeState({ directionId: null }),
-        base: null,
+    const { cycle } = makeCycle({
+      live,
+      seed: false,
+      context: contextState({
         routeQuery: {
           isPending: false,
           isError: false,
@@ -389,143 +398,187 @@ describe("runSaveCycle", () => {
           },
         },
       }),
-      ports,
-    );
-    expect(outcome).toEqual({
-      kind: "refused",
-      code: "base-direction-inactive",
+    });
+    const outcome = await cycle.save();
+    expect(outcome).toMatchObject({
+      status: "refused",
+      reason: "base-direction-inactive",
     });
   });
 
   it("stops as superseded when the visit changes during an await", async () => {
     const live = storeState();
-    const ports = makePorts(live);
-    vi.mocked(ports.saveDetour).mockImplementation(async (version) => {
+    const { cycle, deps } = makeCycle({
+      live,
+      context: contextState({ detourOpen: true }),
+    });
+    vi.mocked(deps.children.detour).mockImplementation(async (version) => {
       live.routeVisit = 2;
       return { ok: true, directionVersion: version + 1 };
     });
-    const outcome = await runSaveCycle(snapshot({ detourOpen: true }), ports);
-    expect(outcome.kind).toBe("superseded");
-    expect(ports.saveDirection).not.toHaveBeenCalled();
+    const outcome = await cycle.save();
+    expect(outcome.status).toBe("superseded");
+    expect(deps.persistDirection).not.toHaveBeenCalled();
   });
 
-  it("re-bases the base version on a child conflict", async () => {
-    const live = storeState();
-    const ports = makePorts(live);
-    vi.mocked(ports.saveDetour).mockResolvedValue({
+  it("re-bases the controller base on a child conflict", async () => {
+    const { cycle, deps } = makeCycle({
+      context: contextState({ detourOpen: true }),
+    });
+    vi.mocked(deps.children.detour).mockResolvedValue({
       ok: false,
       conflictVersion: 9,
     });
-    const outcome = await runSaveCycle(snapshot({ detourOpen: true }), ports);
+    const outcome = await cycle.save();
     expect(outcome).toMatchObject({
-      kind: "conflict",
-      half: "child",
+      status: "conflict",
+      reason: "child-conflict",
       child: "detour",
       currentVersion: 9,
     });
-    expect(outcome.rebase?.base?.version).toBe(9);
+    expect(cycle.state().base?.version).toBe(9);
+    expect(outcome.next?.base?.version).toBe(9);
   });
 
-  it("records the lost version on a metadata conflict", async () => {
-    const ports = makePorts();
-    vi.mocked(ports.updateMetadata).mockRejectedValue(
+  it("records the lost version on a metadata conflict and carries the direction", async () => {
+    const { cycle, deps } = makeCycle({
+      live: storeState({ routeMeta: { ...meta, name: "New" } }),
+    });
+    vi.mocked(deps.persistMetadata).mockRejectedValue(
       new ApiError("VERSION_CONFLICT", "The route moved.", 409, 7),
     );
-    const outcome = await runSaveCycle(
-      snapshot({ store: storeState({ routeMeta: { ...meta, name: "New" } }) }),
-      ports,
-    );
+    const outcome = await cycle.save();
     expect(outcome).toMatchObject({
-      kind: "conflict",
-      half: "metadata",
-      directionSaved: true,
+      status: "conflict",
+      reason: "metadata-conflict",
       currentVersion: 7,
-      rebase: { metaVersion: 7 },
+    });
+    expect(outcome.applied.direction).toEqual(savedResult);
+    expect(cycle.state().metaVersion).toBe(7);
+  });
+
+  it("carries the saved direction on a non-conflict metadata error", async () => {
+    const { cycle, deps } = makeCycle({
+      live: storeState({ routeMeta: { ...meta, name: "New" } }),
+    });
+    vi.mocked(deps.persistMetadata).mockRejectedValue(
+      new Error("network down"),
+    );
+    const outcome = await cycle.save();
+    expect(outcome).toMatchObject({
+      status: "refused",
+      reason: "save-failed",
+      message: "network down",
+    });
+    expect(outcome.applied.direction).toEqual(savedResult);
+  });
+
+  it("carries the saved direction when ownership is lost on a metadata conflict", async () => {
+    const live = storeState({ routeMeta: { ...meta, name: "New" } });
+    const { cycle, deps } = makeCycle({ live });
+    vi.mocked(deps.persistMetadata).mockImplementation(async () => {
+      live.routeVisit = 2;
+      throw new ApiError("CONFLICT", "The route moved.", 409);
+    });
+    const outcome = await cycle.save();
+    expect(outcome.status).toBe("superseded");
+    expect(outcome.applied.direction).toEqual(savedResult);
+  });
+
+  it("adopts the server metadata row when the local diff is empty", async () => {
+    const baseMeta = { ...meta, name: "Colleague" };
+    const { cycle, deps } = makeCycle({
+      live: storeState({ routeMeta: baseMeta }),
+    });
+    cycle.update({ baseMeta });
+    const outcome = await cycle.save();
+    expect(deps.persistMetadata).not.toHaveBeenCalled();
+    expect(outcome.status).toBe("saved");
+    expect(outcome.applied.metadata).toMatchObject({
+      kind: "adopted",
+      meta: { name: "Old" },
     });
   });
 
   it("retries once at most after a clean-merge resolution", async () => {
-    const ports = makePorts();
-    const rebased: DraftBase = { ...base, version: 6 };
-    vi.mocked(ports.saveDirection)
+    const holder: { current?: SaveCycle } = {};
+    const { cycle, deps } = makeCycle({
+      deps: {
+        resolveConflict: vi.fn(async () => {
+          holder.current?.update({ base: { ...base, version: 6 } });
+          return "retry" as const;
+        }),
+      },
+    });
+    holder.current = cycle;
+    vi.mocked(deps.persistDirection)
       .mockRejectedValueOnce(
         new ApiError("VERSION_CONFLICT", "The direction moved.", 409, 6),
       )
       .mockResolvedValue(savedResult);
-    vi.mocked(ports.resolveDirectionConflict).mockResolvedValue("retry");
-    vi.mocked(ports.readBase).mockReturnValue({
-      base: rebased,
-      baseMeta: meta,
-      baseMetaVersion: 5,
-      metaVersion: null,
-    });
-    const outcome = await runSaveCycle(snapshot(), ports);
-    expect(ports.resolveDirectionConflict).toHaveBeenCalledTimes(1);
-    expect(ports.saveDirection).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(ports.saveDirection).mock.calls[1][0].baseVersion).toBe(6);
-    expect(outcome.kind).toBe("saved");
+    const outcome = await cycle.save();
+    expect(deps.resolveConflict).toHaveBeenCalledTimes(1);
+    expect(deps.persistDirection).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(deps.persistDirection).mock.calls[1][0].baseVersion).toBe(
+      6,
+    );
+    expect(outcome.status).toBe("saved");
   });
 
-  it("carries the saved direction on a metadata conflict", async () => {
-    const ports = makePorts();
-    vi.mocked(ports.updateMetadata).mockRejectedValue(
-      new ApiError("VERSION_CONFLICT", "The route moved.", 409, 7),
-    );
-    const outcome = await runSaveCycle(
-      snapshot({ store: storeState({ routeMeta: { ...meta, name: "New" } }) }),
-      ports,
-    );
-    expect(outcome.kind).toBe("conflict");
-    if (outcome.kind === "conflict") {
-      expect(outcome.half).toBe("metadata");
-      expect(outcome.direction).toEqual(savedResult);
-    }
-  });
-
-  it("carries the saved direction on a non-conflict metadata error", async () => {
-    const ports = makePorts();
-    vi.mocked(ports.updateMetadata).mockRejectedValue(
-      new Error("network down"),
-    );
-    const outcome = await runSaveCycle(
-      snapshot({ store: storeState({ routeMeta: { ...meta, name: "New" } }) }),
-      ports,
-    );
-    expect(outcome).toMatchObject({
-      kind: "refused",
-      code: "save-failed",
-      message: "network down",
-      direction: savedResult,
-    });
-  });
-
-  it("carries the saved direction when ownership is lost on a metadata conflict", async () => {
+  it("carries the saved direction when ownership is lost after the direction write", async () => {
     const live = storeState();
-    const ports = makePorts(live);
-    vi.mocked(ports.updateMetadata).mockImplementation(async () => {
+    const { cycle, deps } = makeCycle({ live });
+    vi.mocked(deps.persistDirection).mockImplementation(async () => {
       live.routeVisit = 2;
-      throw new ApiError("CONFLICT", "The route moved.", 409);
+      return savedResult;
     });
-    const outcome = await runSaveCycle(
-      snapshot({ store: storeState({ routeMeta: { ...meta, name: "New" } }) }),
-      ports,
-    );
-    expect(outcome).toMatchObject({
-      kind: "superseded",
-      direction: savedResult,
-    });
+    const outcome = await cycle.save();
+    expect(outcome.status).toBe("saved");
+    expect(outcome.directionOwnershipLost).toBe(true);
+    expect(outcome.applied.direction).toEqual(savedResult);
+    expect(cycle.state().base?.version).toBe(3);
   });
 
   it("maps a missing route to a deleted outcome", async () => {
-    const ports = makePorts();
-    vi.mocked(ports.saveDirection).mockRejectedValue(
+    const { cycle, deps } = makeCycle();
+    vi.mocked(deps.persistDirection).mockRejectedValue(
       new ApiError("NOT_FOUND", "Gone.", 404),
     );
-    const outcome = await runSaveCycle(snapshot(), ports);
-    expect(outcome).toEqual({
-      kind: "deleted",
-      routeExists: true,
-      routeName: "Old",
+    const outcome = await cycle.save();
+    expect(outcome.status).toBe("deleted");
+    expect(outcome.deleted).toEqual({ routeExists: true, routeName: "Old" });
+  });
+
+  it("re-bases across two saves in a sequence", async () => {
+    const editedMeta = { ...meta, name: "New" };
+    const { cycle, deps } = makeCycle({
+      live: storeState({ routeMeta: editedMeta, draftDirty: false }),
+    });
+    vi.mocked(deps.persistMetadata)
+      .mockRejectedValueOnce(
+        new ApiError("VERSION_CONFLICT", "The route moved.", 409, 7),
+      )
+      .mockResolvedValueOnce({
+        ...summary,
+        name: "New",
+        version: 8,
+      });
+    const first = await cycle.save();
+    expect(first).toMatchObject({
+      status: "conflict",
+      reason: "metadata-conflict",
+      currentVersion: 7,
+    });
+    const second = await cycle.save();
+    expect(second.status).toBe("saved");
+    const secondCall = vi.mocked(deps.persistMetadata).mock.calls[1][0];
+    expect(secondCall.baseVersion).toBe(7);
+    expect(secondCall.patch).toEqual({ name: "New" });
+    expect(cycle.state().metaVersion).toBeNull();
+    expect(cycle.state().baseMetaVersion).toBe(8);
+    expect(second.applied.metadata).toMatchObject({
+      kind: "written",
+      version: 8,
     });
   });
 });

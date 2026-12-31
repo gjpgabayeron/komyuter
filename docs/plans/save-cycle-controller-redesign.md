@@ -50,9 +50,9 @@ Exit criteria: `SaveCycle` controller and deps replace the snapshot/ports/outcom
 `rules.ts` unchanged; controller node tests cover refusals, ordering, ownership, conflict
 re-base, adoption, retry-once, and a multi-save sequence.
 
-- [ ] T001 Define `SaveCycleDeps`, `SaveOutcome` envelope and the controller type — `apps/admin/src/features/routes/workspace/saveCycle/index.ts`
-- [ ] T002 Implement the `SaveCycle` controller with owned base state and `save()` — `apps/admin/src/features/routes/workspace/saveCycle/cycle.ts`
-- [ ] T003 Rewrite the node tests against the controller, adding a multi-save re-base case — `apps/admin/src/tests/save-cycle.test.ts`
+- [x] T001 Define `SaveCycleDeps`, `SaveOutcome` envelope and the controller type — `apps/admin/src/features/routes/workspace/saveCycle/index.ts`
+- [x] T002 Implement the `SaveCycle` controller with owned base state and `save()` — `apps/admin/src/features/routes/workspace/saveCycle/cycle.ts`
+- [x] T003 Rewrite the node tests against the controller, adding a multi-save re-base case — `apps/admin/src/tests/save-cycle.test.ts`
 
 ### Phase 2: Provider adapter migration
 
@@ -62,9 +62,9 @@ Exit criteria: the provider constructs and seeds one controller per workspace, i
 move into the controller, `applySaveOutcome` applies `applied` once and switches on `status`,
 and the existing workspace harness tests stay green without rewrite.
 
-- [ ] T004 Move the provider base refs and their ~8 call sites into the controller — `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx`
-- [ ] T005 Replace `applySaveOutcome` / `applySavedDirection` with the single-shape adapter — `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx`
-- [ ] T006 Record progress and check the plan tasks — `docs/plans/save-cycle-controller-redesign.md`
+- [x] T004 Move the provider base refs and their ~8 call sites into the controller — `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx`
+- [x] T005 Replace `applySaveOutcome` / `applySavedDirection` with the single-shape adapter — `apps/admin/src/features/routes/workspace/RouteWorkspaceProvider.tsx`
+- [x] T006 Record progress and check the plan tasks — `docs/plans/save-cycle-controller-redesign.md`
 
 ### Phase 3: Local verification
 
@@ -72,7 +72,7 @@ Entry criteria: Phase 2 adapter is green.
 
 Exit criteria: typecheck, lint, prettier and the full admin suite pass locally.
 
-- [ ] T007 Run admin `tsc --noEmit`, eslint, prettier and the admin suite (see Verification)
+- [x] T007 Run admin `tsc --noEmit`, eslint, prettier and the admin suite (see Verification)
 
 ## Dependencies and blockers
 
@@ -106,4 +106,4 @@ reverting the local refactor commit; no migration or release step is involved.
 
 ## Progress
 
-- 2027-01-01: Plan created; Phase 1 started.
+- 2027-01-01: T001-T007 complete: controller module, provider adapter, 22 controller/rules tests; full admin suite 93 files / 858 tests green; typecheck, eslint and prettier pass.

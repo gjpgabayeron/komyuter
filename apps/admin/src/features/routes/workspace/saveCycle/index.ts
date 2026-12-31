@@ -13,10 +13,11 @@ import type { MetadataPatch } from "./rules";
 /**
  * The Save Cycle interface.
  *
- * A stateless module: the caller hands in an explicit snapshot of the
- * workspace state and injected ports, and receives one outcome carrying the
- * next base values to write back. It never reads a React ref, a store hook or
- * a toast; the provider is the adapter that binds those.
+ * A stateful controller owns the base versions, the seed key and the metadata
+ * version; callers seed it on route open/merge and its `save()` runs the four
+ * halves internally, returning one outcome envelope:
+ * `{ status, reason?, applied, next? }`. `applied` is what already persisted,
+ * whatever the ending, so partial success is one shape on every branch.
  */
 
 /** What a stale direction conflict resolved to (ADR-0020 §3-5). */
@@ -51,10 +52,8 @@ export interface SaveCycleStoreState {
   draftDirty: boolean;
 }
 
-/** Everything the cycle starts from. */
-export interface SaveCycleSnapshot {
-  routeId: string | null;
-  store: SaveCycleStoreState;
+/** The workspace context a save starts from (read at call time). */
+export interface SaveCycleContext {
   routeQuery: {
     isPending: boolean;
     isError: boolean;
@@ -63,10 +62,15 @@ export interface SaveCycleSnapshot {
   routes: RouteSummary[];
   detourOpen: boolean;
   restrictionDirty: boolean;
+}
+
+/** The base state the controller owns. */
+export interface CycleBase {
   base: DraftBase | null;
   baseMeta: RouteMetaDraft | null;
   baseMetaVersion: number | null;
   metaVersion: number | null;
+  baseSeedKey: string | null;
 }
 
 export interface DirectionWriteRequest {
@@ -81,7 +85,7 @@ export interface MetadataWriteRequest {
 }
 
 /** The normalised shape both child saves speak (candidate 7's port). */
-export type ChildWriteOutcome =
+export type ChildResult =
   | {
       ok: true;
       directionVersion: number;
@@ -90,39 +94,36 @@ export type ChildWriteOutcome =
     }
   | { ok: false; conflictVersion?: number };
 
-export interface SaveCyclePorts {
-  /** The live plotting-store state, read at each ownership check. */
-  live(): SaveCycleStoreState;
-  resolvePendingSnap(): Promise<void>;
-  saveDetour(baseVersion: number): Promise<ChildWriteOutcome>;
-  saveRestriction(baseVersion: number): Promise<ChildWriteOutcome>;
-  saveDirection(request: DirectionWriteRequest): Promise<DirectionSaveResult>;
-  updateMetadata(request: MetadataWriteRequest): Promise<RouteSummary>;
-  resolveDirectionConflict(): Promise<Resolution>;
-  /** The base refs after an external re-base (a retry after a clean merge). */
-  readBase(): {
-    base: DraftBase | null;
-    baseMeta: RouteMetaDraft | null;
-    baseMetaVersion: number | null;
-    metaVersion: number | null;
+export interface SaveCycleDeps {
+  store: {
+    read(): SaveCycleStoreState;
+    resolvePendingSnap(): Promise<void>;
   };
-  warnings: {
-    add(warnings: string[]): void;
-    clearId(id: string): void;
-    replace(warnings: string[]): void;
+  context(): SaveCycleContext;
+  persistDirection(
+    request: DirectionWriteRequest,
+  ): Promise<DirectionSaveResult>;
+  persistMetadata(request: MetadataWriteRequest): Promise<RouteSummary>;
+  children: {
+    detour(baseVersion: number): Promise<ChildResult>;
+    restriction(baseVersion: number): Promise<ChildResult>;
   };
+  resolveConflict(): Promise<Resolution>;
+  setWarnings(update: (current: string[]) => string[]): void;
 }
 
-/** The next values the caller writes into its base refs. */
-export interface SaveRebase {
-  base?: DraftBase | null;
-  baseSeedKey?: string | null;
-  baseMeta?: RouteMetaDraft | null;
-  baseMetaVersion?: number | null;
-  metaVersion?: number | null;
-}
+export type SaveStatus =
+  "saved" | "adopted" | "refused" | "conflict" | "superseded" | "deleted";
 
-export type SavedMetadataEffect =
+export type SaveReason =
+  | SaveRefusalCode
+  | "blocked"
+  | "merge-opened"
+  | "direction-conflict"
+  | "metadata-conflict"
+  | "child-conflict";
+
+export type MetadataApplied =
   | {
       kind: "written";
       meta: RouteMetaDraft;
@@ -131,54 +132,33 @@ export type SavedMetadataEffect =
     }
   | { kind: "adopted"; meta: RouteMetaDraft; version: number };
 
-export type SaveOutcome = {
-  rebase?: SaveRebase;
-} & (
-  | {
-      kind: "saved";
-      direction?: DirectionSaveResult;
-      directionOwnershipLost?: boolean;
-      metadata?: SavedMetadataEffect;
-      directionSaved: boolean;
-    }
-  | {
-      kind: "adopted";
-      directionId: string;
-      base: DraftBase;
-      baseMeta: RouteMetaDraft | null;
-      baseMetaVersion: number | null;
-      baseSeedKey: string;
-    }
-  | {
-      kind: "refused";
-      code: SaveRefusalCode;
-      message?: string;
-      /** Present when the Direction half already persisted before this refusal. */
-      direction?: DirectionSaveResult;
-    }
-  | {
-      kind: "conflict";
-      half: "direction" | "metadata" | "child";
-      child?: "detour" | "restriction";
-      currentVersion?: number;
-      /** No base to merge from — the plate and the reload copy (RA-24). */
-      blocked?: boolean;
-      /** The resolver dialog was opened by the resolution port; no plate. */
-      mergeOpened?: boolean;
-      /** True when the direction half completed before the metadata conflict. */
-      directionSaved?: boolean;
-      /** Present when the Direction half already persisted before this conflict. */
-      direction?: DirectionSaveResult;
-    }
-  | { kind: "superseded"; direction?: DirectionSaveResult }
-  | {
-      kind: "deleted";
-      routeExists: boolean;
-      routeName: string;
-    }
-);
+/** What the save already persisted, whatever the ending. */
+export interface AppliedEffects {
+  direction?: DirectionSaveResult;
+  metadata?: MetadataApplied;
+  adoptedDirectionId?: string;
+}
 
-export { runSaveCycle } from "./cycle";
+export interface SaveOutcome {
+  status: SaveStatus;
+  reason?: SaveReason;
+  /** Refusal/error message from the server, when there is one. */
+  message?: string;
+  /** The child whose save conflicted, for `child-conflict`. */
+  child?: "detour" | "restriction";
+  /** The version a metadata conflict lost against. */
+  currentVersion?: number;
+  /** The saved Direction belonged to a Route the visitor had already left. */
+  directionOwnershipLost?: boolean;
+  /** The Route was gone when the direction half wrote. */
+  deleted?: { routeExists: boolean; routeName: string };
+  /** What already persisted before this ending. */
+  applied: AppliedEffects;
+  /** The controller's base state after the run. */
+  next?: CycleBase;
+}
+
+export { SaveCycle } from "./cycle";
 export {
   isRouteMetaDirty,
   metaFromRoute,
