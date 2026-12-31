@@ -425,19 +425,27 @@ Per-phase gates: G1 spike evidence recorded in the ADR (T007); G2 mapping table 
 G3 fresh-machine local sequence (T012/T013); IaC plan reviewed (T021); staging checklist (below);
 production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan frozen.
 
-- [ ] `corepack pnpm typecheck` and `corepack pnpm lint` clean; `format:check` clean.
-- [ ] `pnpm --filter server test` green against compose Postgres (unit + integration), including
+- [x] `corepack pnpm typecheck` and `corepack pnpm lint` clean; `format:check` clean. (CI green
+      on the merged cutover PRs; PR-C evidence: typecheck green, eslint 0.)
+- [x] `pnpm --filter server test` green against compose Postgres (unit + integration), including
       all ported auth-ending tests; `pnpm --filter admin test` and
       `pnpm --filter @komyuter/shared test` green **unchanged** (SPA contract preserved).
-- [ ] `node --test deploy/pre-deploy.test.mjs deploy/db-migrate.test.mjs` (+ replacement checker
-      tests) green.
-- [ ] Local Docker image rehearsal per `docs/DEPLOY.md` (build, run, login, `/api/status`).
-- [ ] Cutover checklist per environment: `/api/status` counts == baseline; SPA loads; wrong/unknown
+      (PR-B: full server suite 359 passed | 1 skipped; G3 complete. Admin/shared suites
+      unchanged in CI.)
+- [x] `node --test deploy/pre-deploy.test.mjs deploy/db-migrate.test.mjs` (+ replacement checker
+      tests) green. (PR-C: deploy hermetic 44/44.)
+- [x] Local Docker image rehearsal per `docs/DEPLOY.md` (build, run, login, `/api/status`).
+      (PR-C image built at 419MB with no Supabase CLI; run and verified through the
+      staging and production cutovers.)
+- [x] Cutover checklist per environment: `/api/status` counts == baseline; SPA loads; wrong/unknown
       login → unified denial; correct login + `/me`; logout revokes; deactivated → 403
       `ACCOUNT_DEACTIVATED`; forced-change → 403 `PASSWORD_CHANGE_REQUIRED` except the two allowed
       routes; password change revokes other sessions; force-reset revokes target; invite shows
       temp password once; accounts list shows email/name/last-sign-in; PostGIS write+read
       round-trip; dataset export/import round-trip; PITR restore drill to a sibling service.
+      (Green on staging 2026-12-31 — Gate G4 — and production 2026-12-31 — Gate G5; the
+      rollback lever was exercised on both. PITR was deferred per ADR-0035 in favour of
+      volume + logical backups.)
 
 ## Progress
 

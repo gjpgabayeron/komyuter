@@ -11,11 +11,11 @@ Pavia and Leganes.
 | ---------------------------- | --------------------------------------------------------------------- |
 | `apps/admin`                 | React 18 + Vite 5 admin dashboard (MapLibre GL, zustand, React Query) |
 | `apps/mobile`                | Expo commuter app                                                     |
-| `apps/server`                | Fastify v5 admin API (`@komyuter/server`) against Supabase/PostGIS    |
+| `apps/server`                | Fastify v5 admin API (`@komyuter/server`) against Postgres/PostGIS    |
+| `db/migrations`              | SQL migration chain applied by `deploy/db-migrate.mjs`                |
 | `packages/shared`            | `@komyuter/shared` — shared types, zod schemas, `fareCalculator`      |
 | `packages/ui`                | `@repo/ui` — shared component primitives                              |
 | `packages/typescript-config` | `@repo/typescript-config` — shared strict tsconfigs                   |
-| `supabase/`                  | Local Supabase stack config and migrations                            |
 | `navbench/`                  | Standalone routing benchmark harness (`rust/`, `go/`, `node/`)        |
 
 ## Commands
@@ -34,8 +34,8 @@ pnpm format:check  # the check-only variant CI runs
 
 CI (`.github/workflows/ci.yml`) runs `format:check`, `lint`, `typecheck`, the
 `apps/admin` test suite, then `build`. `apps/server`'s integration tests drop and
-recreate a test database and need the local Supabase stack, so they stay a local
-pre-merge obligation rather than a CI step.
+recreate a test database; they run in `.github/workflows/server-integration.yml`
+against a service Postgres.
 
 ## Where the documentation lives
 

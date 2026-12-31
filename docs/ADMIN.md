@@ -25,7 +25,7 @@
 komyuter/
 ├─ apps/
 │  ├─ admin/            # THIS document's subject — React 18 + Vite 5 + TS dashboard
-│  └─ server/           # Fastify v5 admin API (ADR-0004), TDD'd against local Supabase
+│  └─ server/           # Fastify v5 admin API (ADR-0004), TDD'd against local compose Postgres
 ├─ packages/
 │  ├─ shared/           # @komyuter/shared — types + zod schemas shared by admin & server
 │  ├─ ui/               # @repo/ui — shared UI kit (admin largely self-contained today)
@@ -35,7 +35,7 @@ komyuter/
 │  ├─ ADMIN.md          # this file
 │  └─ adr/              # design decisions (Appendix F)
 ├─ specs/               # per-feature specs; 008 = admin route workspace (current)
-├─ supabase/            # local Supabase stack config (docker)
+├─ db/migrations/       # SQL migration chain (the source of truth)
 ├─ DESIGN.md            # visual system — wins on visual decisions
 └─ PRODUCT.md           # product strategy/voice — wins on strategic decisions
 ```
@@ -77,11 +77,11 @@ komyuter/
 
 **Server surface (what the dashboard talks to):**
 
-- Fastify v5 + `@fastify/type-provider-zod`, drizzle-orm on Postgres/PostGIS, Supabase Auth for the admin account.
+- Fastify v5 + `@fastify/type-provider-zod`, drizzle-orm on Postgres/PostGIS, Better Auth in-process for the admin account (ADR-0035).
 - Auth: `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` (outside the admin guard) — the route modules are in `apps/server/src/api/`.
 - Admin CRUD: routes (hard delete), directions/stops/detours/restrictions (soft delete via `is_active`), fare configs (soft deactivate + guards), dataset export, mapbox directions proxy, mapbox geocode proxy.
 - Envelope + error codes everywhere; origin guard (`ADMIN_ORIGINS`), login throttle (account + source blocks), security-events audit trail.
-- Env vars (`apps/server/src/config/env.ts`): `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PORT` (default 3000), `MAPBOX_SECRET_TOKEN` (optional — directions proxy falls back to mock), `ALLOW_DEV_CREDENTIAL` (default false), `ADMIN_ORIGINS`. `ADMIN_EMAIL`/`ADMIN_PASSWORD` are **optional** — the server neither requires nor reads them (ADR-0022 §9); the `bootstrap:owner` script and the integration harness require them via `loadAdminCredentials()`.
+- Env vars (`apps/server/src/config/env.ts`): `DATABASE_URL`, `BETTER_AUTH_SECRET`, `PORT` (default 3000), `MAPBOX_SECRET_TOKEN` (optional — directions proxy falls back to mock), `ALLOW_DEV_CREDENTIAL` (default false), `ADMIN_ORIGINS`. `ADMIN_EMAIL`/`ADMIN_PASSWORD` are **optional** — the server neither requires nor reads them (ADR-0022 §9); the `bootstrap:owner` script and the integration harness require them via `loadAdminCredentials()`.
 
 **Admin env:** `VITE_API_URL` (axios base; the Vite build injects a CSP for this origin — specs/009).
 
@@ -214,7 +214,7 @@ Metadata is part of the Draft too: a name/code/colour/active/fare-config change 
 
 Pure logic lives in `lib/` and is unit-tested: `capabilities` (including `fareAccess`), `coords`, `connections`, `draft`, `merge` (three-way merge + resolution), `plottingStore`, `plottingHistory`, `overlap`, `overviewCache`, `overviewFade`, `routeColors`, `sections`, `stopShapes`, `tiles`, `workspaceGeometry`, `workspaceUiState`, `poiSearch`, `session`, `sessionExpired`, `requireAuth`, `restore`, `features/routes/conflict/mergeInputs` (workspace ↔ merge mapping), fare `format`/`validation`.
 
-**Tests:** 76 Vitest suites / 713 tests in `apps/admin/src/tests` (node + jsdom; `pnpm --filter admin test` reports both counts), plus 22 tests in `packages/shared` (fare calculator and export contract). Quality gates: `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm --filter admin test`, `pnpm --filter @komyuter/shared test`, plus the server gates (`pnpm --filter server typecheck`, `pnpm --filter server test` — the integration suite needs the local Supabase stack + `apps/server/.env`).
+**Tests:** 76 Vitest suites / 713 tests in `apps/admin/src/tests` (node + jsdom; `pnpm --filter admin test` reports both counts), plus 22 tests in `packages/shared` (fare calculator and export contract). Quality gates: `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm --filter admin test`, `pnpm --filter @komyuter/shared test`, plus the server gates (`pnpm --filter server typecheck`, `pnpm --filter server test` — the integration suite needs the local compose Postgres + `apps/server/.env`).
 
 ## 6. Roadmap — planned & upcoming
 
@@ -349,8 +349,8 @@ Status: ✅ implemented · 🟡 partial · 🚧 planned · ⛔ superseded. "Plan
 
 ```bash
 pnpm install
-# local Supabase (backend only): see specs/001-local-supabase-backend
-cd apps/server && cp .env.example .env   # DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ADMIN_EMAIL, ADMIN_PASSWORD, optional MAPBOX_SECRET_TOKEN
+pnpm --filter server db:up               # local compose Postgres (backend only)
+cd apps/server && cp .env.example .env   # DATABASE_URL, BETTER_AUTH_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD, optional MAPBOX_SECRET_TOKEN
 pnpm dev                                  # turbo: runs server + admin
 ```
 
@@ -394,7 +394,7 @@ discounted = fare × (1 - discount_rate)
 | 0003 | Trace validity via max-speed discriminator (10–45 km/h)                          | live (routing)                                      |
 | 0004 | Backend framework = Fastify v5                                                   | live                                                |
 | 0005 | No Redis — local Postgres state                                                  | live                                                |
-| 0006 | Supabase Auth — admin-gated CRUD, anonymous commuter                             | live                                                |
+| 0006 | Supabase Auth — admin-gated CRUD, anonymous commuter                             | **superseded by 0035** (Better Auth)                |
 | 0007 | Admin Leaflet map                                                                | **superseded by 0013** — never ship the Leaflet map |
 | 0008 | Detour replacement model (data model)                                            | live                                                |
 | 0009 | No ETA anywhere                                                                  | live                                                |
@@ -412,7 +412,7 @@ discounted = fare × (1 - discount_rate)
 
 ## Appendix H — Glossary
 
-- **Administrator** — the single admin account (Supabase Auth) that can edit the dataset; commuters are anonymous.
+- **Administrator** — the admin Account (Better Auth, ADR-0035) that can edit the dataset; commuters are anonymous.
 - **Route Sign** — the shared visual grammar of the admin + commuter app: flat enamel sign-plate, white ground, green-blue + amber, ≤ 4 px corners, no shadows.
 - **Workspace state** — `empty` / `overview` / `focus` / `edit`, derived from (selection, draft). A **search session** (`searchActive`) is a transient overlay on top of these, never a fifth state.
 - **Connection** — a `from`/`to` stop pair; the chain of connections produces the direction polyline.

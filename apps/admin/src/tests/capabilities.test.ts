@@ -6,7 +6,7 @@ import { CAPABILITIES, capabilitiesFromPermissions } from "@/lib/capabilities";
  * The one capability module (ADR-0019 §9 M2b amendment): the server resolves
  * the Effective Permission Set, and these are the only questions the dashboard
  * asks of it. The seeded sets below are the wire shapes the server actually
- * sends — `supabase/migrations/0007_authorization.sql` seeds the Administrator
+ * sends — `db/migrations/0007_authorization.sql` seeds the Administrator
  * (mask 31) and the Plotter (mask 11), and the Viewer holds nothing.
  */
 const ADMINISTRATOR: Permission[] = [

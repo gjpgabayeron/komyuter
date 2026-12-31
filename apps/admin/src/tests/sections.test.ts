@@ -14,7 +14,7 @@ import {
 
 /**
  * The navigation registry, and the Permission each entry declares. The seeded
- * sets below are the wire shapes `supabase/migrations/0007_authorization.sql`
+ * sets below are the wire shapes `db/migrations/0007_authorization.sql`
  * seeds — Administrator holds every Permission (mask 31), Plotter the plotting
  * set `ROUTES_EDIT | FARES_EDIT | MAPBOX_GEOSERVICES` (mask 11), Viewer none.
  */

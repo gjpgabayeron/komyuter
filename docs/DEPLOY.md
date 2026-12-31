@@ -43,27 +43,22 @@ staging database is declared in IaC as a Railway Postgres in
 **`ap-southeast-1` (Singapore)**, PG17 + PostGIS — the region §3.2 pins Railway to, so the service and its
 database share one (ADR-0022 §6.1). The staging **service** is live as well: the Railway project
 `komyuter` holds both environments, `staging` runs one service — the container built from this repository,
-with the domain, variables and health check §3.2–§3.3 describe — and `production` runs the same declared service with its own database (ADR-0021 approval-gated). The migration chain applies through `0022` on both environments; the Railway databases are
-provisioned at the PR-C cutover (plan Phases 5–6), after which the Supabase projects are retired. §1's auth policy is set for
-everything the plan allows, and this branch is pushed and awaiting merge — so M1 is down to its exit
-criterion.
+with the domain, variables and health check §3.2–§3.3 describe — and `production` runs the same declared service with its own database (ADR-0021 approval-gated). The migration chain applies through `0022` on both environments; both Railway Postgres databases were provisioned and cut over from Supabase on 2026-12-31 (`docs/plans/railway-postgres-migration.md`, frozen `completed`), and the Supabase projects await decommission in their dashboard. The seeded staging dataset holds the 1 route, 2 directions, 22 stops baseline recorded by the M1 exit criterion.
 
 The service boots without the owner's credentials (§3.3, ADR-0022 §9), and the boot-time provenance line
-(§3.6) is implemented and live. The pre-deploy migration step is **not** in place on the platform: §3.4
-records that the command this project documented cannot run there, so it is deliberately left empty for M1
-and handed to M4. M1's exit criterion is **met**: a second person signed in as the owner Account and plotted
-a route end to end, and the staging dataset holds the result — 1 route, 2 directions, 22 stops, none of
-which this project's own checks created.
+(§3.6) is implemented and live. The guarded pre-deploy migration step is **in place** on both environments
+(§3.4): every deploy runs the shared runner before the new container serves. M1's exit criterion is **met**:
+a second person signed in as the owner Account and plotted a route end to end, and the staging dataset
+holds the result — 1 route, 2 directions, 22 stops, none of which this project's own checks created.
 
-**M4 status (2026-11-09).** The pipeline is code-complete on `feat/m4-cicd`: `.railway/railway.ts`
-describes both environments with `ctx.isEnvironment`, the guarded pre-deploy runner is in the image and
-wired into the service, the CI drift job distinguishes base-branch drift from a pull request's intended
-plan, and the dataset import/export scripts and rollback runbook are in place. The **production data
-plane now exists** — project `nhqprycfpafwvspzeehh` in `ap-southeast-1`, with an active Super Admin owner,
-the documented auth policy (signups off, confirm email on, minimum 12) and a migration list matching all
-18 local files (0000–0017) (§3.12). Outbound 5432 is blocked on the current network, so the list was
-compared through the dashboard SQL result; the production service, the seed (#80), the first production
-deploy (#82) and both staging drills (#81) remain live steps. No release tag is cut in M4.
+**Migration complete (2026-12-31).** The M4 pipeline — IaC (`service()` + `volume()` per environment in
+`.railway/railway.ts`), the guarded pre-deploy runner, the CI drift gates, the dataset import/export
+scripts and the rollback runbook — is merged and live in both environments. Both cutovers ran on
+2026-12-31 with the validation checklist green and the rollback lever exercised: staging passed its
+checklist (Gate G4), production passed its own (Gate G5) holding the 6 routes / 12 directions / 194 stops
+/ 1 fare_config baseline with the owner Account recreated under forced password change, and logical
+backups for both environments are archived. Volume backup schedules remain a dashboard action for both
+environments. §3.12 keeps the historical verification record.
 
 ## What the image contains
 
