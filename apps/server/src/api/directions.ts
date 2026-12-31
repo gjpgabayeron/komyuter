@@ -535,7 +535,7 @@ export async function registerDirections(
   app: AppInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const { db, supabase } = deps;
+  const { db, auth } = deps;
 
   app.get("/routes/:routeId/directions", async (request) => {
     const { routeId } = request.params as { routeId: string };
@@ -554,7 +554,7 @@ export async function registerDirections(
       .from(directionsTable)
       .where(eq(directionsTable.route_id, routeId));
 
-    const attribution = await loadAttributionResolver(supabase);
+    const attribution = await loadAttributionResolver(auth);
     const directions = await Promise.all(
       rows.map((row) =>
         loadDirectionSummary(db, row.direction_id, attribution),
@@ -616,7 +616,7 @@ export async function registerDirections(
           throw error;
         }
         const { baseId, returnId, restrictionWarnings } = persisted;
-        const attribution = await loadAttributionResolver(supabase);
+        const attribution = await loadAttributionResolver(auth);
         const [baseFull, returnFull] = await Promise.all([
           loadDirectionFull(db, baseId, attribution),
           loadDirectionFull(db, returnId, attribution),
@@ -658,7 +658,7 @@ export async function registerDirections(
         throw error;
       }
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
 
       return reply.code(201).send({
         success: true,
@@ -685,7 +685,7 @@ export async function registerDirections(
     const direction = await loadDirectionFull(
       db,
       directionId,
-      await loadAttributionResolver(supabase),
+      await loadAttributionResolver(auth),
     );
     if (!direction) {
       throw notFound(`Direction ${directionId} not found`);
@@ -756,7 +756,7 @@ export async function registerDirections(
             createMode: false,
             actorId: actor,
           });
-        const attribution = await loadAttributionResolver(supabase);
+        const attribution = await loadAttributionResolver(auth);
         const [baseFull, returnFull] = await Promise.all([
           loadDirectionFull(db, baseId, attribution),
           loadDirectionFull(db, returnId, attribution),
@@ -837,7 +837,7 @@ export async function registerDirections(
       const updated = await loadDirectionFull(
         db,
         directionId,
-        await loadAttributionResolver(supabase),
+        await loadAttributionResolver(auth),
       );
       return {
         success: true,

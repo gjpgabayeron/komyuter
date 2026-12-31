@@ -516,7 +516,7 @@ describe("dataset import round-trip (ticket #78)", () => {
       // The owner Account exists but its access has been revoked.
       await tx.execute(
         sql`update admin_users a set is_active = false
-            from auth.users u
+            from "user" u
             where u.id = a.user_id and lower(u.email) = lower(${OWNER_EMAIL})`,
       );
       const refusal = await refusalFrom(

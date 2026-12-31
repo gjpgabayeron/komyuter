@@ -1,7 +1,5 @@
 import type { Pool } from "pg";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { isUniqueViolation } from "../db/errors";
-import { findUserIdByEmail } from "./identity";
 
 export type OwnerPromotionResult =
   | "promoted"
@@ -12,7 +10,6 @@ export type OwnerPromotionResult =
 
 export interface PromoteOwnerInput {
   pool: Pool;
-  supabase: SupabaseClient;
   email: string;
 }
 
@@ -24,10 +21,13 @@ export interface PromoteOwnerInput {
  */
 export async function promoteOwner({
   pool,
-  supabase,
   email,
 }: PromoteOwnerInput): Promise<OwnerPromotionResult> {
-  const userId = await findUserIdByEmail(supabase, email);
+  const identity = await pool.query<{ id: string }>(
+    'select id from "user" where lower(email) = lower($1)',
+    [email],
+  );
+  const userId = identity.rows[0]?.id;
   if (!userId) {
     return "missing-identity";
   }

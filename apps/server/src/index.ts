@@ -2,17 +2,15 @@ import { buildApp } from "./api/app";
 import { loadEnv } from "./config/env";
 import { createDb } from "./config/db";
 import { deploymentProvenance } from "./config/provenance";
-import { createSupabaseAdmin } from "./config/supabase";
+import { createAuthService } from "./config/auth";
 
 const env = loadEnv();
 
 async function main(): Promise<void> {
+  const db = createDb(env.DATABASE_URL);
   const app = buildApp({
-    db: createDb(env.DATABASE_URL),
-    supabase: createSupabaseAdmin(
-      env.SUPABASE_URL,
-      env.SUPABASE_SERVICE_ROLE_KEY,
-    ),
+    db,
+    auth: createAuthService(env, db),
     env,
   });
 

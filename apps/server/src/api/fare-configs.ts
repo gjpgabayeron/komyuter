@@ -65,7 +65,7 @@ export async function registerFareConfigs(
   app: AppInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const { db, supabase } = deps;
+  const { db, auth } = deps;
 
   app.get("/fare-configs", async () => {
     const rows = await db
@@ -84,7 +84,7 @@ export async function registerFareConfigs(
       .groupBy(fareConfigsTable.fare_config_id);
 
     // One identity listing per request, mapped over the rows (ADR-0025 §5).
-    const attribution = await loadAttributionResolver(supabase);
+    const attribution = await loadAttributionResolver(auth);
 
     return {
       success: true,
@@ -105,7 +105,7 @@ export async function registerFareConfigs(
     if (!row) {
       throw notFound(`Fare config ${fareConfigId} not found`);
     }
-    const attribution = await loadAttributionResolver(supabase);
+    const attribution = await loadAttributionResolver(auth);
     return { success: true, data: serialize(row, attribution) };
   });
 
@@ -151,7 +151,7 @@ export async function registerFareConfigs(
         })
         .returning();
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
 
       return reply
         .code(201)
@@ -261,7 +261,7 @@ export async function registerFareConfigs(
         .where(eq(fareConfigsTable.fare_config_id, fareConfigId))
         .returning();
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
 
       return { success: true, data: serialize(updated, attribution) };
     },

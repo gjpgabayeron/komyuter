@@ -5,7 +5,7 @@ import {
   buildTestApp,
   createNonAdminToken,
   createTestAdmin,
-  createTestSupabase,
+  createTestBetterAuth,
   envWith,
   signInAdmin,
   testEnv,
@@ -124,12 +124,9 @@ describe("auth login + me (backend auth for the admin shell)", () => {
   it("rejects a signed-in but non-admin user identically to wrong credentials", async () => {
     const email = `nonadmin-login-${randomUUID()}@komyuter.test`;
     const password = "non-admin-test-password";
-    const { error } = await createTestSupabase().auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true,
+    await createTestBetterAuth().api.signUpEmail({
+      body: { name: "Non Admin", email, password },
     });
-    expect(error).toBeNull();
 
     const startedAt = Date.now();
     const response = await app.inject({

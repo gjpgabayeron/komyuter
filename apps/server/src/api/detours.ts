@@ -158,7 +158,7 @@ export async function registerDetours(
   app: AppInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const { db, supabase } = deps;
+  const { db, auth } = deps;
 
   app.get("/directions/:directionId/detours", async (request) => {
     const { directionId } = request.params as { directionId: string };
@@ -175,7 +175,7 @@ export async function registerDetours(
       data: await loadDetours(
         db,
         directionId,
-        await loadAttributionResolver(supabase),
+        await loadAttributionResolver(auth),
       ),
     };
   });
@@ -246,7 +246,7 @@ export async function registerDetours(
         },
       );
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
       // Re-read the stops so the response carries their Attribution, resolved
       // through the same per-request resolver as every other read.
       const stopsByDetour = await loadDetourStopsByDetour(
@@ -290,7 +290,7 @@ export async function registerDetours(
       const body = request.body;
       // The actor is the guard's Account — a client-supplied actor is not read.
       const actor = actorId(request);
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
       const baseVersion = requireBodyBaseVersion(body);
 
       const [existing] = await db

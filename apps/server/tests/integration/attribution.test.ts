@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import {
   buildTestApp,
   createTestAdmin,
+  createTestAuth,
   createTestPool,
   signInAdmin,
   signInAs,
@@ -386,7 +387,14 @@ describe("Attribution on the plotted path (ADR-0025)", () => {
     try {
       // An Account row whose auth identity is gone: the reference survives the
       // deletion of the identity (that is what ON DELETE SET NULL is for in the
-      // other direction), so the id is still the honest answer.
+      // other direction), so the id is still the honest answer. Since 0022 the
+      // FK needs the "user" row present, so provider-unknown is simulated at
+      // the service seam below (listIdentities omits the ghost).
+      await pool.query(
+        `insert into "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+         values ($1, $2, $3, false, now(), now())`,
+        [ghostId, "Ghost", `ghost-${ghostId}@komyuter.test`],
+      );
       await pool.query(
         "insert into admin_users (user_id, role_id) values ($1, 'plotter')",
         [ghostId],
@@ -399,9 +407,23 @@ describe("Attribution on the plotted path (ADR-0025)", () => {
       await pool.end();
     }
 
-    const read = await readRoute(routeId);
-    expect(read.statusCode).toBe(200);
-    expect(read.json().data.created_by).toEqual({ userId: ghostId, name: "" });
+    const auth = createTestAuth();
+    const originalList = auth.listIdentities;
+    auth.listIdentities = async () => {
+      const identities = await originalList();
+      identities.delete(ghostId);
+      return identities;
+    };
+    try {
+      const read = await readRoute(routeId);
+      expect(read.statusCode).toBe(200);
+      expect(read.json().data.created_by).toEqual({
+        userId: ghostId,
+        name: "",
+      });
+    } finally {
+      auth.listIdentities = originalList;
+    }
   });
 
   it("leaves the commuter export dataset unchanged", async () => {

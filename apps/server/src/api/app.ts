@@ -11,7 +11,7 @@ import Fastify, {
   type RawRequestDefaultExpression,
   type RawServerDefault,
 } from "fastify";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { AuthService } from "../config/auth";
 import type { Db } from "../config/db";
 import type { Env } from "../config/env";
 import { ApiError } from "./errors";
@@ -22,7 +22,7 @@ import { registerSpa, resolveAdminDistDir } from "./spa";
 
 export interface AppDeps {
   db: Db;
-  supabase: SupabaseClient;
+  auth: AuthService;
   env: Env;
 }
 

@@ -35,7 +35,7 @@ export async function registerRestrictions(
   app: AppInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const { db, supabase } = deps;
+  const { db, auth } = deps;
 
   app.get("/directions/:directionId/restrictions", async (request) => {
     const { directionId } = request.params as { directionId: string };
@@ -52,7 +52,7 @@ export async function registerRestrictions(
       data: await loadRestrictions(
         db,
         directionId,
-        await loadAttributionResolver(supabase),
+        await loadAttributionResolver(auth),
       ),
     };
   });
@@ -117,7 +117,7 @@ export async function registerRestrictions(
         },
       );
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
 
       return reply.code(201).send({
         success: true,
@@ -209,7 +209,7 @@ export async function registerRestrictions(
         return nextVersion;
       });
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
       const restrictions = await loadRestrictions(
         db,
         existing.direction_id,

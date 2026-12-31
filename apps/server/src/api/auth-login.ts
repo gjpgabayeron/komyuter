@@ -33,7 +33,7 @@ export async function registerAuth(
   app: AppInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const { db, supabase, env } = deps;
+  const { db, auth, env } = deps;
   // Fresh throttler per app instance (each buildApp() gets isolated state —
   // also gives the integration tests per-app isolation).
   const throttler = createLoginThrottler();
@@ -75,19 +75,17 @@ export async function registerAuth(
         await deny("security.sign_in_failure", "denied", email, true);
       }
 
-      const { data: sessionData, error: signInError } =
-        await supabase.auth.signInWithPassword({ email, password });
-      if (signInError || !sessionData.session) {
+      const signedIn = await auth.signIn(email, password);
+      if (!signedIn) {
         // Wrong password, unconfirmed email, deactivated user — one shape.
         await deny("security.sign_in_failure", "denied", email, true);
       }
 
-      // session is non-null here: `deny` never returns, so the guard above
-      // always throws when the sign-in failed.
-      const session = sessionData.session!;
-      const user = session.user;
+      // `deny` never returns, so the guard above always throws when the
+      // sign-in failed; `signedIn` is non-null here.
+      const identity = signedIn!.identity;
 
-      if (!(await loadAdminAccount(db, user.id))?.isActive) {
+      if (!(await loadAdminAccount(db, identity.id))?.isActive) {
         // A Deactivated Account signs in with the same denial as a wrong
         // password: same body, same timing floor (FR-005, ADR-0019 §2).
         await deny("security.sign_in_failure", "denied", email, true);
@@ -99,17 +97,17 @@ export async function registerAuth(
         request,
         "security.sign_in_success",
         "success",
-        user.email ?? email,
+        identity.email ?? email,
       );
 
       return {
         success: true,
         data: {
-          access_token: session.access_token,
+          access_token: signedIn!.token,
           user: {
-            id: user.id,
-            email: user.email ?? "",
-            name: fullNameOf(user),
+            id: identity.id,
+            email: identity.email ?? "",
+            name: fullNameOf(identity),
           },
         },
       };
@@ -122,12 +120,12 @@ export async function registerAuth(
       throw unauthorized("Missing bearer token");
     }
 
-    const { data, error } = await supabase.auth.getUser(token);
-    if (error || !data.user) {
+    const identity = await auth.verifyToken(token);
+    if (!identity) {
       throw unauthorized("Invalid or expired token");
     }
 
-    const account = await loadAdminAccount(db, data.user.id);
+    const account = await loadAdminAccount(db, identity.id);
     if (!account) {
       throw forbidden("User is not an admin");
     }
@@ -138,9 +136,9 @@ export async function registerAuth(
     return {
       success: true,
       data: {
-        id: data.user.id,
-        email: data.user.email ?? "",
-        name: fullNameOf(data.user),
+        id: identity.id,
+        email: identity.email ?? "",
+        name: fullNameOf(identity),
       },
     };
   });
@@ -151,10 +149,10 @@ export async function registerAuth(
     let account = "unknown";
     if (token) {
       try {
-        const { data, error } = await supabase.auth.getUser(token);
-        if (!error && data.user) {
-          account = data.user.email ?? data.user.id;
-          await supabase.auth.admin.signOut(token, "global");
+        const identity = await auth.verifyToken(token);
+        if (identity) {
+          account = identity.email ?? identity.id;
+          await auth.signOutEverywhere(token);
         }
       } catch {
         // Best-effort revocation — the response is 204 either way.

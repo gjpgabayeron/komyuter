@@ -5,7 +5,6 @@ import {
   buildTestApp,
   createTestAdmin,
   createTestPool,
-  createTestSupabase,
   signInAdmin,
   signInAs,
   testEnv,
@@ -26,7 +25,6 @@ describe("Account status and deactivation (M2b)", () => {
     try {
       await promoteOwner({
         pool,
-        supabase: createTestSupabase(),
         email: testEnv().ADMIN_EMAIL,
       });
     } finally {
@@ -296,7 +294,6 @@ describe("Account status and deactivation (M2b)", () => {
     try {
       const result = await promoteOwner({
         pool,
-        supabase: createTestSupabase(),
         email: account.email,
       });
       expect(result).toBe("inactive-account");

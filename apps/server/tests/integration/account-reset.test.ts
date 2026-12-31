@@ -7,7 +7,6 @@ import {
   buildTestApp,
   createTestAdmin,
   createTestPool,
-  createTestSupabase,
   signInAdmin,
   signInAndChangePassword,
   signInAs,
@@ -41,7 +40,6 @@ describe("Force password reset (M2b)", () => {
     try {
       await promoteOwner({
         pool,
-        supabase: createTestSupabase(),
         email: testEnv().ADMIN_EMAIL,
       });
     } finally {

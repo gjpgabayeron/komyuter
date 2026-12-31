@@ -14,23 +14,24 @@ if (!process.env.DATABASE_URL && existsSync(".env")) {
  * password into the serving container for no runtime reason (ADR-0022 §9). The
  * contexts that genuinely consume the pair are the one-off bootstrap script
  * (`src/scripts/bootstrap-owner.ts`) and the integration harness
- * (`tests/integration/helpers.ts`), both of which mirror the admin that
- * `supabase/seed.sql` seeds. They require it through `loadAdminCredentials`.
+ * (`tests/integration/helpers.ts`), both of which mirror the owner the
+ * local seed (`seed-local.ts`) creates. They require it through
+ * `loadAdminCredentials`.
  */
 const adminEmail = z.string().min(1);
 /**
- * 12, not the 8 `supabase/config.toml` sets for the local stack: this pair protects
- * the single highest-privilege Account, and the floor has to be enforced here because
- * a Cloud project's own minimum is a dashboard setting no code can read (the M1
- * operator checklist in `docs/DEPLOY.md` §1 raises it to match). The documented local
- * seed credential is 17 characters, so development is unaffected.
+ * 12, matching the Better Auth `minPasswordLength` the server configures
+ * (`config/auth.ts`): this pair protects the single highest-privilege
+ * Account, and the floor is enforced here as well as there. The documented
+ * local seed credential is 17 characters, so development is unaffected.
  */
 const adminPassword = z.string().min(12);
 
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
-  SUPABASE_URL: z.string().url(),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
+  /** Better Auth signing secret (ADR-0035): required at boot. */
+  BETTER_AUTH_SECRET: z.string().min(1),
+  BETTER_AUTH_URL: z.string().url().optional(),
   /** Optional to boot — see `loadAdminCredentials` for the contexts that require them (ADR-0022 §9). */
   ADMIN_EMAIL: adminEmail.optional(),
   ADMIN_PASSWORD: adminPassword.optional(),
@@ -97,7 +98,7 @@ export function loadAdminCredentials(
       .join("; ");
     throw new Error(
       `Invalid admin credentials: ${issues}. These are the owner Account's ` +
-        `credentials — locally the pair supabase/seed.sql seeds. The bootstrap ` +
+        `credentials — locally the pair the local seed creates. The bootstrap ` +
         `script and the integration harness require them; the server does not.`,
     );
   }
@@ -112,10 +113,10 @@ const databaseUrlSchema = z.object({ DATABASE_URL: z.string().min(1) });
  *
  * The sibling of `loadAdminCredentials` for the same reason: a one-off must not
  * inherit the service's boot contract. `import:dataset` writes to exactly ONE
- * database — resolved owner included, because `admin_users` and `auth.users` are
- * read from the target itself — so demanding `SUPABASE_URL` and a service-role
- * key would tie an operator's shell to whichever Supabase project the local
- * `.env` happens to name. That is precisely the mix-up a cross-environment seed
+ * database — resolved owner included, because `admin_users` and `"user"` are
+ * read from the target itself — so demanding the full boot contract would
+ * tie an operator's shell to whatever the local `.env` happens to name.
+ * That is precisely the mix-up a cross-environment seed
  * must not have. The `.env` auto-load at the top of this module still applies
  * exactly as it does for the other scripts.
  */

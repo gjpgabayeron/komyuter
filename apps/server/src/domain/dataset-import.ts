@@ -39,7 +39,7 @@ import { referenceCheck } from "./export";
  *   verbatim. The columns the export no longer carries (the withdrawn detour
  *   triggers, the Version stamps) take their schema defaults or the value below.
  * - **Attribute to a named Account.** The operator names one owner by email; it
- *   is resolved through `admin_users` + `auth.users` in the TARGET, and every
+ *   is resolved through `admin_users` + `"user"` in the TARGET, and every
  *   row's `created_by` / `updated_by` is that Account, so imported data is
  *   never anonymised provenance (ADR-0025).
  */
@@ -182,7 +182,7 @@ export function assertOwnerUsable(
   if (!row) {
     throw new DatasetImportRefusal(
       "missing-owner",
-      `No Account for ${requestedEmail}: the address has no auth.users identity ` +
+      `No Account for ${requestedEmail}: the address has no identity ` +
         `with an admin_users row in this database. Create the Account first ` +
         `(pnpm --filter server bootstrap:owner), then re-run.`,
     );
@@ -276,7 +276,7 @@ export function describeDatabaseTarget(connectionString: string): string {
 /**
  * Resolve the owner Account through the TARGET database.
  *
- * `admin_users.user_id` is a foreign key to `auth.users.id` (migration 0002), so
+ * `admin_users.user_id` is a foreign key to `"user".id` (migration 0022), so
  * both rows describe one Account and are read together: the identity supplies
  * the email the operator names, the `admin_users` row supplies the id the
  * attribution columns reference and the lifecycle flag that decides usability.
@@ -292,7 +292,7 @@ export async function resolveOwner(
   }>(
     sql`select a.user_id, u.email, a.is_active
         from admin_users a
-        join auth.users u on u.id = a.user_id
+        join "user" u on u.id = a.user_id
         where lower(u.email) = lower(${email})
         limit 1`,
   );

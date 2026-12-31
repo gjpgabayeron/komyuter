@@ -25,7 +25,7 @@ export async function registerStops(
   app: AppInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const { db, supabase } = deps;
+  const { db, auth } = deps;
 
   app.get("/directions/:directionId/stops", async (request) => {
     const { directionId } = request.params as { directionId: string };
@@ -44,7 +44,7 @@ export async function registerStops(
       data: await loadStops(
         db,
         directionId,
-        await loadAttributionResolver(supabase),
+        await loadAttributionResolver(auth),
       ),
     };
   });
@@ -96,7 +96,7 @@ export async function registerStops(
         })
         .returning();
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
 
       return reply.code(201).send({
         success: true,
@@ -170,7 +170,7 @@ export async function registerStops(
         .where(eq(stopsTable.stop_id, stopId))
         .limit(1);
 
-      const attribution = await loadAttributionResolver(supabase);
+      const attribution = await loadAttributionResolver(auth);
 
       return {
         success: true,

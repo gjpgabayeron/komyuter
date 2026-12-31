@@ -5,7 +5,6 @@ import { promoteOwner } from "../../src/domain/owner-promotion";
 import {
   buildTestApp,
   createTestPool,
-  createTestSupabase,
   signInAdmin,
   signInAndChangePassword,
   signInAs,
@@ -30,7 +29,6 @@ describe("Account invitation and Role assignment (M2b)", () => {
     try {
       await promoteOwner({
         pool,
-        supabase: createTestSupabase(),
         email: testEnv().ADMIN_EMAIL,
       });
     } finally {
