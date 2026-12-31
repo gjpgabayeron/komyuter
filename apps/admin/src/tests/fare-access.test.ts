@@ -6,7 +6,7 @@ import { capabilitiesFromPermissions, fareAccess } from "@/lib/capabilities";
  * M2b amendment): without `FARES_EDIT` the page keeps its table and loses every
  * mutating control — omitted, never disabled.
  *
- * The seeded sets are the ones `supabase/migrations/0007_authorization.sql`
+ * The seeded sets are the ones `db/migrations/0007_authorization.sql`
  * writes: Administrator mask 31, Plotter mask 11 (`ROUTES_EDIT | FARES_EDIT |
  * MAPBOX_GEOSERVICES`), Viewer 0.
  */

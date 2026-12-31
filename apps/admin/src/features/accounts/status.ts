@@ -136,7 +136,7 @@ const MONTHS = [
 /**
  * The Philippines has observed UTC+8 continuously since 1978 (no DST), so the
  * local wall clock of every Komyuter Account is a fixed shift away from the UTC
- * value Supabase records — applied here rather than through the host's locale
+ * value the server records — applied here rather than through the host's locale
  * and timezone, which would make the same Account render differently per
  * browser.
  */

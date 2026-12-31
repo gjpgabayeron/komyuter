@@ -2,7 +2,6 @@ node_modules
 dist
 .turbo
 pnpm-lock.yaml
-supabase/.temp
 
 # Design docs use table/bold formatting that Prettier would mangle. Four of the five have been
 # archived under /docs/archive — keep those exclusions in step with the move, or format:check

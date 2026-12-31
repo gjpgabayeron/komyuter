@@ -38,7 +38,7 @@ export interface RoleRecord {
 export interface AccountIdentity {
   email: string;
   name: string;
-  /** Supabase's last successful sign-in, or null when it never recorded one. */
+  /** The Account's last successful sign-in, or null when it never recorded one. */
   lastSignInAt: string | null;
 }
 

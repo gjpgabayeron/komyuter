@@ -223,9 +223,9 @@ restrictions, fare configs — can be created, edited and removed from the admin
 migration is applied to **staging** through the M1 migration path; tag `v1.0.0` exists and staging is
 deployed.
 
-**Status (2026-11-03).** Code complete on `feat/m3-complete-route-modeling`: R1, R3, R4, R5 and ADR-0033
-land there, with shared/server/admin suites green. Applying migrations `0014`–`0016` to staging,
-promoting `dev` → `main`, and tagging `v1.0.0` remain release actions.
+**Status: complete.** R1, R3, R4, R5 and ADR-0033 landed on `feat/m3-complete-route-modeling`, with
+shared/server/admin suites green; the migrations are applied to staging, `v1.0.0` is tagged, and
+staging is deployed.
 
 ## M4 — Reliable CI and CD
 
@@ -236,9 +236,10 @@ promoting `dev` → `main`, and tagging `v1.0.0` remain release actions.
 - Merge to `dev` deploys staging; merge to `main` deploys production behind **Railway's native
   deployment approval** (`docs/adr/0022-railway-platform-utilization.md` §4); a version tag records the
   release (`docs/adr/0021-branching-and-environments.md`).
-- Migrations run as the service's **pre-deploy step** (`deploy.preDeployCommand`, the shared runner), which is
-  ADR-0018 §5's "explicit deploy step before the new container goes live, never at container boot"
-  implemented natively (ADR-0022 §3). This supersedes M1's manual form of the same step.
+- Migrations run as the service's **pre-deploy step** (`preDeploy`, the image's guarded
+  `deploy/pre-deploy.mjs` wrapper over the shared `deploy/db-migrate.mjs` runner), which is ADR-0018
+  §5's "explicit deploy step before the new container goes live, never at container boot" implemented
+  natively (ADR-0022 §3). This supersedes M1's manual form of the same step.
 - Adoption of `.railway/railway.ts` IaC (ADR-0022 §2), gated on a spike confirming that one authoring
   file can express a per-environment `source.branch` — with the fallback ADR-0022 §2.3 prepares for the
   case where it cannot. `railway.json`/`railway.toml` are never created: the format stops being read on
@@ -251,16 +252,19 @@ promoting `dev` → `main`, and tagging `v1.0.0` remain release actions.
 shell work, including the migration step; `railway config plan` reports no drift; a deliberately broken
 migration is rolled back using the runbook.
 
-**Code status (2026-11-09; M4 not closed).** Code complete on `feat/m4-cicd`: `.railway/railway.ts` covers both environments
-with `ctx.isEnvironment`, the guarded pre-deploy runner is in the image and wired into the service, the
-staging drift check is in CI with a gated production counterpart, and the import/export scripts, data-plane
-preflight, domain cutover procedure and rollback runbook are present. The production Railway Postgres database (service `postgresprod`,
-`asia-southeast1-eqsg3a`) is seeded from the T002 production baseline
-with an active Super Admin owner and the full migration chain
-(0000–0022). The network blocks 5432, so the list was
-obtained through the dashboard SQL fallback recorded in `docs/DEPLOY.md` §3.12. The seed (#80) and the
-first production deploy (#82) remain live steps; both rollback drills (#81) ran on staging on
-2026-11-10 and are recorded in `docs/ROLLBACK.md` §Exercise log. No tag is cut in M4.
+**Status (2026-12-31): closed.** The pipeline is merged and live in both environments. `.railway/railway.ts`
+covers staging and production with `ctx.isEnvironment`, including a Railway Postgres per environment
+(staging `postgres`, production `postgresprod`, PG17 + PostGIS, `asia-southeast1-eqsg3a`); the guarded
+pre-deploy runner is in the image and wired into the service; the drift jobs gate `dev` and `main`; and
+the import/export scripts, data-plane probe, domain cutover procedure and rollback runbook are in place.
+The Railway Postgres cutover from Supabase completed on 2026-12-31 (`docs/plans/railway-postgres-migration.md`,
+frozen `completed`): production was seeded from the T002 baseline (6 routes / 12 directions / 194 stops /
+1 fare config) with an active Super Admin owner and the full chain through `0022`, deployed through the
+approval-gated pipeline, and the rollback lever was exercised on both environments with checklists G4/G5
+green. Both rollback drills (#81) ran on staging on 2026-11-10 through the former Supabase pre-deploy
+path and are recorded in `docs/ROLLBACK.md` §Exercise log; the runbook's Railway-native drill procedure
+has not been re-run. No tag is cut in M4 (`v1.0.0` is M3's release). The former Supabase projects await
+decommission in their dashboard, and volume backup schedules remain a dashboard action.
 
 ## M5 — v1.1: plotting power and polish
 
@@ -362,33 +366,28 @@ An ephemeral deploy per pull request needs a per-PR database and environment. Th
 justified at this scale, so M4 ships two long-lived environments (staging and production) and nothing
 else. `docs/adr/0022-railway-platform-utilization.md`'s non-goals record the other platform features
 refused for this project and why — CDN caching (actively unsafe here, because one origin serves the SPA
-and `/api/*`), buckets, volumes, WAF Under Attack Mode, static outbound IP and shared variables.
+and `/api/*`), buckets, application volumes, WAF Under Attack Mode, static outbound IP and shared
+variables. (Database volumes are a separate matter, declared per environment by ADR-0035.)
 
-### The CI gap — "reliable CI" is only partly satisfied
+### The CI gap — closed
 
-M4 does **not** close the server testing gap. `apps/server`'s integration suite keeps its status as a
-local pre-merge obligation, and CI continues to run format, lint, typecheck, the admin suite and build
-only — so a server-side regression can merge green. The local obligation in `AGENTS.md` is what stands
-in its place. M4 does enable the platform's "wait for CI" setting (ADR-0022 §5.4), so a commit with a
-red pipeline cannot deploy — but that refuses a failing pipeline rather than running the suite, so the
-gap is unchanged.
+`apps/server`'s integration suite now runs in the path-filtered `.github/workflows/server-integration.yml`
+(closed in M2d, green since 2026-12-06, run `47616231623`). It runs on `ubuntu-latest` against a
+service Postgres (`ghcr.io/railwayapp-templates/postgres-ssl:17`, the same image local and Railway use),
+exports the test environment, and runs `pnpm --filter server test`; the suite recreates its own
+`komyuter_test` database from `db/migrations/` and drops it afterwards. The path filter covers
+`apps/server/**`, `packages/shared/**`, `db/**`, `deploy/**`, `pnpm-lock.yaml` and the workflow itself,
+so unrelated pull requests stay database-free.
 
-Risk: this is the one place where the milestone name overpromises. Closing it means booting the local
-Supabase stack in the job (Docker on the runner, several minutes slower); it was considered and
-declined. State this honestly in the thesis rather than claiming CI covers both halves.
+**History.** The original M2d workflow ran against a Supabase CLI stack; PR-B/PR-C replaced it with the
+service Postgres and `db/migrations/` (ADR-0035). Until 2026-12-06 the job had never passed — it failed
+in `supabase start` rather than in the suite (`supabase/seed.sql` still wrote the dev Account the way
+it did before M2a, and a clean database refused the row on `admin_users.role_id NOT NULL`). The lesson
+worth keeping: a CI job that has never gone green is unverified, not passing.
 
-**Closed in M2d (2026-12-05).** `.github/workflows/server-integration.yml` runs this suite on
-`ubuntu-latest` with the Supabase CLI pinned to 2.111.0, path-filtered to `apps/server/**`,
-`packages/shared/**`, `supabase/**`, `deploy/**` and `pnpm-lock.yaml`. Unrelated PRs stay Docker-free.
-The remaining repository step is adding the workflow to required checks on the protected branch.
-
-**Verified green on 2026-12-06** (run `47616231623`, 3m35s). Until then the job had never passed, and
-it failed in `supabase start` rather than in the suite: `supabase/seed.sql` still wrote the dev
-Account the way it did before M2a, so a clean database refused the row on `admin_users.role_id NOT
-NULL`. The backfill in migration 0007 only reaches rows that already exist, and a local stack seeded
-before that migration hid the drift — the seed now names the Account's Role and the ownership
-property, which is the state `bootstrap:owner` leaves behind. The lesson worth keeping: a CI job that
-has never gone green is unverified, not passing.
+**What remains** is a repository setting, not workflow code: adding `Server integration` to the required
+checks on the protected branches (`dev` and `main`). The platform's "wait for CI" setting (ADR-0022
+§5.4) refuses a red pipeline but does not make the check required by itself.
 
 ### Out of scope by existing decision
 

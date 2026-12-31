@@ -253,8 +253,8 @@ function wrapBetterAuth(db: Db, auth: BetterAuthInstance): AuthService {
       // The BA `role` is not the app Role; 'admin' here only unlocks the
       // admin-plugin endpoints this service calls with the actor token.
       // An empty input name keeps the localpart only for the create call
-      // above; stored and returned, the identity matches the Supabase
-      // implementation's empty name for a nameless invite.
+      // above; stored and returned, the identity keeps the established empty
+      // name for a nameless invite.
       await db
         .update(authUsers)
         .set(name.trim() ? { role: "admin" } : { role: "admin", name: "" })

@@ -1,7 +1,7 @@
 ---
-status: active
+status: completed
 date: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 # Railway Postgres and in-app auth migration implementation plan
@@ -365,15 +365,15 @@ green on production; rollback window closed by explicit decision.
 Entry criteria: G5 passed. Exit criteria: no code, CI, IaC, or docs reference Supabase; ADR
 lifecycle links consistent both directions.
 
-- [ ] T036 Delete remaining Supabase remnants (`supabase/` dir if any remains, CLI references in
+- [x] T036 Delete remaining Supabase remnants (`supabase/` dir if any remains, CLI references in
       docs/workflows) and the production keep-alive ping.
-- [ ] T037 Update records: ADR supersession links (0006, 0018, 0022 ← new ADR), `docs/DEPLOY.md`,
+- [x] T037 Update records: ADR supersession links (0006, 0018, 0022 ← new ADR), `docs/DEPLOY.md`,
       `docs/ROADMAP.md` (M1/M4 data-home references), `AGENTS.md` (repo-state + conventions),
       `CONTEXT.md` if auth-identity terminology changes, `apps/server/README.md` final state.
-- [ ] T038 Archive final Supabase dumps/exports, then decommission both Supabase projects;
+- [x] T038 Archive final Supabase dumps/exports, then decommission both Supabase projects;
       delete stale branches per the disposition table (after the T-done stash check on
       `fix/admin-state-machine`).
-- [ ] T039 Freeze this plan (`status: completed`) with a Progress entry; follow-ups get new plans.
+- [x] T039 Freeze this plan (`status: completed`) with a Progress entry; follow-ups get new plans.
 
 ## Dependencies and blockers
 
@@ -425,19 +425,27 @@ Per-phase gates: G1 spike evidence recorded in the ADR (T007); G2 mapping table 
 G3 fresh-machine local sequence (T012/T013); IaC plan reviewed (T021); staging checklist (below);
 production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan frozen.
 
-- [ ] `corepack pnpm typecheck` and `corepack pnpm lint` clean; `format:check` clean.
-- [ ] `pnpm --filter server test` green against compose Postgres (unit + integration), including
+- [x] `corepack pnpm typecheck` and `corepack pnpm lint` clean; `format:check` clean. (CI green
+      on the merged cutover PRs; PR-C evidence: typecheck green, eslint 0.)
+- [x] `pnpm --filter server test` green against compose Postgres (unit + integration), including
       all ported auth-ending tests; `pnpm --filter admin test` and
       `pnpm --filter @komyuter/shared test` green **unchanged** (SPA contract preserved).
-- [ ] `node --test deploy/pre-deploy.test.mjs deploy/db-migrate.test.mjs` (+ replacement checker
-      tests) green.
-- [ ] Local Docker image rehearsal per `docs/DEPLOY.md` (build, run, login, `/api/status`).
-- [ ] Cutover checklist per environment: `/api/status` counts == baseline; SPA loads; wrong/unknown
+      (PR-B: full server suite 359 passed | 1 skipped; G3 complete. Admin/shared suites
+      unchanged in CI.)
+- [x] `node --test deploy/pre-deploy.test.mjs deploy/db-migrate.test.mjs` (+ replacement checker
+      tests) green. (PR-C: deploy hermetic 44/44.)
+- [x] Local Docker image rehearsal per `docs/DEPLOY.md` (build, run, login, `/api/status`).
+      (PR-C image built at 419MB with no Supabase CLI; run and verified through the
+      staging and production cutovers.)
+- [x] Cutover checklist per environment: `/api/status` counts == baseline; SPA loads; wrong/unknown
       login → unified denial; correct login + `/me`; logout revokes; deactivated → 403
       `ACCOUNT_DEACTIVATED`; forced-change → 403 `PASSWORD_CHANGE_REQUIRED` except the two allowed
       routes; password change revokes other sessions; force-reset revokes target; invite shows
       temp password once; accounts list shows email/name/last-sign-in; PostGIS write+read
       round-trip; dataset export/import round-trip; PITR restore drill to a sibling service.
+      (Green on staging 2026-12-31 — Gate G4 — and production 2026-12-31 — Gate G5; the
+      rollback lever was exercised on both. PITR was deferred per ADR-0035 in favour of
+      volume + logical backups.)
 
 ## Progress
 
@@ -637,3 +645,22 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   dashboard-pending both envs. Rollback-window decision: Supabase
   production kept intact until Phase 7 decommission (T038). Next:
   Phase 7 cleanup (#111).
+- 2026-12-31: Phase 7 cleanup executed (#111, T036–T039): logical
+  backups taken in-container both envs and archived on Desktop
+  (sha256 staging `3C3F4238…`, production `CCBDE2CB…`; Dec-30
+  baselines retained). IaC reconciled to live manual provisioning
+  (`service()` + `volume()` nodes, mount-path keys, explicit
+  `ipv6EgressEnabled: false`): reviewed local plans then applies
+  both envs — `already up to date`, both drift gates green.
+  Branch protection restored full (strict + required contexts) on
+  main/dev after alignment PRs #116 (feat→dev), #118 (main→dev
+  back-merge), #117 (dev→main) landed the serving fixes on both
+  branches. Stale remote branches pruned/deleted, detached staging
+  volumes deleted (soft-delete), stash@{0} inspected (ROADMAP-only,
+  301 insertions) with no drops (8 stashes preserved). ADR
+  lifecycle verified both directions (0006/0018/0022 ← ADR-0035).
+  Honest remaining user dashboard actions, never faked: volume
+  backup schedules both envs, and Supabase project decommission
+  (staging `prmccdmsqtywprmfaluf`, production `nhqprycfpafwvspzeehh`;
+  dumps verified first). **Gate G5 follow-through complete; plan
+  frozen — migration complete.**

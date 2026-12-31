@@ -14,7 +14,7 @@ import {
 } from "@/features/accounts/rolePicker";
 
 /**
- * The Role catalogue `supabase/migrations/0007_authorization.sql` seeds, plus a
+ * The Role catalogue `db/migrations/0007_authorization.sql` seeds, plus a
  * mid-position manager like the server suite creates. Positions and Permission
  * sets are taken from the seed, not recomputed from the module under test.
  */

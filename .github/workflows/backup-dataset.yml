@@ -1,0 +1,113 @@
+name: Backup dataset
+
+# Weekly logical backups of both environments' datasets via the export API.
+# Railway volume backups are Pro-gated and this workspace is on Hobby, so the
+# exported dataset JSON (route data) is the durable backup: it round-trips
+# through `pnpm --filter server import:dataset`.
+#
+# Required repo secrets (Settings -> Secrets and variables -> Actions):
+#   STAGING_EXPORTER_EMAIL / STAGING_EXPORTER_PASSWORD
+#     an administrator account on staging that is NOT password-change-flagged
+#   PRODUCTION_EXPORTER_EMAIL / PRODUCTION_EXPORTER_PASSWORD
+#     an administrator account on production that is NOT password-change-flagged
+
+on:
+  schedule:
+    - cron: '17 3 * * 1' # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-dataset
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Backup (${{ matrix.env }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - env: staging
+            base_url: https://komyuter-staging.up.railway.app
+            email_secret: STAGING_EXPORTER_EMAIL
+            password_secret: STAGING_EXPORTER_PASSWORD
+          - env: production
+            base_url: https://komyuter-production.up.railway.app
+            email_secret: PRODUCTION_EXPORTER_EMAIL
+            password_secret: PRODUCTION_EXPORTER_PASSWORD
+    steps:
+      - name: Guard exporter secrets
+        env:
+          EXPORTER_EMAIL: ${{ secrets[matrix.email_secret] }}
+          EXPORTER_PASSWORD: ${{ secrets[matrix.password_secret] }}
+        run: |
+          if [ -z "$EXPORTER_EMAIL" ] || [ -z "$EXPORTER_PASSWORD" ]; then
+            echo "::error::Missing ${{ matrix.env }} exporter secrets. Set the repo Actions secrets named in the workflow header."
+            exit 1
+          fi
+
+      - name: Log in and export dataset
+        env:
+          EXPORTER_EMAIL: ${{ secrets[matrix.email_secret] }}
+          EXPORTER_PASSWORD: ${{ secrets[matrix.password_secret] }}
+        run: |
+          set -euo pipefail
+          curl -sS -o /dev/null -w 'probe /api/status -> %{http_code}\n' "${{ matrix.base_url }}/api/status"
+          login_body=$(jq -cn --arg email "$EXPORTER_EMAIL" --arg password "$EXPORTER_PASSWORD" '{email:$email,password:$password}')
+          login_http=$(curl -sS -o login-response.json -w '%{http_code}' -X POST "${{ matrix.base_url }}/api/auth/login" \
+            -H 'content-type: application/json' --data "$login_body")
+          login_response=$(cat login-response.json)
+          if [ "$login_http" != "200" ]; then
+            echo "::error::Login failed HTTP $login_http: $login_response"
+            exit 1
+          fi
+          token=$(printf '%s' "$login_response" | jq -r '.data.access_token // .access_token')
+          if [ -z "$token" ] || [ "$token" = "null" ]; then
+            echo "::error::Login did not return an access_token"
+            exit 1
+          fi
+          backup_file="backup-${{ matrix.env }}-$(date -u +%Y%m%d).json"
+          export_http=$(curl -sS -o "$backup_file" -w '%{http_code}' "${{ matrix.base_url }}/api/admin/export/dataset" \
+            -H "Authorization: Bearer $token")
+          if [ "$export_http" != "200" ]; then
+            echo "::error::Export failed HTTP $export_http: $(cat "$backup_file")"
+            exit 1
+          fi
+          echo "BACKUP_FILE=$backup_file" >> "$GITHUB_ENV"
+
+      - name: Verify counts and checksum
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('fs');
+          const file = process.env.BACKUP_FILE;
+          const dataset = JSON.parse(fs.readFileSync(file, 'utf8'));
+          const routes = dataset.routes ?? [];
+          const directions = routes.reduce((n, r) => n + (r.directions?.length ?? 0), 0);
+          const stops = routes.reduce(
+            (n, r) => n + (r.directions ?? []).reduce((m, d) => m + (d.stops?.length ?? 0), 0),
+            0,
+          );
+          const fareConfigs = dataset.fare_configs?.length ?? 0;
+          const summary = `routes=${routes.length} directions=${directions} stops=${stops} fare_configs=${fareConfigs}`;
+          console.log(summary);
+          if (routes.length === 0) {
+            console.error('Empty dataset exported — refusing to upload artifact');
+            process.exit(1);
+          }
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `| ${file} | ${summary} |\n`);
+          NODE
+          sha256sum "$BACKUP_FILE"
+          sha256sum "$BACKUP_FILE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dataset-backup-${{ matrix.env }}
+          path: ${{ env.BACKUP_FILE }}
+          retention-days: 90
+          if-no-files-found: error

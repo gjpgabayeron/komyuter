@@ -10,7 +10,7 @@ import { loadAdminCredentials, loadDatabaseUrl } from "../config/env";
 /**
  * Local-dev seed (roadmap migration, ADR-0035, PR-A/T012).
  *
- * Provisions what `supabase/seed.sql` used to provide on first start, against
+ * Provisions what the retired `supabase/seed.sql` used to provide on first start, against
  * the local compose Postgres (apps/server/docker-compose.yml):
  *
  *   1. the dev admin identity, created through the Better Auth API (never by
@@ -193,7 +193,7 @@ async function main(): Promise<void> {
       [userId],
     );
 
-    // Default fare configuration, mirroring supabase/seed.sql (FR-015).
+    // Default fare configuration, mirroring the retired Supabase seed (FR-015).
     await pool.query(
       `insert into fare_configs (fare_config_id, label, base_fare, base_distance_km, rate_per_km, student_discount_pct, senior_discount_pct, is_default, is_active)
        values ('default', 'LTFRB Default Fare', 13.00, 4.00, 1.80, 20.00, 20.00, true, true)

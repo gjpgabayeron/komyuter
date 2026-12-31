@@ -4,7 +4,7 @@ import type { RoleActor } from "@/features/accounts/roles";
 import { canResetPassword } from "@/features/accounts/reset";
 
 /**
- * The Role catalogue `supabase/migrations/0007_authorization.sql` seeds, plus a
+ * The Role catalogue `db/migrations/0007_authorization.sql` seeds, plus a
  * mid-position Manager like the server suite creates. Positions and Permission
  * sets are the seed's, not recomputed from the module under test.
  */
