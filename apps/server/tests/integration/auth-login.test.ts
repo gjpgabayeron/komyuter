@@ -428,4 +428,26 @@ describe("POST /api/auth/logout (idempotent)", () => {
     });
     expect(response.statusCode).toBe(204);
   });
+
+  it("returns 204 for an empty-body JSON post and revokes the token", async () => {
+    const token = await signInAdmin();
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/auth/logout",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      payload: "",
+    });
+    expect(response.statusCode).toBe(204);
+
+    const me = await app.inject({
+      method: "GET",
+      url: "/api/auth/me",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(me.statusCode).toBe(401);
+  });
 });
