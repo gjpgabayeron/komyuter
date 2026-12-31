@@ -1,5 +1,9 @@
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
-import { createDirectionSchema, updateDirectionSchema } from "@komyuter/shared";
+import {
+  createDirectionSchema,
+  pathCoversStops,
+  updateDirectionSchema,
+} from "@komyuter/shared";
 import type { GeoLineString } from "@komyuter/shared";
 import type { AppDeps, AppInstance } from "./app";
 import {
@@ -513,7 +517,8 @@ async function persistPlottedPair(
   });
 }
 
-/** Shared plotted-save validation: ≥2 stops and path ends on the stop pair. */
+/** Shared plotted-save validation: ≥2 stops, path ends on the stop pair, and
+ *  the path covers every stop (the shared endpoint and coverage rules). */
 function validatePlottedPayload(
   stops: PlotStopInput[],
   polyline: PlotBaseInput["polyline"],
@@ -527,6 +532,15 @@ function validatePlottedPayload(
   if (!endpoint.ok) {
     throw validationError(
       `Plotted path must start and end at the first and last stops (${endpoint.reason} is ${Math.round(endpoint.distanceMeters)}m off)`,
+    );
+  }
+  const coverage = pathCoversStops(
+    polyline,
+    stops.map((stop) => stop.location.coordinates),
+  );
+  if (!coverage.ok) {
+    throw validationError(
+      `Plotted path must pass every stop (stop ${coverage.stopIndex + 1} is ${Math.round(coverage.distanceMeters)}m off)`,
     );
   }
 }

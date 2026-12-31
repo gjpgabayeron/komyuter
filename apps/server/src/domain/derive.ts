@@ -1,12 +1,15 @@
+import {
+  coordsDistanceMeters,
+  LOOP_CLOSE_TOLERANCE_METERS,
+  pathEndpointsOnStops as sharedPathEndpointsOnStops,
+} from "@komyuter/shared";
 import type {
   CoordinatePair,
   GeoLineString,
   GeoPoint,
+  PathEndpointCheck,
   StopType,
 } from "@komyuter/shared";
-
-/** Max distance (meters) allowed between a polyline endpoint and its stop. */
-export const ENDPOINT_TOLERANCE_METERS = 100;
 
 /** Stop payload as submitted by the plotting UI (before persistence). */
 export interface PlotStopInput {
@@ -46,23 +49,6 @@ export function reverseCoordinates(
   return [...coordinates].reverse();
 }
 
-/** Haversine great-circle distance between two [lng, lat] points, in meters. */
-export function coordinatesDistanceMeters(
-  a: CoordinatePair,
-  b: CoordinatePair,
-): number {
-  const earthRadiusMeters = 6_371_000;
-  const toRad = (degrees: number) => (degrees * Math.PI) / 180;
-  const dLat = toRad(b[1] - a[1]);
-  const dLng = toRad(b[0] - a[0]);
-  const lat1 = toRad(a[1]);
-  const lat2 = toRad(b[1]);
-  const h =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
-  return 2 * earthRadiusMeters * Math.asin(Math.sqrt(h));
-}
-
 /**
  * Auto-default return label: the base direction's first stop is the return
  * direction's destination, so the label reads "To {first stop}" (FR-028).
@@ -92,10 +78,8 @@ export function buildDerivedReturn(base: PlotBaseInput): DerivedReturn {
     base.polyline.coordinates[base.polyline.coordinates.length - 1];
   const isClosed =
     base.stops.length >= 2 &&
-    coordinatesDistanceMeters(
-      lastCoordinate,
-      base.stops[0].location.coordinates,
-    ) <= ENDPOINT_TOLERANCE_METERS;
+    coordsDistanceMeters(lastCoordinate, base.stops[0].location.coordinates) <=
+      LOOP_CLOSE_TOLERANCE_METERS;
   const reversed = [...base.stops].reverse();
   const stopOrder = isClosed
     ? [reversed[reversed.length - 1], ...reversed.slice(0, reversed.length - 1)]
@@ -114,63 +98,22 @@ export function buildDerivedReturn(base: PlotBaseInput): DerivedReturn {
   };
 }
 
-export type EndpointCheckResult =
-  | { ok: true }
-  | {
-      ok: false;
-      reason: "start_mismatch" | "end_mismatch";
-      distanceMeters: number;
-    };
+export type EndpointCheckResult = PathEndpointCheck;
 
 /**
  * Validates that the plotted path starts and ends at the first and last stops
- * within ENDPOINT_TOLERANCE_METERS. Stops far from the path would silently
- * place boarding points in the wrong place, so the save is rejected (SC-009).
+ * within the shared endpoint tolerance (shared `pathEndpointsOnStops` rule;
+ * SC-009). Stops far from the path would silently place boarding points in
+ * the wrong place, so the save is rejected.
  */
 export function pathEndpointsOnStops(
   polyline: GeoLineString,
   stops: readonly PlotStopInput[],
 ): EndpointCheckResult {
-  if (stops.length < 2) {
-    return {
-      ok: false,
-      reason: "start_mismatch",
-      distanceMeters: Number.POSITIVE_INFINITY,
-    };
-  }
-  const coordinates = polyline.coordinates;
-  const startDistance = coordinatesDistanceMeters(
-    coordinates[0],
-    stops[0].location.coordinates,
+  return sharedPathEndpointsOnStops(
+    polyline,
+    stops.map((stop) => stop.location.coordinates),
   );
-  if (startDistance > ENDPOINT_TOLERANCE_METERS) {
-    return {
-      ok: false,
-      reason: "start_mismatch",
-      distanceMeters: startDistance,
-    };
-  }
-  const endDistance = coordinatesDistanceMeters(
-    coordinates[coordinates.length - 1],
-    stops[stops.length - 1].location.coordinates,
-  );
-  const endDistanceToStart = coordinatesDistanceMeters(
-    coordinates[coordinates.length - 1],
-    stops[0].location.coordinates,
-  );
-  if (
-    endDistance > ENDPOINT_TOLERANCE_METERS &&
-    endDistanceToStart > ENDPOINT_TOLERANCE_METERS
-  ) {
-    // A loop ends on the START stop, so the end may match either the last or
-    // the first stop (FR-004).
-    return {
-      ok: false,
-      reason: "end_mismatch",
-      distanceMeters: Math.min(endDistance, endDistanceToStart),
-    };
-  }
-  return { ok: true };
 }
 
 /**

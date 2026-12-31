@@ -456,6 +456,106 @@ describe("Route plotting atomic save (FR-012/FR-027/FR-028, ADR-0008)", () => {
     ]);
   });
 
+  it("rejects a save whose path does not cover a middle stop (422, shared coverage rule)", async () => {
+    const routeId = await createRoute("cover");
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/admin/routes/${routeId}/directions`,
+      headers: auth(),
+      payload: {
+        label: "To Port",
+        base_polyline: LONG_POLYLINE,
+        stops: [
+          {
+            name: "City Hall",
+            type: "terminal",
+            location: point(A),
+            stop_order: 1,
+          },
+          {
+            name: "Off-path stop",
+            type: "major_stop",
+            location: point(FAR),
+            stop_order: 2,
+          },
+          {
+            name: "Port",
+            type: "major_stop",
+            location: point(B),
+            stop_order: 3,
+          },
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    expect(res.json().error.message).toContain("must pass every stop");
+
+    const list = await listDirections(routeId);
+    expect(list.json().data).toHaveLength(0);
+  });
+
+  it("rejects a PUT whose path does not cover a stop (422)", async () => {
+    const routeId = await createRoute("coverput");
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/admin/routes/${routeId}/directions`,
+      headers: auth(),
+      payload: {
+        label: "To Port",
+        base_polyline: LONG_POLYLINE,
+        stops: [
+          {
+            name: "City Hall",
+            type: "terminal",
+            location: point(A),
+            stop_order: 1,
+          },
+          {
+            name: "Port",
+            type: "major_stop",
+            location: point(B),
+            stop_order: 2,
+          },
+        ],
+      },
+    });
+    const baseId = created.json().data.direction_id;
+
+    const replaced = await app.inject({
+      method: "PUT",
+      url: `/api/admin/directions/${baseId}`,
+      headers: auth(),
+      payload: {
+        label: "To Port",
+        base_version: 1,
+        base_polyline: LONG_POLYLINE,
+        stops: [
+          {
+            name: "City Hall",
+            type: "terminal",
+            location: point(A),
+            stop_order: 1,
+          },
+          {
+            name: "Off-path stop",
+            type: "major_stop",
+            location: point(FAR),
+            stop_order: 2,
+          },
+          {
+            name: "Port",
+            type: "major_stop",
+            location: point(B),
+            stop_order: 3,
+          },
+        ],
+      },
+    });
+    expect(replaced.statusCode).toBe(422);
+    expect(replaced.json().error.message).toContain("must pass every stop");
+  });
+
   it("GET /routes/overview returns every route's base/return polylines + stops in one request", async () => {
     const routeId = await createRoute("ov");
     const save = await app.inject({

@@ -118,9 +118,9 @@ Exit criteria: server unit suite green; the closed-loop detection works at
 error; no local haversine or segment-distance copy remains in
 `apps/server/src/domain`.
 
-- [ ] T006 Use shared distance and `LOOP_CLOSE_TOLERANCE_METERS` in the derived return; drop the local haversine and `ENDPOINT_TOLERANCE_METERS` — `apps/server/src/domain/derive.ts`
-- [ ] T007 Rewrite `assertPointOnLine` and `assertDetourLoopEndpoints` as wrappers over shared rules keeping today's error messages; drop the local `distanceToSegment`/`haversineMeters`/`DETOUR_ON_LINE_TOLERANCE_METERS` copy — `apps/server/src/domain/validation.ts`
-- [ ] T008 Enforce stop coverage in `validatePlottedPayload` after the endpoint check — `apps/server/src/api/directions.ts`
+- [x] T006 Use shared distance and `LOOP_CLOSE_TOLERANCE_METERS` in the derived return; drop the local haversine and `ENDPOINT_TOLERANCE_METERS` — `apps/server/src/domain/derive.ts`
+- [x] T007 Rewrite `assertPointOnLine` and `assertDetourLoopEndpoints` as wrappers over shared rules keeping today's error messages; drop the local `distanceToSegment`/`haversineMeters`/`DETOUR_ON_LINE_TOLERANCE_METERS` copy — `apps/server/src/domain/validation.ts`
+- [x] T008 Enforce stop coverage in `validatePlottedPayload` after the endpoint check — `apps/server/src/api/directions.ts`
 - [ ] T009 Update derive/validation unit tests and add the 150 m loop-rotation and coverage `422` integration tests — `apps/server/tests/unit/derive.test.ts`, `apps/server/tests/unit/validation.test.ts`, `apps/server/tests/integration/plotting-save.test.ts`
 
 ### Phase 3: Admin adopts shared geometry
@@ -195,3 +195,6 @@ persisted state.
   grilling rounds 1–2.
 - 2027-01-01: T001-T005 complete: canonical tolerances, shared distance/rule
   modules and 42 colocated geometry tests; shared suite 64 tests green.
+- 2027-01-01: T006-T008 complete: server derive/validation rewired onto shared
+  geometry (150 m loop close, shared throwing wrappers) and stop coverage
+  enforced on direction write; server unit suite 189 tests green.

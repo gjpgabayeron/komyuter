@@ -2,13 +2,18 @@ import { describe, expect, it } from "vitest";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
 import {
   buildDerivedReturn,
-  coordinatesDistanceMeters,
   deriveReturnLabel,
   normalizeStopOrder,
   pathEndpointsOnStops,
   reverseCoordinates,
   type PlotStopInput,
 } from "../../src/domain/derive";
+
+const R = 6_371_000;
+/** A point due north of `base` at `meters` distance (meridian haversine). */
+function offsetNorth(base: CoordinatePair, meters: number): CoordinatePair {
+  return [base[0], base[1] + (meters * 180) / (Math.PI * R)];
+}
 
 const A: CoordinatePair = [122.5, 10.6];
 const B: CoordinatePair = [122.52, 10.62];
@@ -34,25 +39,6 @@ describe("reverseCoordinates", () => {
     expect(result).toEqual([C, B, A]);
     expect(input).toEqual([A, B, C]);
     expect(result).not.toBe(input);
-  });
-});
-
-describe("coordinatesDistanceMeters", () => {
-  it("is 0 for identical points", () => {
-    expect(coordinatesDistanceMeters(A, A)).toBe(0);
-  });
-
-  it("approximates a 0.001° latitude step (~111 m)", () => {
-    const d = coordinatesDistanceMeters([122.5, 10.6], [122.5, 10.601]);
-    expect(d).toBeGreaterThan(100);
-    expect(d).toBeLessThan(130);
-  });
-
-  it("is symmetric", () => {
-    expect(coordinatesDistanceMeters(A, B)).toBeCloseTo(
-      coordinatesDistanceMeters(B, A),
-      6,
-    );
   });
 });
 
@@ -119,6 +105,34 @@ describe("buildDerivedReturn", () => {
     expect(derived.polyline.coordinates).toEqual([A, C, B, A]);
     expect(derived.label).toBe("To A");
   });
+
+  it("treats a base whose end is within 150 m of the first stop as closed", () => {
+    // 149 m from A: inside the shared loop-close tolerance, so the stop list
+    // rotates to keep A leading the return.
+    const nearClose = offsetNorth(A, 149);
+    const derived = buildDerivedReturn({
+      label: "Loop",
+      polyline: {
+        type: "LineString",
+        coordinates: [A, B, C, nearClose],
+      },
+      stops: [stop("A", A, 1), stop("B", B, 2), stop("C", C, 3)],
+    });
+    expect(derived.stops.map((s) => s.name)).toEqual(["A", "C", "B"]);
+  });
+
+  it("does not treat a base ending past 150 m as closed", () => {
+    const pastClose = offsetNorth(A, 151);
+    const derived = buildDerivedReturn({
+      label: "Loop",
+      polyline: {
+        type: "LineString",
+        coordinates: [A, B, C, pastClose],
+      },
+      stops: [stop("A", A, 1), stop("B", B, 2), stop("C", C, 3)],
+    });
+    expect(derived.stops.map((s) => s.name)).toEqual(["C", "B", "A"]);
+  });
 });
 
 describe("pathEndpointsOnStops", () => {
@@ -164,9 +178,12 @@ describe("pathEndpointsOnStops", () => {
     }
   });
 
-  it("rejects fewer than 2 stops", () => {
+  it("rejects fewer than 2 stops as insufficient_stops", () => {
     const polyline: GeoLineString = { type: "LineString", coordinates: [A, B] };
-    expect(pathEndpointsOnStops(polyline, [stop("Only", A)]).ok).toBe(false);
+    expect(pathEndpointsOnStops(polyline, [stop("Only", A)])).toMatchObject({
+      ok: false,
+      reason: "insufficient_stops",
+    });
   });
 });
 
