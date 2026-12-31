@@ -1,7 +1,7 @@
 import {
-  database,
   defineRailway,
   github,
+  image,
   preserve,
   project,
   service,
@@ -24,8 +24,9 @@ import {
  * (ADR-0022 §2.2).
  *
  * Both environments' Postgres databases are declared here too (ADR-0035,
- * PR-C): one Railway Postgres (PG17 + PostGIS) per environment, reached over
- * the private network. This file is applied per environment only inside that
+ * PR-C; reconciled to the live manual provisioning in Phase 7): one Railway
+ * Postgres (PG17 + PostGIS) per environment, reached over the private
+ * network. This file is applied per environment only inside that
  * environment's cutover window — staging first, production at its flip — so
  * `railway config plan --environment <env>` is reviewed before every apply.
  */
@@ -34,15 +35,34 @@ export default defineRailway((ctx) => {
 
   // One Railway Postgres per environment (ADR-0035): the G1-proven PG17 image
   // with PostGIS, on a volume at the image's data directory, in the same
-  // region as the app service. The generic `database()` node is used because
-  // the `postgres()` helper pins PG18 with no image override. Volume backup
-  // schedules cannot be expressed on this node type in IaC; they are set in
-  // the dashboard at provisioning (Phase 5).
-  const postgresDb = database("postgres", "postgres", {
-    image: "ghcr.io/railwayapp-templates/postgres-ssl:17",
-    output: "DATABASE_URL",
-    defaultMountPath: "/var/lib/postgresql/data",
-    region: "asia-southeast1-eqsg3a",
+  // region as the app service. Declared as a plain service — not the generic
+  // `database()` node, and not the `postgres()` helper, which pins PG18 with
+  // no image override — to match the live manual provisioning from Phases 5/6
+  // exactly, so the drift plan is empty. CLI service names are project-unique,
+  // hence `postgres` (staging) vs `postgresprod` (production). All ten engine
+  // variables are preserved, never written, so no generated credential enters
+  // source. Volume backup schedules are set in the dashboard (Phase 5/6
+  // follow-up, still pending in Phase 7).
+  const postgresDb = service(production ? "postgresprod" : "postgres", {
+    source: image("ghcr.io/railwayapp-templates/postgres-ssl:17"),
+    replicas: { "asia-southeast1-eqsg3a": 1 },
+    env: {
+      DATABASE_URL: preserve(),
+      PGDATA: preserve(),
+      PGDATABASE: preserve(),
+      PGHOST: preserve(),
+      PGPASSWORD: preserve(),
+      PGPORT: preserve(),
+      PGUSER: preserve(),
+      POSTGRES_DB: preserve(),
+      POSTGRES_PASSWORD: preserve(),
+      POSTGRES_USER: preserve(),
+    },
+    volumeMounts: {
+      [production ? "postgresprod-volume" : "postgres-volume-z68e"]: {
+        mountPath: "/var/lib/postgresql/data",
+      },
+    },
   });
 
   const komyuter = service("komyuter", {

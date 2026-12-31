@@ -22,7 +22,7 @@ restating the milestone name.
 
 | ID       | Milestone                          | Delivers                                                                                                      | Depends on |
 | -------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------- |
-| **M1**   | Staging environment (thin deploy)  | One Railway service live on Supabase Cloud, owner Account bootstrapped                                        | —          |
+| **M1**   | Staging environment (thin deploy)  | One Railway service live on Railway Postgres (ADR-0035), owner Account bootstrapped                           | —          |
 | **M2a**  | Authorization core                 | Roles, Permissions, Super Admin, grant-subset guard                                                           | M1         |
 | **M2b**  | User-management surfaces           | Account lifecycle, attribution, session revocation, read-only workspace                                       | M2a        |
 | **M2c**  | Collaboration safety               | Version stamp, per-user drafts, three-way merge with a resolver                                               | M1         |
@@ -80,17 +80,20 @@ auth and configuration end to end — and to unblock everything after it.
 - `apps/admin/.env.production` committed with an intentionally empty `VITE_API_URL` — production is
   same-origin, and this stops a machine-local `apps/admin/.env` from baking `localhost:3000` into a
   release build.
-- A Supabase Cloud project as the **staging** data plane
-  (`docs/adr/0021-branching-and-environments.md`): `supabase/migrations/*.sql` applied to it. Production
-  gets its own project at M4.
-  `supabase/seed.sql` is **not** applied — the documented dev credential must not exist in either Cloud
-  environment.
-- A one-off owner-bootstrap script (service-role key) that creates the first **Account** and its auth
+- A Railway Postgres database as the **staging** data plane
+  (`docs/adr/0021-branching-and-environments.md`,
+  `docs/adr/0035-railway-postgres-and-in-app-auth.md`):
+  `db/migrations/*.sql` applied by the shared runner. Production has
+  its own database.
+  `apps/server/src/scripts/seed-local.ts` is **not** applied to a
+  deployed environment — the documented dev credential must not exist
+  in either one.
+- A one-off owner-bootstrap script (Better Auth secret) that creates the first **Account** and its auth
   identity, since no dashboard surface can exist before the first Account.
 - The Railway service configured per `docs/adr/0022-railway-platform-utilization.md`: Dockerfile
   builder, `dev` branch, watch patterns, health check on `GET /api/status`, and the
   `asia-southeast1-eqsg3a` region.
-- Railway service variables: `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
+- Railway service variables: `DATABASE_URL`, `BETTER_AUTH_SECRET`,
   `ADMIN_ORIGINS`, `ALLOW_DEV_CREDENTIAL=false`, `MAPBOX_SECRET_TOKEN` — and deliberately **not**
   `ADMIN_EMAIL`/`ADMIN_PASSWORD`, which only the bootstrap script consumes (ADR-0022 §9).
 - `envSchema` no longer requires `ADMIN_EMAIL`/`ADMIN_PASSWORD`; `loadAdminCredentials()` requires them of
@@ -233,7 +236,7 @@ promoting `dev` → `main`, and tagging `v1.0.0` remain release actions.
 - Merge to `dev` deploys staging; merge to `main` deploys production behind **Railway's native
   deployment approval** (`docs/adr/0022-railway-platform-utilization.md` §4); a version tag records the
   release (`docs/adr/0021-branching-and-environments.md`).
-- Supabase migrations run as the service's **pre-deploy step** (`deploy.preDeployCommand`), which is
+- Migrations run as the service's **pre-deploy step** (`deploy.preDeployCommand`, the shared runner), which is
   ADR-0018 §5's "explicit deploy step before the new container goes live, never at container boot"
   implemented natively (ADR-0022 §3). This supersedes M1's manual form of the same step.
 - Adoption of `.railway/railway.ts` IaC (ADR-0022 §2), gated on a spike confirming that one authoring
@@ -251,9 +254,10 @@ migration is rolled back using the runbook.
 **Code status (2026-11-09; M4 not closed).** Code complete on `feat/m4-cicd`: `.railway/railway.ts` covers both environments
 with `ctx.isEnvironment`, the guarded pre-deploy runner is in the image and wired into the service, the
 staging drift check is in CI with a gated production counterpart, and the import/export scripts, data-plane
-preflight, domain cutover procedure and rollback runbook are present. The production Supabase project
-exists (`nhqprycfpafwvspzeehh`, `ap-southeast-1`) with an active Super Admin owner, a passing auth policy
-and a migration list matching all 18 local files (0000–0017). The network blocks 5432, so the list was
+preflight, domain cutover procedure and rollback runbook are present. The production Railway Postgres database (service `postgresprod`,
+`asia-southeast1-eqsg3a`) is seeded from the T002 production baseline
+with an active Super Admin owner and the full migration chain
+(0000–0022). The network blocks 5432, so the list was
 obtained through the dashboard SQL fallback recorded in `docs/DEPLOY.md` §3.12. The seed (#80) and the
 first production deploy (#82) remain live steps; both rollback drills (#81) ran on staging on
 2026-11-10 and are recorded in `docs/ROLLBACK.md` §Exercise log. No tag is cut in M4.
