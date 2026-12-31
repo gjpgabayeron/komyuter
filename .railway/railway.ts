@@ -1,7 +1,8 @@
 import {
-  database,
   defineRailway,
   github,
+  image,
+  volume,
   preserve,
   project,
   service,
@@ -24,8 +25,9 @@ import {
  * (ADR-0022 §2.2).
  *
  * Both environments' Postgres databases are declared here too (ADR-0035,
- * PR-C): one Railway Postgres (PG17 + PostGIS) per environment, reached over
- * the private network. This file is applied per environment only inside that
+ * PR-C; reconciled to the live manual provisioning in Phase 7): one Railway
+ * Postgres (PG17 + PostGIS) per environment, reached over the private
+ * network. This file is applied per environment only inside that
  * environment's cutover window — staging first, production at its flip — so
  * `railway config plan --environment <env>` is reviewed before every apply.
  */
@@ -34,15 +36,37 @@ export default defineRailway((ctx) => {
 
   // One Railway Postgres per environment (ADR-0035): the G1-proven PG17 image
   // with PostGIS, on a volume at the image's data directory, in the same
-  // region as the app service. The generic `database()` node is used because
-  // the `postgres()` helper pins PG18 with no image override. Volume backup
-  // schedules cannot be expressed on this node type in IaC; they are set in
-  // the dashboard at provisioning (Phase 5).
-  const postgresDb = database("postgres", "postgres", {
-    image: "ghcr.io/railwayapp-templates/postgres-ssl:17",
-    output: "DATABASE_URL",
-    defaultMountPath: "/var/lib/postgresql/data",
-    region: "asia-southeast1-eqsg3a",
+  // region as the app service. Declared as a plain service — not the generic
+  // `database()` node, and not the `postgres()` helper, which pins PG18 with
+  // no image override — to match the live manual provisioning from Phases 5/6
+  // exactly, so the drift plan is empty. CLI service names are project-unique,
+  // hence `postgres` (staging) vs `postgresprod` (production). All ten engine
+  // variables are preserved, never written, so no generated credential enters
+  // source. Volume backup schedules are set in the dashboard (Phase 5/6
+  // follow-up, still pending in Phase 7).
+  const dbVolume = volume(
+    production ? "postgresprod-volume" : "postgres-volume-z68e",
+    { sizeMB: 5000, region: "asia-southeast1-eqsg3a" },
+  );
+
+  const postgresDb = service(production ? "postgresprod" : "postgres", {
+    source: image("ghcr.io/railwayapp-templates/postgres-ssl:17"),
+    replicas: { "asia-southeast1-eqsg3a": 1 },
+    env: {
+      DATABASE_URL: preserve(),
+      PGDATA: preserve(),
+      PGDATABASE: preserve(),
+      PGHOST: preserve(),
+      PGPASSWORD: preserve(),
+      PGPORT: preserve(),
+      PGUSER: preserve(),
+      POSTGRES_DB: preserve(),
+      POSTGRES_PASSWORD: preserve(),
+      POSTGRES_USER: preserve(),
+    },
+    volumeMounts: {
+      "/var/lib/postgresql/data": dbVolume,
+    },
   });
 
   const komyuter = service("komyuter", {
@@ -109,6 +133,11 @@ export default defineRailway((ctx) => {
       // so an explicit "ON_FAILURE" plans as permanent drift. The effective
       // policy is still ON_FAILURE; the bounded retry count stays explicit.
       restartPolicyMaxRetries: 5,
+      // Explicit false (not omission): the live services were created with
+      // IPv6 egress on, and an omitted key plans as unmanaged drift that
+      // apply does not clear. Nothing needs public IPv6 egress; the
+      // database is reached over the private network (ADR-0035).
+      ipv6EgressEnabled: false,
       limitOverride: {
         containers: { cpu: 4, memoryBytes: 4000000000 },
       },
@@ -176,6 +205,6 @@ export default defineRailway((ctx) => {
 
   return project("komyuter", {
     environments: ["staging", "production"],
-    resources: [komyuter, postgresDb],
+    resources: [komyuter, postgresDb, dbVolume],
   });
 });
