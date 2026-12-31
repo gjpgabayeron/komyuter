@@ -15,6 +15,6 @@ export const DETOUR_ON_LINE_TOLERANCE_METERS = 30;
  *  route loop (FR-004, FR-023). */
 export const LOOP_CLOSE_TOLERANCE_METERS = 150;
 
-/** Max distance (meters) from a stop to its nearest polyline vertex for the
- *  polyline to "cover" that stop. */
+/** Max distance (meters) from a stop to the polyline path (point-to-segment)
+ *  for the polyline to "cover" that stop. */
 export const STOP_COVERAGE_TOLERANCE_METERS = 150;

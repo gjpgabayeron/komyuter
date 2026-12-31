@@ -1,6 +1,7 @@
-import { and, eq, or } from "drizzle-orm";
+﻿import { and, eq, or } from "drizzle-orm";
 import {
-  checkDetourLoopEndpoints,
+  checkDetourGeometry,
+  checkDetourLoop,
   DETOUR_ON_LINE_TOLERANCE_METERS,
   distanceToPolylineMeters,
 } from "@komyuter/shared";
@@ -40,24 +41,65 @@ export function assertDetourLoopEndpoints(
   exit: GeoPoint,
   toleranceMeters = DETOUR_ON_LINE_TOLERANCE_METERS,
 ): void {
-  const failure = checkDetourLoopEndpoints(
+  const result = checkDetourLoop(
     loop,
     entry.coordinates,
     exit.coordinates,
     toleranceMeters,
   );
-  if (!failure) return;
-  if (failure.reason === "start") {
+  if (!result.ok) {
+    throwDetourIssue(result.issue);
+  }
+}
+
+function throwDetourIssue(issue: {
+  code: string;
+  distanceMeters?: number;
+  toleranceMeters?: number;
+}): never {
+  const distance = (issue.distanceMeters ?? Number.POSITIVE_INFINITY).toFixed(
+    1,
+  );
+  if (issue.code === "DETOUR_START_MISMATCH") {
+    throw validationError(`Detour loop start is ${distance}m from entry`);
+  }
+  if (issue.code === "DETOUR_END_MISMATCH") {
+    throw validationError(`Detour loop end is ${distance}m from exit`);
+  }
+  if (issue.code === "DETOUR_DEGENERATE") {
+    throw validationError("Detour entry and exit coincide (degenerate loop)");
+  }
+  throw validationError(`Detour geometry is invalid (${issue.code})`);
+}
+
+export function assertDetourGeometry(
+  basePolyline: GeoLineString,
+  loop: GeoLineString,
+  entry: GeoPoint,
+  exit: GeoPoint,
+  toleranceMeters = DETOUR_ON_LINE_TOLERANCE_METERS,
+): void {
+  const result = checkDetourGeometry({
+    basePolyline,
+    loop,
+    entry: entry.coordinates,
+    exit: exit.coordinates,
+    toleranceMeters,
+  });
+  if (result.ok) return;
+  const issue = result.issue;
+  const point = issue.code === "DETOUR_EXIT_OFF_BASE" ? exit : entry;
+  if (
+    issue.code === "DETOUR_ENTRY_OFF_BASE" ||
+    issue.code === "DETOUR_EXIT_OFF_BASE"
+  ) {
+    const [lng, lat] = point.coordinates;
+    const distance = issue.distanceMeters ?? Number.POSITIVE_INFINITY;
     throw validationError(
-      `Detour loop start is ${failure.distanceMeters.toFixed(1)}m from entry`,
+      `Point [${lng}, ${lat}] is not on the base polyline (${distance.toFixed(1)}m away)`,
     );
   }
-  if (failure.reason === "end") {
-    throw validationError(
-      `Detour loop end is ${failure.distanceMeters.toFixed(1)}m from exit`,
-    );
-  }
-  throw validationError("Detour entry and exit coincide (degenerate loop)");
+  throwDetourIssue(issue);
 }
 
 export async function assertNotDirectionTerminal(

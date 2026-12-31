@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
 import {
   createDetourStore,
+  detourLoopKeys,
   type DetourTarget,
   type DetourDraftSnapshot,
   type LoopSnapper,
@@ -77,6 +78,18 @@ function openNewStore() {
   const store = createDetourStore(stubSnap);
   store.getState().openNew(TARGET);
   return store;
+}
+
+function readyLoopState(
+  store: ReturnType<typeof openNewStore>,
+  loop: GeoLineString,
+) {
+  const state = store.getState();
+  return {
+    status: "ready" as const,
+    ...detourLoopKeys(state.entry, state.exit, state.detourStops),
+    loop,
+  };
 }
 
 /** Places split → merge → one waypoint (the core branching-node flow). */
@@ -491,6 +504,16 @@ describe("detour store — M2d detour hardening (D3, D4, D6, D7)", () => {
         type: "LineString",
         coordinates: [WAYPOINT, MERGE],
       },
+      loopState: {
+        status: "ready",
+        entryKey: "122.7,10.8",
+        exitKey: "122.52,10.62",
+        stopsKey: "stop-a@122.505,10.605",
+        loop: {
+          type: "LineString",
+          coordinates: [WAYPOINT, MERGE],
+        },
+      },
       label: "Flood bypass",
     });
 
@@ -504,11 +527,13 @@ describe("detour store — M2d detour hardening (D3, D4, D6, D7)", () => {
     const store = openNewStore();
     const get = () => store.getState();
     placeNodes(store);
+    const staleLoop = {
+      type: "LineString" as const,
+      coordinates: [[122.51, 10.61] as CoordinatePair, WAYPOINT, MERGE],
+    };
     store.setState({
-      loop: {
-        type: "LineString",
-        coordinates: [[122.51, 10.61], WAYPOINT, MERGE],
-      },
+      loop: staleLoop,
+      loopState: readyLoopState(store, staleLoop),
       commuterInstruction: "Take the bypass.",
     });
 
@@ -522,11 +547,13 @@ describe("detour store — M2d detour hardening (D3, D4, D6, D7)", () => {
     const store = openNewStore();
     const get = () => store.getState();
     placeNodes(store);
+    const staleLoop = {
+      type: "LineString" as const,
+      coordinates: [SPLIT, WAYPOINT, [122.53, 10.63] as CoordinatePair],
+    };
     store.setState({
-      loop: {
-        type: "LineString",
-        coordinates: [SPLIT, WAYPOINT, [122.53, 10.63]],
-      },
+      loop: staleLoop,
+      loopState: readyLoopState(store, staleLoop),
       commuterInstruction: "Take the bypass.",
     });
 
@@ -539,11 +566,22 @@ describe("detour store — M2d detour hardening (D3, D4, D6, D7)", () => {
   it("refuses a degenerate split/merge pair at save (shared detour rule)", () => {
     const store = openNewStore();
     const get = () => store.getState();
+    const loop = {
+      type: "LineString" as const,
+      coordinates: [SPLIT, WAYPOINT, SPLIT],
+    };
     store.setState({
       entry: { coordinate: SPLIT, index: 0 } as never,
       exit: { coordinate: SPLIT, index: 0 } as never,
       detourStops: [detourStopFixture()],
-      loop: { type: "LineString", coordinates: [SPLIT, WAYPOINT, SPLIT] },
+      loop,
+      loopState: {
+        status: "ready",
+        entryKey: "122.5,10.6",
+        exitKey: "122.5,10.6",
+        stopsKey: "stop-a@122.505,10.605",
+        loop,
+      },
       label: "Flood bypass",
       commuterInstruction: "Take the bypass.",
     });
@@ -604,6 +642,13 @@ describe("detour store — M2d detour hardening (D3, D4, D6, D7)", () => {
         },
       ],
       loop: { type: "LineString", coordinates: [SPLIT, WAYPOINT, MERGE] },
+      loopState: {
+        status: "ready",
+        entryKey: "122.5,10.6",
+        exitKey: "122.52,10.62",
+        stopsKey: "stop-a@122.505,10.605",
+        loop: { type: "LineString", coordinates: [SPLIT, WAYPOINT, MERGE] },
+      },
       label: "Flood bypass",
       commuterInstruction: "Take the bypass.",
     });
@@ -757,6 +802,9 @@ describe("restoring a detour draft onto a moved route (L-14)", () => {
           [122.52, 10.62],
         ],
       } as GeoLineString,
+      loopState: {
+        status: "none",
+      },
       label: "Bridge closed",
       commuterInstruction: "Take the footbridge",
       driverInstruction: "Turn right at the plaza",
@@ -810,5 +858,82 @@ describe("restoring a detour draft onto a moved route (L-14)", () => {
     await Promise.resolve();
     // The dropped node is never snapped into a loop on its own.
     expect(store.getState().loop).toBeNull();
+  });
+});
+
+describe("detour store - explicit loop-build state", () => {
+  it("refuses to save while a loop build is pending and clears the old loop", () => {
+    let resolveSnap!: (line: GeoLineString) => void;
+    const store = createDetourStore(
+      () =>
+        new Promise<GeoLineString>((resolve) => {
+          resolveSnap = resolve;
+        }),
+    );
+    store.getState().openNew(TARGET);
+    store.getState().handleMapClick(SPLIT);
+    store.getState().handleMapClick(MERGE);
+    store.getState().handleMapClick(WAYPOINT);
+
+    const state = store.getState();
+    expect(state.loopState.status).toBe("building");
+    expect(state.loop).toBeNull();
+    const pending = state.validateSave();
+    expect(pending.ok).toBe(false);
+    if (!pending.ok) expect(pending.reason).toMatch(/still building/i);
+    resolveSnap({ type: "LineString", coordinates: [SPLIT, WAYPOINT, MERGE] });
+  });
+
+  it("refuses to save after the loop build fails", async () => {
+    const store = createDetourStore(async () => {
+      throw new Error("snap unavailable");
+    });
+    store.getState().openNew(TARGET);
+    store.getState().handleMapClick(SPLIT);
+    store.getState().handleMapClick(MERGE);
+    store.getState().handleMapClick(WAYPOINT);
+    await vi.waitFor(() =>
+      expect(store.getState().loopState.status).toBe("error"),
+    );
+
+    expect(store.getState().mapboxWarning).toBe("upstream_error");
+    const result = store.getState().validateSave();
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toMatch(/could not be built/i);
+  });
+
+  it("restores a draft as building and ignores the draft's stale loop", async () => {
+    const seed = openNewStore();
+    placeNodes(seed);
+    await vi.waitFor(() => expect(seed.getState().loop).not.toBeNull());
+    seed.getState().setLabel("Restored detour");
+    seed.getState().setCommuterInstruction("Take the detour");
+    const savedDraft = seed.getState().serializeDraft();
+    expect(savedDraft?.loop).not.toBeNull();
+
+    let resolveSnap!: (line: GeoLineString) => void;
+    const restored = createDetourStore(
+      () =>
+        new Promise<GeoLineString>((resolve) => {
+          resolveSnap = resolve;
+        }),
+    );
+    restored.getState().openNew(TARGET);
+    restored.getState().restoreDraft(savedDraft!);
+
+    const state = restored.getState();
+    expect(state.loop).toBeNull();
+    expect(state.loopState.status).toBe("building");
+    expect(state.additionalDistanceMeters).toBeNull();
+    const pending = state.validateSave();
+    expect(pending.ok).toBe(false);
+    if (!pending.ok) expect(pending.reason).toMatch(/still building/i);
+
+    resolveSnap(savedDraft!.loop!);
+    await vi.waitFor(() =>
+      expect(restored.getState().loopState.status).toBe("ready"),
+    );
+    const ready = restored.getState().validateSave();
+    expect(ready.ok).toBe(true);
   });
 });

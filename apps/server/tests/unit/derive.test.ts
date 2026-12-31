@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
-import { pathEndpointsOnStops as sharedPathEndpointsOnStops } from "@komyuter/shared";
+import { checkPathEndpoints } from "@komyuter/shared";
 import {
   buildDerivedReturn,
+  checkPlotPathEndpoints,
   deriveReturnLabel,
   normalizeStopOrder,
-  pathEndpointsOnStops,
   reverseCoordinates,
   type PlotStopInput,
 } from "../../src/domain/derive";
@@ -122,7 +122,7 @@ describe("buildDerivedReturn", () => {
     expect(derived.stops.map((s) => s.name)).toEqual(["C", "A"]);
     expect(derived.polyline.coordinates).toEqual([end, A]);
     expect(
-      sharedPathEndpointsOnStops(
+      checkPathEndpoints(
         derived.polyline,
         derived.stops.map((s) => s.location.coordinates),
       ),
@@ -143,20 +143,20 @@ describe("buildDerivedReturn", () => {
   });
 });
 
-describe("pathEndpointsOnStops", () => {
+describe("checkPlotPathEndpoints", () => {
   it("accepts a path whose ends match the first and last stops", () => {
     const polyline: GeoLineString = {
       type: "LineString",
       coordinates: [A, B, C],
     };
     expect(
-      pathEndpointsOnStops(polyline, [stop("A", A), stop("B", C)]),
+      checkPlotPathEndpoints(polyline, [stop("A", A), stop("B", C)]),
     ).toEqual({ ok: true });
   });
 
   it("accepts a loop ending on the start stop (FR-004)", () => {
     const loop: GeoLineString = { type: "LineString", coordinates: [A, B, A] };
-    expect(pathEndpointsOnStops(loop, [stop("A", A), stop("B", B)])).toEqual({
+    expect(checkPlotPathEndpoints(loop, [stop("A", A), stop("B", B)])).toEqual({
       ok: true,
     });
   });
@@ -166,11 +166,14 @@ describe("pathEndpointsOnStops", () => {
       type: "LineString",
       coordinates: [[122.6, 10.7], B, C],
     };
-    const result = pathEndpointsOnStops(polyline, [stop("A", A), stop("B", C)]);
+    const result = checkPlotPathEndpoints(polyline, [
+      stop("A", A),
+      stop("B", C),
+    ]);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.reason).toBe("start_mismatch");
-      expect(result.distanceMeters).toBeGreaterThan(1000);
+      expect(result.issue.code).toBe("PATH_START_MISMATCH");
+      expect(result.issue.distanceMeters).toBeGreaterThan(1000);
     }
   });
 
@@ -179,18 +182,21 @@ describe("pathEndpointsOnStops", () => {
       type: "LineString",
       coordinates: [A, B, [122.6, 10.7]],
     };
-    const result = pathEndpointsOnStops(polyline, [stop("A", A), stop("B", C)]);
+    const result = checkPlotPathEndpoints(polyline, [
+      stop("A", A),
+      stop("B", C),
+    ]);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.reason).toBe("end_mismatch");
+      expect(result.issue.code).toBe("PATH_END_MISMATCH");
     }
   });
 
-  it("rejects fewer than 2 stops as insufficient_stops", () => {
+  it("rejects fewer than 2 stops as insufficient stops", () => {
     const polyline: GeoLineString = { type: "LineString", coordinates: [A, B] };
-    expect(pathEndpointsOnStops(polyline, [stop("Only", A)])).toMatchObject({
+    expect(checkPlotPathEndpoints(polyline, [stop("Only", A)])).toMatchObject({
       ok: false,
-      reason: "insufficient_stops",
+      issue: { code: "PATH_INSUFFICIENT_STOPS" },
     });
   });
 });

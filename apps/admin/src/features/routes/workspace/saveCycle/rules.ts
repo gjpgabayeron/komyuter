@@ -1,4 +1,4 @@
-import { pathCoversStops, pathEndpointsOnStops } from "@komyuter/shared";
+import { checkPathGeometry, checkPathStopOrder } from "@komyuter/shared";
 import type { GeoLineString } from "@komyuter/shared";
 import { pathFromConnections, type Connection } from "@/lib/connections";
 import { ROUTE_COLORS } from "@/features/routes/routeColors";
@@ -117,31 +117,27 @@ export function validateDirectionSave(
   if (saveStops.length < 2) return { ok: false, code: "too-few-stops" };
   if (!polyline) return { ok: false, code: "no-polyline" };
   const stopLocations = saveStops.map((stop) => stop.location);
-  const endpoints = pathEndpointsOnStops(polyline, stopLocations);
-  if (!endpoints.ok) {
-    return {
-      ok: false,
-      code:
-        endpoints.reason === "insufficient_stops"
-          ? "too-few-stops"
-          : endpoints.reason === "start_mismatch"
-            ? "path-start-mismatch"
-            : "path-end-mismatch",
-    };
-  }
-  // The committed path must cover EVERY stop, not just the endpoints. A
-  // partial undo (path change popped, stop edit still applied) or a snap
-  // failure can leave a stale polyline — never persist mismatched data.
-  if (!pathCoversStops(polyline, stopLocations).ok) {
-    return { ok: false, code: "path-covers-mismatch" };
+  const geometry = checkPathGeometry(polyline, stopLocations);
+  if (!geometry.ok) {
+    switch (geometry.issue.code) {
+      case "PATH_INSUFFICIENT_STOPS":
+        return { ok: false, code: "too-few-stops" };
+      case "PATH_START_MISMATCH":
+        return { ok: false, code: "path-start-mismatch" };
+      case "PATH_END_MISMATCH":
+        return { ok: false, code: "path-end-mismatch" };
+      default:
+        return { ok: false, code: "path-covers-mismatch" };
+    }
   }
   // The path must also have been derived for the CURRENT stop sequence —
-  // pathCoversStops alone can't see a stale excursion through a removed stop
-  // (the surviving stops still lie on the old path).
+  // coverage alone can't see a stale excursion through a removed stop (the
+  // surviving stops still lie on the old path).
   if (
-    pathStopIds === null ||
-    pathStopIds.length !== saveStops.length ||
-    !pathStopIds.every((id, index) => id === saveStops[index].id)
+    !checkPathStopOrder(
+      saveStops.map((stop) => stop.id),
+      pathStopIds,
+    ).ok
   ) {
     return { ok: false, code: "path-stop-order-mismatch" };
   }

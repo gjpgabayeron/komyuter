@@ -1,8 +1,6 @@
 import {
-  checkDetourLoopEndpoints,
-  coordsDistanceMeters,
-  DETOUR_ON_LINE_TOLERANCE_METERS,
-  distanceToPolylineMeters,
+  checkDetourAnchors,
+  checkDetourGeometry,
   polylineDistanceMeters,
   projectPointOnPolyline,
 } from "@komyuter/shared";
@@ -108,6 +106,29 @@ export type DetourRefusal =
     }
   | { kind: "degenerate" };
 
+/**
+ * Explicit lifecycle of the async road-followed loop. The loop is only
+ * `ready` for the exact entry/exit/stops keys it was built for; a composition
+ * change moves it to `building` (loop cleared) and a snap failure to `error`.
+ */
+export type DetourLoopState =
+  | { status: "none" }
+  | { status: "building"; entryKey: string; exitKey: string; stopsKey: string }
+  | {
+      status: "ready";
+      entryKey: string;
+      exitKey: string;
+      stopsKey: string;
+      loop: GeoLineString;
+    }
+  | {
+      status: "error";
+      entryKey: string;
+      exitKey: string;
+      stopsKey: string;
+      loop: GeoLineString;
+    };
+
 /** An undo/redo step: the full editable composition at one moment. */
 export interface DetourSnapshot {
   mode: DetourPlacementMode;
@@ -115,6 +136,7 @@ export interface DetourSnapshot {
   exit: ProjectedPoint | null;
   detourStops: DetourStopDraft[];
   loop: GeoLineString | null;
+  loopState: DetourLoopState;
   label: string;
   commuterInstruction: string;
   driverInstruction: string;
@@ -146,6 +168,28 @@ let snapSeq = 0;
  *  `editDetourId === null` when new). */
 let draftSessionCounter = 0;
 
+function coordinateKey(point: ProjectedPoint | null): string {
+  return point ? `${point.coordinate[0]},${point.coordinate[1]}` : "";
+}
+
+function detourStopsKey(stops: readonly DetourStopDraft[]): string {
+  return stops
+    .map((stop) => `${stop.id}@${stop.location[0]},${stop.location[1]}`)
+    .join("|");
+}
+
+export function detourLoopKeys(
+  entry: ProjectedPoint | null,
+  exit: ProjectedPoint | null,
+  detourStops: readonly DetourStopDraft[],
+): { entryKey: string; exitKey: string; stopsKey: string } {
+  return {
+    entryKey: coordinateKey(entry),
+    exitKey: coordinateKey(exit),
+    stopsKey: detourStopsKey(detourStops),
+  };
+}
+
 export interface DetourState {
   open: boolean;
   /** Split → merge → path: which node/path phase the next click resolves. */
@@ -163,8 +207,10 @@ export interface DetourState {
   detourStops: DetourStopDraft[];
   /** The detour stop selected on the map (properties panel editor). */
   selectedDetourStopId: string | null;
-  /** Road-followed [entry, ...detourStops, exit]; null until the first build. */
+  /** Road-followed [entry, ...detourStops, exit]; null until build is ready. */
   loop: GeoLineString | null;
+  /** Ownership/status of the async loop build for the current composition. */
+  loopState: DetourLoopState;
   /** Set when road following is unavailable — editor shows the fallback note. */
   mapboxWarning: string | null;
   /** Node-pair inference failure (off-route click). */
@@ -256,6 +302,7 @@ const IDLE_STATE = {
   detourStops: [],
   selectedDetourStopId: null,
   loop: null,
+  loopState: { status: "none" } as DetourLoopState,
   mapboxWarning: null,
   composeError: null,
   label: "",
@@ -289,16 +336,41 @@ async function rebuildLoop(
   const { entry, exit, detourStops, target } = get();
   if (!entry || !exit || !target) return;
   const seq = ++snapSeq;
+  const keys = detourLoopKeys(entry, exit, detourStops);
+  set({
+    loopState: { status: "building", ...keys },
+    loop: null,
+    mapboxWarning: null,
+    additionalDistanceMeters: null,
+  });
   const coordinates = [
     entry.coordinate,
     ...detourStops.map((stop) => stop.location),
     exit.coordinate,
   ];
   const baseLength = replacedArcLengthMeters(target.basePolyline, entry, exit);
-  const setFrom = (loop: GeoLineString, warning: string | null) => {
+  const setFrom = (
+    loop: GeoLineString,
+    warning: string | null,
+    status: "ready" | "error",
+  ) => {
     if (seq !== snapSeq) return;
+    const current = get();
+    const currentKeys = detourLoopKeys(
+      current.entry,
+      current.exit,
+      current.detourStops,
+    );
+    if (
+      currentKeys.entryKey !== keys.entryKey ||
+      currentKeys.exitKey !== keys.exitKey ||
+      currentKeys.stopsKey !== keys.stopsKey
+    ) {
+      return;
+    }
     const loopLength = polylineDistanceMeters(loop);
     set({
+      loopState: { status, ...keys, loop },
       loop,
       mapboxWarning: warning,
       additionalDistanceMeters: Math.round(
@@ -308,10 +380,10 @@ async function rebuildLoop(
   };
   try {
     const polyline = await snapFn(coordinates);
-    setFrom(polyline, null);
+    setFrom(polyline, null, "ready");
   } catch {
     const fallback: GeoLineString = { type: "LineString", coordinates };
-    setFrom(fallback, "upstream_error");
+    setFrom(fallback, "upstream_error", "error");
   }
 }
 
@@ -322,6 +394,7 @@ function toSnapshot(state: DetourState): DetourSnapshot {
     exit: state.exit,
     detourStops: state.detourStops.map((stop) => ({ ...stop })),
     loop: state.loop,
+    loopState: state.loopState,
     label: state.label,
     commuterInstruction: state.commuterInstruction,
     driverInstruction: state.driverInstruction,
@@ -445,6 +518,18 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         // open a waypoint editor whose missing split/merge can never validate;
         // ask for the drifted node(s) again instead.
         const reentryMode = !entry ? "entry" : !exit ? "exit" : "waypoint";
+        const detourStops = detour.detour_stops.map((stop) => ({
+          id: stop.detour_stop_id,
+          name: stop.name,
+          location: stop.location.coordinates,
+          type: stop.type,
+          is_guaranteed_service: stop.is_guaranteed_service,
+          landmark_hint: stop.landmark_hint,
+          notes: stop.notes,
+          // Carry the saved stop's Attribution so the stop editor can show it.
+          created_by: stop.created_by,
+          updated_by: stop.updated_by,
+        }));
         set({
           ...IDLE_STATE,
           draftSessionId: ++draftSessionCounter,
@@ -461,19 +546,13 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           baselineDetourCount: target.existingDetourCount,
           entry,
           exit,
-          detourStops: detour.detour_stops.map((stop) => ({
-            id: stop.detour_stop_id,
-            name: stop.name,
-            location: stop.location.coordinates,
-            type: stop.type,
-            is_guaranteed_service: stop.is_guaranteed_service,
-            landmark_hint: stop.landmark_hint,
-            notes: stop.notes,
-            // Carry the saved stop's Attribution so the stop editor can show it.
-            created_by: stop.created_by,
-            updated_by: stop.updated_by,
-          })),
+          detourStops,
           loop: detour.detour_polyline,
+          loopState: {
+            status: "ready",
+            ...detourLoopKeys(entry, exit, detourStops),
+            loop: detour.detour_polyline,
+          },
           label: detour.label,
           commuterInstruction: detour.commuter_instruction,
           driverInstruction: detour.driver_instruction ?? "",
@@ -515,6 +594,9 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
             refusal: null,
             composeError: null,
             mode: "exit",
+            loop: null,
+            loopState: { status: "none" },
+            additionalDistanceMeters: null,
           });
           return;
         }
@@ -538,10 +620,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
             });
             return;
           }
-          if (
-            coordsDistanceMeters(entry.coordinate, snap.coordinate) <=
-            DETOUR_ON_LINE_TOLERANCE_METERS
-          ) {
+          if (!checkDetourAnchors(entry.coordinate, snap.coordinate).ok) {
             set({ snap, refusal: { kind: "degenerate" }, composeError: null });
             return;
           }
@@ -626,8 +705,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         }
         if (
           exit &&
-          coordsDistanceMeters(projected.coordinate, exit.coordinate) <=
-            DETOUR_ON_LINE_TOLERANCE_METERS
+          !checkDetourAnchors(projected.coordinate, exit.coordinate).ok
         ) {
           set({ refusal: { kind: "degenerate" }, composeError: null });
           return;
@@ -659,8 +737,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         }
         if (
           entry &&
-          coordsDistanceMeters(entry.coordinate, projected.coordinate) <=
-            DETOUR_ON_LINE_TOLERANCE_METERS
+          !checkDetourAnchors(entry.coordinate, projected.coordinate).ok
         ) {
           set({ refusal: { kind: "degenerate" }, composeError: null });
           return;
@@ -874,6 +951,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           point ? projectPointOnPolyline(point.coordinate, base, 5000) : null;
         const entry = reproject(draft.entry);
         const exit = reproject(draft.exit);
+        const detourStops = draft.detourStops.map((stop) => ({ ...stop }));
         // A node the new path no longer reaches is dropped, and the editor
         // returns to the phase that needs it rather than reopening mid-way.
         const mode: DetourPlacementMode = !entry
@@ -881,6 +959,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           : !exit
             ? "exit"
             : "waypoint";
+        const keys = detourLoopKeys(entry, exit, detourStops);
         set({
           ...IDLE_STATE,
           draftSessionId: ++draftSessionCounter,
@@ -889,14 +968,18 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           target,
           entry,
           exit,
-          detourStops: draft.detourStops.map((stop) => ({ ...stop })),
-          loop: entry && exit ? draft.loop : null,
+          detourStops,
+          // A draft loop followed the old path; never present it as ready.
+          loop: null,
+          loopState:
+            entry && exit
+              ? { status: "building", ...keys }
+              : { status: "none" },
           label: draft.label,
           commuterInstruction: draft.commuterInstruction,
           driverInstruction: draft.driverInstruction,
           isActive: draft.isActive ?? true,
-          additionalDistanceMeters:
-            entry && exit ? draft.additionalDistanceMeters : null,
+          additionalDistanceMeters: null,
           editDetourId: draft.editDetourId,
           editBaseline: draft.editBaseline ?? null,
           baselineDetourCount: draft.baselineDetourCount,
@@ -917,7 +1000,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           entry,
           exit,
           detourStops,
-          loop,
+          loopState,
           label,
           commuterInstruction,
           driverInstruction,
@@ -942,12 +1025,28 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
             reason:
               "Add detour stops — click along the alternative path between the split and merge nodes.",
           };
-        if (!loop || loop.coordinates.length < 2)
+        if (loopState.status !== "ready") {
+          return {
+            ok: false,
+            reason:
+              loopState.status === "error"
+                ? "The detour path could not be built — try again when the map service is available."
+                : "The detour path is still building — place the detour stop or wait a moment.",
+          };
+        }
+        const currentKeys = detourLoopKeys(entry, exit, detourStops);
+        if (
+          loopState.entryKey !== currentKeys.entryKey ||
+          loopState.exitKey !== currentKeys.exitKey ||
+          loopState.stopsKey !== currentKeys.stopsKey ||
+          loopState.loop.coordinates.length < 2
+        ) {
           return {
             ok: false,
             reason:
               "The detour path is still building — place the detour stop or wait a moment.",
           };
+        }
         if (!label.trim())
           return { ok: false, reason: "Give the detour a label." };
 
@@ -955,56 +1054,45 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         // composition is refused before it is sent, not after a full build.
         const target = get().target;
         if (target) {
-          const splitDistance = distanceToPolylineMeters(
-            entry.coordinate,
-            target.basePolyline.coordinates,
-          );
-          if (splitDistance > DETOUR_ON_LINE_TOLERANCE_METERS) {
-            return {
-              ok: false,
-              reason:
-                "The SPLIT node is no longer on the main route — place it again.",
-            };
-          }
-          const mergeDistance = distanceToPolylineMeters(
-            exit.coordinate,
-            target.basePolyline.coordinates,
-          );
-          if (mergeDistance > DETOUR_ON_LINE_TOLERANCE_METERS) {
-            return {
-              ok: false,
-              reason:
-                "The MERGE node is no longer on the main route — place it again.",
-            };
-          }
-          // Mirror the shared detour loop gate the server enforces, so a stale
-          // loop left by an in-flight rebuild or restored draft is refused
-          // here instead of failing as a 422 after the save is sent.
-          const loopFailure = checkDetourLoopEndpoints(
-            loop,
-            entry.coordinate,
-            exit.coordinate,
-          );
-          if (loopFailure) {
-            if (loopFailure.reason === "start") {
-              return {
-                ok: false,
-                reason:
-                  "The detour path does not start at the SPLIT node — rebuild the path.",
-              };
+          const geometry = checkDetourGeometry({
+            basePolyline: target.basePolyline,
+            loop: loopState.loop,
+            entry: entry.coordinate,
+            exit: exit.coordinate,
+          });
+          if (!geometry.ok) {
+            switch (geometry.issue.code) {
+              case "DETOUR_ENTRY_OFF_BASE":
+                return {
+                  ok: false,
+                  reason:
+                    "The SPLIT node is no longer on the main route — place it again.",
+                };
+              case "DETOUR_EXIT_OFF_BASE":
+                return {
+                  ok: false,
+                  reason:
+                    "The MERGE node is no longer on the main route — place it again.",
+                };
+              case "DETOUR_START_MISMATCH":
+                return {
+                  ok: false,
+                  reason:
+                    "The detour path does not start at the SPLIT node — rebuild the path.",
+                };
+              case "DETOUR_END_MISMATCH":
+                return {
+                  ok: false,
+                  reason:
+                    "The detour path does not end at the MERGE node — rebuild the path.",
+                };
+              default:
+                return {
+                  ok: false,
+                  reason:
+                    "The SPLIT and MERGE nodes are too close together — place them farther apart.",
+                };
             }
-            if (loopFailure.reason === "end") {
-              return {
-                ok: false,
-                reason:
-                  "The detour path does not end at the MERGE node — rebuild the path.",
-              };
-            }
-            return {
-              ok: false,
-              reason:
-                "The SPLIT and MERGE nodes are too close together — place them farther apart.",
-            };
           }
           const trimmedLabel = label.trim().toLowerCase();
           const editingLabel = get().editBaseline?.label.toLowerCase();
@@ -1038,7 +1126,7 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
             label: label.trim(),
             entry: coordinateToPoint(entry),
             exit: coordinateToPoint(exit),
-            detour_polyline: loop,
+            detour_polyline: loopState.loop,
             additional_distance_meters: get().additionalDistanceMeters ?? 0,
             commuter_instruction: commuterInstruction.trim(),
             driver_instruction: driverInstruction.trim() || null,

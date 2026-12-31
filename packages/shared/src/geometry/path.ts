@@ -1,53 +1,40 @@
 import type { CoordinatePair, GeoLineString } from "../types/geometry";
-import { coordsDistanceMeters } from "./coords";
+import { coordsDistanceMeters, distanceToPolylineMeters } from "./coords";
+import type { GeometryCheck, GeometryIssue } from "./issues";
 import {
   DETOUR_ON_LINE_TOLERANCE_METERS,
   ENDPOINT_TOLERANCE_METERS,
   STOP_COVERAGE_TOLERANCE_METERS,
 } from "./tolerances";
 
-/** Result of the endpoint-on-stops rule (FR-017, FR-004). */
-export type PathEndpointCheck =
-  | { ok: true }
-  | {
-      ok: false;
-      reason: "start_mismatch" | "end_mismatch" | "insufficient_stops";
-      distanceMeters: number;
-    };
+const fail = (
+  code: GeometryIssue["code"],
+  details: Omit<GeometryIssue, "code"> = {},
+): GeometryCheck => ({ ok: false, issue: { code, ...details } });
 
 /**
  * The plotted path must start at the first stop and end at the last stop
- * (FR-017); a loop ending on the START stop is allowed (FR-004). Fails when
- * there are fewer than two stops (`insufficient_stops`) or the polyline is
- * empty (`start_mismatch`).
+ * (FR-017); a loop ending on the START stop is allowed (FR-004). The order of
+ * checks is the shared contract: insufficient stops, empty path, start, end.
  */
-export function pathEndpointsOnStops(
+export function checkPathEndpoints(
   polyline: GeoLineString,
   stopLocations: readonly CoordinatePair[],
   toleranceMeters = ENDPOINT_TOLERANCE_METERS,
-): PathEndpointCheck {
+): GeometryCheck {
   if (stopLocations.length < 2) {
-    return {
-      ok: false,
-      reason: "insufficient_stops",
-      distanceMeters: Number.POSITIVE_INFINITY,
-    };
+    return fail("PATH_INSUFFICIENT_STOPS", { toleranceMeters });
   }
   const coordinates = polyline.coordinates;
   if (coordinates.length === 0) {
-    return {
-      ok: false,
-      reason: "start_mismatch",
-      distanceMeters: Number.POSITIVE_INFINITY,
-    };
+    return fail("PATH_START_MISMATCH", { toleranceMeters });
   }
   const startDistance = coordsDistanceMeters(coordinates[0], stopLocations[0]);
   if (startDistance > toleranceMeters) {
-    return {
-      ok: false,
-      reason: "start_mismatch",
+    return fail("PATH_START_MISMATCH", {
       distanceMeters: startDistance,
-    };
+      toleranceMeters,
+    });
   }
   const end = coordinates[coordinates.length - 1];
   const endDistance = coordsDistanceMeters(
@@ -56,78 +43,158 @@ export function pathEndpointsOnStops(
   );
   const endDistanceToStart = coordsDistanceMeters(end, stopLocations[0]);
   if (endDistance > toleranceMeters && endDistanceToStart > toleranceMeters) {
-    // A loop ends on the START stop, so the end may match either the last or
-    // the first stop (FR-004).
-    return {
-      ok: false,
-      reason: "end_mismatch",
+    return fail("PATH_END_MISMATCH", {
       distanceMeters: Math.min(endDistance, endDistanceToStart),
-    };
+      toleranceMeters,
+    });
   }
   return { ok: true };
 }
 
-/** Result of the stop-coverage rule. */
-export type PathCoverageCheck =
-  { ok: true } | { ok: false; stopIndex: number; distanceMeters: number };
-
 /**
- * Every stop must have a polyline vertex within `STOP_COVERAGE_TOLERANCE_METERS`
- * (nearest-vertex rule). A partial undo or a failed snap can leave a stale
- * polyline; save blocks on it rather than persist mismatched route data.
+ * Every stop must lie within `STOP_COVERAGE_TOLERANCE_METERS` of the polyline
+ * path (point-to-segment distance, not nearest vertex), reported at the first
+ * uncovered stop in stop order.
  */
-export function pathCoversStops(
+export function checkPathCoverage(
   polyline: GeoLineString,
   stopLocations: readonly CoordinatePair[],
   toleranceMeters = STOP_COVERAGE_TOLERANCE_METERS,
-): PathCoverageCheck {
+): GeometryCheck {
   for (let stopIndex = 0; stopIndex < stopLocations.length; stopIndex += 1) {
-    const location = stopLocations[stopIndex];
-    let nearest = Number.POSITIVE_INFINITY;
-    for (const vertex of polyline.coordinates) {
-      nearest = Math.min(nearest, coordsDistanceMeters(vertex, location));
-    }
-    if (nearest > toleranceMeters) {
-      return { ok: false, stopIndex, distanceMeters: nearest };
+    const distance = distanceToPolylineMeters(
+      stopLocations[stopIndex],
+      polyline.coordinates,
+    );
+    if (distance > toleranceMeters) {
+      return fail("PATH_STOP_UNCOVERED", {
+        stopIndex,
+        distanceMeters: distance,
+        toleranceMeters,
+      });
     }
   }
   return { ok: true };
 }
 
-/** Why a detour loop failed its endpoint check (FR-023, SC-014). */
-export interface DetourLoopFailure {
-  reason: "start" | "end" | "degenerate";
-  distanceMeters: number;
+/** Endpoint rule then coverage rule — one shared check order for every layer. */
+export function checkPathGeometry(
+  polyline: GeoLineString,
+  stopLocations: readonly CoordinatePair[],
+  toleranceMeters = {
+    endpoint: ENDPOINT_TOLERANCE_METERS,
+    coverage: STOP_COVERAGE_TOLERANCE_METERS,
+  },
+): GeometryCheck {
+  const endpoints = checkPathEndpoints(
+    polyline,
+    stopLocations,
+    toleranceMeters.endpoint,
+  );
+  if (!endpoints.ok) return endpoints;
+  return checkPathCoverage(polyline, stopLocations, toleranceMeters.coverage);
 }
 
 /**
- * A detour loop must begin on its entry point and end on its exit point
- * (within the detour on-line tolerance), and a detour must never be degenerate
- * (entry and exit coincide). Returns null when the loop is valid.
+ * The ordered path stop ids must exist and match the stop order the save
+ * payload walks (FR-017). Used by the admin save preflight, which carries the
+ * polyline's path stop ids alongside the stop list.
  */
-export function checkDetourLoopEndpoints(
+export function checkPathStopOrder(
+  stopIds: readonly string[],
+  pathStopIds: readonly string[] | null | undefined,
+): GeometryCheck {
+  if (!pathStopIds || pathStopIds.length !== stopIds.length) {
+    return fail("PATH_STOP_ORDER_MISMATCH");
+  }
+  for (let stopIndex = 0; stopIndex < stopIds.length; stopIndex += 1) {
+    if (pathStopIds[stopIndex] !== stopIds[stopIndex]) {
+      return fail("PATH_STOP_ORDER_MISMATCH", { stopIndex });
+    }
+  }
+  return { ok: true };
+}
+
+/** A detour's entry and exit anchors must not coincide (degenerate loop). */
+export function checkDetourAnchors(
+  entry: CoordinatePair,
+  exit: CoordinatePair,
+  toleranceMeters = DETOUR_ON_LINE_TOLERANCE_METERS,
+): GeometryCheck {
+  const distance = coordsDistanceMeters(entry, exit);
+  if (distance <= toleranceMeters) {
+    return fail("DETOUR_DEGENERATE", {
+      distanceMeters: distance,
+      toleranceMeters,
+    });
+  }
+  return { ok: true };
+}
+
+/** Loop start on entry, loop end on exit, then non-degenerate anchors. */
+export function checkDetourLoop(
   loop: GeoLineString,
   entry: CoordinatePair,
   exit: CoordinatePair,
   toleranceMeters = DETOUR_ON_LINE_TOLERANCE_METERS,
-): DetourLoopFailure | null {
+): GeometryCheck {
   const coordinates = loop.coordinates;
   const start = coordinates[0];
   const end = coordinates[coordinates.length - 1];
   if (!start || !end) {
-    return { reason: "start", distanceMeters: Number.POSITIVE_INFINITY };
+    return fail("DETOUR_START_MISMATCH", { toleranceMeters });
   }
   const startDistance = coordsDistanceMeters(start, entry);
   if (startDistance > toleranceMeters) {
-    return { reason: "start", distanceMeters: startDistance };
+    return fail("DETOUR_START_MISMATCH", {
+      distanceMeters: startDistance,
+      toleranceMeters,
+    });
   }
   const endDistance = coordsDistanceMeters(end, exit);
   if (endDistance > toleranceMeters) {
-    return { reason: "end", distanceMeters: endDistance };
+    return fail("DETOUR_END_MISMATCH", {
+      distanceMeters: endDistance,
+      toleranceMeters,
+    });
   }
-  const entryExitDistance = coordsDistanceMeters(entry, exit);
-  if (entryExitDistance <= toleranceMeters) {
-    return { reason: "degenerate", distanceMeters: entryExitDistance };
+  return checkDetourAnchors(entry, exit, toleranceMeters);
+}
+
+/**
+ * Full detour write rule in one order: anchors on the base polyline (when the
+ * base is supplied), loop start, loop end, degenerate anchors.
+ */
+export function checkDetourGeometry(input: {
+  basePolyline?: GeoLineString;
+  loop: GeoLineString;
+  entry: CoordinatePair;
+  exit: CoordinatePair;
+  toleranceMeters?: number;
+}): GeometryCheck {
+  const toleranceMeters =
+    input.toleranceMeters ?? DETOUR_ON_LINE_TOLERANCE_METERS;
+  if (input.basePolyline) {
+    const entryDistance = distanceToPolylineMeters(
+      input.entry,
+      input.basePolyline.coordinates,
+    );
+    if (entryDistance > toleranceMeters) {
+      return fail("DETOUR_ENTRY_OFF_BASE", {
+        distanceMeters: entryDistance,
+        toleranceMeters,
+      });
+    }
+    const exitDistance = distanceToPolylineMeters(
+      input.exit,
+      input.basePolyline.coordinates,
+    );
+    if (exitDistance > toleranceMeters) {
+      return fail("DETOUR_EXIT_OFF_BASE", {
+        distanceMeters: exitDistance,
+        toleranceMeters,
+      });
+    }
   }
-  return null;
+  return checkDetourLoop(input.loop, input.entry, input.exit, toleranceMeters);
 }

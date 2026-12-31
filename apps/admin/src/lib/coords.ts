@@ -1,10 +1,10 @@
 import {
+  checkPathCoverage,
+  checkPathEndpoints,
   coordsDistanceMeters,
   DETOUR_ON_LINE_TOLERANCE_METERS,
   ENDPOINT_TOLERANCE_METERS,
   LOOP_CLOSE_TOLERANCE_METERS,
-  pathCoversStops as sharedPathCoversStops,
-  pathEndpointsOnStops as sharedPathEndpointsOnStops,
   projectPointOnPolyline,
   STOP_COVERAGE_TOLERANCE_METERS,
 } from "@komyuter/shared";
@@ -114,7 +114,7 @@ export function pathEndsOnStops(
   stops: readonly { location: CoordinatePair }[],
   toleranceMeters = ENDPOINT_TOLERANCE_METERS,
 ): { ok: true } | { ok: false; reason: "start" | "end" } {
-  const result = sharedPathEndpointsOnStops(
+  const result = checkPathEndpoints(
     polyline,
     stops.map((stop) => stop.location),
     toleranceMeters,
@@ -122,7 +122,7 @@ export function pathEndsOnStops(
   if (result.ok) return { ok: true };
   return {
     ok: false,
-    reason: result.reason === "end_mismatch" ? "end" : "start",
+    reason: result.issue.code === "PATH_END_MISMATCH" ? "end" : "start",
   };
 }
 
@@ -207,7 +207,7 @@ export function pathCoversStops(
   stops: readonly { location: CoordinatePair }[],
   toleranceMeters = STOP_COVERAGE_TOLERANCE_METERS,
 ): boolean {
-  return sharedPathCoversStops(
+  return checkPathCoverage(
     polyline,
     stops.map((stop) => stop.location),
     toleranceMeters,

@@ -1,13 +1,13 @@
-import {
+﻿import {
   coordsDistanceMeters,
   LOOP_CLOSE_TOLERANCE_METERS,
-  pathEndpointsOnStops as sharedPathEndpointsOnStops,
+  checkPathEndpoints,
 } from "@komyuter/shared";
 import type {
   CoordinatePair,
   GeoLineString,
   GeoPoint,
-  PathEndpointCheck,
+  GeometryCheck,
   StopType,
 } from "@komyuter/shared";
 
@@ -71,7 +71,7 @@ export function buildDerivedReturn(base: PlotBaseInput): DerivedReturn {
   };
   // Closed loop (FR-004): the base polyline ends back on its first stop, so
   // the reversed ring already starts there. Rotate the reversed stop list so
-  // the SAME stop leads the return direction — otherwise the return's first
+  // the SAME stop leads the return direction â€” otherwise the return's first
   // stop would sit at the far end of its own polyline (the return would look
   // like it starts at the terminus instead of the origin).
   const lastCoordinate =
@@ -92,7 +92,7 @@ export function buildDerivedReturn(base: PlotBaseInput): DerivedReturn {
   // own start, so keep the unrotated reversed stop order instead.
   const rotatedPassesEndpoints =
     isClosed &&
-    sharedPathEndpointsOnStops(
+    checkPathEndpoints(
       polyline,
       rotated.map((stop) => stop.location.coordinates),
     ).ok;
@@ -111,19 +111,19 @@ export function buildDerivedReturn(base: PlotBaseInput): DerivedReturn {
   };
 }
 
-export type EndpointCheckResult = PathEndpointCheck;
+export type EndpointCheckResult = GeometryCheck;
 
 /**
  * Validates that the plotted path starts and ends at the first and last stops
- * within the shared endpoint tolerance (shared `pathEndpointsOnStops` rule;
+ * within the shared endpoint tolerance (shared `checkPathEndpoints` rule;
  * SC-009). Stops far from the path would silently place boarding points in
  * the wrong place, so the save is rejected.
  */
-export function pathEndpointsOnStops(
+export function checkPlotPathEndpoints(
   polyline: GeoLineString,
   stops: readonly PlotStopInput[],
 ): EndpointCheckResult {
-  return sharedPathEndpointsOnStops(
+  return checkPathEndpoints(
     polyline,
     stops.map((stop) => stop.location.coordinates),
   );

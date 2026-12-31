@@ -511,8 +511,11 @@ describe("Route plotting atomic save (FR-012/FR-027/FR-028, ADR-0008)", () => {
         base_polyline: { type: "LineString", coordinates: [B, C] },
       },
     });
-    expect(patched.statusCode).toBe(200);
-    expect(patched.json().data.base_polyline.coordinates).toEqual([B, C]);
+    expect(patched.statusCode).toBe(422);
+    expect(patched.json().error.code).toBe("VALIDATION_ERROR");
+    expect(patched.json().error.message).toContain(
+      "Replacing a plotted direction's base_polyline requires stops",
+    );
 
     const list = await listDirections(routeId);
     expect(list.json().data).toHaveLength(1);

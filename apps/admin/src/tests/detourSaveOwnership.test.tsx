@@ -58,6 +58,7 @@ vi.mock("@/features/auth/auth", () => ({
 }));
 
 import {
+  detourLoopKeys,
   useDetourStore,
   type DetourTarget,
 } from "@/features/detours/detourStore";
@@ -129,21 +130,33 @@ const wrapper = ({ children }: { children: ReactNode }) =>
 
 /** A composition that validates for the create path. */
 function fillValidDraft() {
+  const entry = { coordinate: SPLIT, index: 0, fraction: 0, distanceMeters: 0 };
+  const exit = { coordinate: MERGE, index: 2, fraction: 0, distanceMeters: 0 };
+  const detourStops = [
+    {
+      id: "draft-stop-1",
+      name: "Detour stop",
+      location: WAYPOINT,
+      type: "waiting_area" as const,
+      is_guaranteed_service: false,
+      landmark_hint: null,
+      notes: null,
+    },
+  ];
+  const loop = {
+    type: "LineString" as const,
+    coordinates: [SPLIT, WAYPOINT, MERGE] as CoordinatePair[],
+  };
   useDetourStore.setState({
-    entry: { coordinate: SPLIT, index: 0, fraction: 0, distanceMeters: 0 },
-    exit: { coordinate: MERGE, index: 2, fraction: 0, distanceMeters: 0 },
-    detourStops: [
-      {
-        id: "draft-stop-1",
-        name: "Detour stop",
-        location: WAYPOINT,
-        type: "waiting_area",
-        is_guaranteed_service: false,
-        landmark_hint: null,
-        notes: null,
-      },
-    ],
-    loop: { type: "LineString", coordinates: [SPLIT, WAYPOINT, MERGE] },
+    entry,
+    exit,
+    detourStops,
+    loop,
+    loopState: {
+      status: "ready",
+      ...detourLoopKeys(entry, exit, detourStops),
+      loop,
+    },
     label: "Detour 3",
     commuterInstruction: "Ride the bypass.",
     additionalDistanceMeters: 420,
