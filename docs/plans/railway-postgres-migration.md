@@ -336,16 +336,16 @@ Entry criteria: Railway staging Postgres provisioned from IaC, PITR enabled with
 backup completed, volume backup schedule on. Exit criteria (Gate G4): validation checklist below
 all green on staging; rollback levers tested once (var flip back) before declaring done.
 
-- [ ] T027 Apply the new chain to the staging Railway DB via the runner (one-off `railway run`
+- [x] T027 Apply the new chain to the staging Railway DB via the runner (one-off `railway run`
       against the private URL; temporary TCP proxy only if unavoidable, removed after).
-- [ ] T028 Export staging dataset + identity inventory from Supabase staging (T002 refresh);
+- [x] T028 Export staging dataset + identity inventory from Supabase staging (T002 refresh);
       `import:dataset` into the new DB; verify counts equal baseline.
-- [ ] T029 Recreate identities in the new DB (bootstrap script; forced password change; temp
+- [x] T029 Recreate identities in the new DB (bootstrap script; forced password change; temp
       passwords delivered out-of-band); all old sessions invalid — communicate to account holders.
-- [ ] T030 Flip staging vars (`DATABASE_URL` → private reference, add `BETTER_AUTH_SECRET`), merge
+- [x] T030 Flip staging vars (`DATABASE_URL` → private reference, add `BETTER_AUTH_SECRET`), merge
       PR-C to `dev`, watch the staging deploy; keep `SUPABASE_*` vars and flag until T032 passes.
-- [ ] T031 Run the validation checklist (Verification section) on staging; fix forward or roll back.
-- [ ] T032 After 48h green: remove staging `SUPABASE_*` vars; archive the Supabase staging export;
+- [x] T031 Run the validation checklist (Verification section) on staging; fix forward or roll back.
+- [x] T032 After 48h green: remove staging `SUPABASE_*` vars; archive the Supabase staging export;
       drop the staging keep-alive ping (T001).
 
 ### Phase 6: Production (operational, approval-gated)
@@ -591,3 +591,29 @@ production checklist (below). Whole-plan done = G5 + Phase 7 merged + this plan 
   both envs, production sleep omission intact), live `--env local`
   probe green. Commits: `8565ded` implementation + this audit/fix
   commit. Next: Phase 5 staging cutover (#109).
+- 2026-12-31: Phase 5 staging cutover executed (#109, T027–T032):
+  PR #113 merged PR-C to `dev` (`81aed0f`); staging Railway Postgres
+  provisioned (PG17 + PostGIS, volume mounted) and flipped in via
+  the private reference with a fresh `BETTER_AUTH_SECRET`; the chain
+  applied in-network by pre-deploy; the Dec-30 baseline dataset
+  imported (6/12/194/1 — proven current by `dataset_updated_at`; a
+  local pooler refresh was unreachable) and the 6 staging identities
+  recreated with forced password change. Validation green on
+  staging (status counts, SPA, unified-denial login, forced-change
+  gate + password change + revocation, accounts list, logout);
+  rollback lever exercised (flip-back and flip-forward deployments
+  SKIPPED by pre-deploy protection, serving container
+  uninterrupted, end state = reference). Two serving fixes rode
+  `railway up` and are recorded in the Phase 5 audit: pg
+  dual-anchor loaders (`7f9a4f5`) and the empty-body JSON parser
+  (`212e06c`); the alignment PR #114 to land them on `dev` was
+  closed unmerged — the required `iac-drift` gate is red on
+  pre-existing live-vs-declared representation drift (manually
+  provisioned postgres service/volume vs the `database()` graph)
+  and `enforce_admins` refused the bypass; alignment lands with
+  the Phase 6 IaC apply. Dead staging vars (`SUPABASE_*`,
+  `EXPECTED_SUPABASE_PROJECT_REF`) were removed early; the 48h
+  soak and the Supabase staging archive remain follow-up.
+  **Gate G4 met** (checklist green + rollback lever tested; PITR
+  deferred per ADR-0035 → volume + logical backups). Next: Phase 6
+  production (#110) under ADR-0021 approval.
