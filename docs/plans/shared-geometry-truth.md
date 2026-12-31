@@ -121,7 +121,7 @@ error; no local haversine or segment-distance copy remains in
 - [x] T006 Use shared distance and `LOOP_CLOSE_TOLERANCE_METERS` in the derived return; drop the local haversine and `ENDPOINT_TOLERANCE_METERS` — `apps/server/src/domain/derive.ts`
 - [x] T007 Rewrite `assertPointOnLine` and `assertDetourLoopEndpoints` as wrappers over shared rules keeping today's error messages; drop the local `distanceToSegment`/`haversineMeters`/`DETOUR_ON_LINE_TOLERANCE_METERS` copy — `apps/server/src/domain/validation.ts`
 - [x] T008 Enforce stop coverage in `validatePlottedPayload` after the endpoint check — `apps/server/src/api/directions.ts`
-- [ ] T009 Update derive/validation unit tests and add the 150 m loop-rotation and coverage `422` integration tests — `apps/server/tests/unit/derive.test.ts`, `apps/server/tests/unit/validation.test.ts`, `apps/server/tests/integration/plotting-save.test.ts`
+- [x] T009 Update derive/validation unit tests and add the 150 m loop-rotation and coverage `422` integration tests — `apps/server/tests/unit/derive.test.ts`, `apps/server/tests/unit/validation.test.ts`, `apps/server/tests/integration/plotting-save.test.ts`
 
 ### Phase 3: Admin adopts shared geometry
 
@@ -145,7 +145,7 @@ Entry criteria: Phases 2 and 3 green.
 Exit criteria: docs describe the unified validation; the roadmap entry records
 this plan as delivered; all gates pass; PR opened to `dev`.
 
-- [ ] T015 Refresh the validation bullets in `docs/ADMIN.md` to name the shared rules and the server-side stop-coverage enforcement; annotate the roadmap candidate entry — `docs/ADMIN.md`, `docs/ROADMAP.md`
+- [x] T015 Refresh the validation bullets in `docs/ADMIN.md` to name the shared rules and the server-side stop-coverage enforcement; annotate the roadmap candidate entry — `docs/ADMIN.md`, `docs/ROADMAP.md`
 - [ ] T016 Run the gates (see Verification), update Progress, commit per phase, push the branch and open the PR to `dev`
 
 ## Dependencies and blockers
@@ -202,3 +202,7 @@ persisted state.
   shared distances/30 m constant, save rules map shared results to the existing
   refusal codes, importers point at `@komyuter/shared`; admin suite 93 files /
   849 tests green, typecheck green.
+- 2027-01-01: T009, T015 complete: server unit 189 tests green, full server
+  suite 38 files / 363 passed (1 skipped) with compose Postgres; the stop-identity
+  integration fixture now draws a polyline through every stop vertex; docs and
+  roadmap refreshed.

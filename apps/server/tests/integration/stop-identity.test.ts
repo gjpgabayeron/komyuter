@@ -117,8 +117,8 @@ describe("Stop identity across saves (ADR-0031)", () => {
     }[],
     token = ownerToken,
   ) {
-    const first = stops[0].location.coordinates;
-    const last = stops[stops.length - 1].location.coordinates;
+    // The polyline passes every stop vertex (the server enforces the shared
+    // stop-coverage rule on write).
     return app.inject({
       method: "PUT",
       url: `/api/admin/directions/${directionId}`,
@@ -126,7 +126,10 @@ describe("Stop identity across saves (ADR-0031)", () => {
       payload: {
         label: "To Port",
         base_version: baseVersion,
-        base_polyline: { type: "LineString", coordinates: [first, last] },
+        base_polyline: {
+          type: "LineString",
+          coordinates: stops.map((stop) => stop.location.coordinates),
+        },
         stops: stops.map((stop) => ({
           ...stop,
           type: "terminal",

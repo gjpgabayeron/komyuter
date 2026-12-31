@@ -362,7 +362,10 @@ is not checked in; these entries are the record.
    `@komyuter/shared`, and the admin copies the endpoint rule with a different result shape, so
    save-time and publish-time validation can disagree. Deepening: every distance, tolerance and
    path-validity rule lives once in shared geometry, consumed by server validation, server derive
-   and admin save validation (ADR-0028 §8).
+   and admin save validation (ADR-0028 §8). Plan: `docs/plans/shared-geometry-truth.md`
+   (completed — canonical tolerances and path rules in `packages/shared/src/geometry/`, consumed by
+   server derive/validation and admin save/detour; loop-close unified at 150 m; the server now
+   enforces stop coverage on direction write).
 3. **One wire contract in `@komyuter/shared`** (in-process). Route, Stop, Direction and Detour are
    described four times — shared types, shared schemas, server entities, admin `routesApi` — and the
    copies have drifted. Deepening: one schema per wire entity in shared, with server and admin
