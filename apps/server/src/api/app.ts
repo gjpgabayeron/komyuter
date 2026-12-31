@@ -56,6 +56,28 @@ export function buildApp(deps: AppDeps): AppInstance {
     trustProxy: (_address, hop) => hop === 0,
   }).withTypeProvider<ZodTypeProvider>();
 
+  // Logout's contract is 204 for any token state, and clients legitimately
+  // POST it with an empty body still carrying `content-type: application/json`;
+  // Fastify's default JSON parser rejects that shape with
+  // FST_ERR_CTP_EMPTY_JSON_BODY before the handler runs (surfacing as a
+  // generic 500 through the error handler below). Treat an empty body as {}
+  // so bodyless JSON posts reach their handlers; malformed JSON still fails.
+  app.addContentTypeParser(
+    "application/json",
+    { parseAs: "string" },
+    (_request, body: string, done) => {
+      if (!body) {
+        done(null, {});
+        return;
+      }
+      try {
+        done(null, JSON.parse(body) as unknown);
+      } catch (error) {
+        done(error instanceof Error ? error : new Error(String(error)));
+      }
+    },
+  );
+
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 

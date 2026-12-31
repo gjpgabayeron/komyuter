@@ -248,11 +248,21 @@ function transition(next) {
 try {
   pg = require("pg");
 } catch {
-  try {
-    pg = createRequire(new URL("../apps/server/package.json", import.meta.url))(
-      "pg",
-    );
-  } catch (err) {
+  let lastErr;
+  for (const anchor of [
+    "../apps/server/package.json",
+    "../server/package.json",
+  ]) {
+    try {
+      pg = createRequire(new URL(anchor, import.meta.url))("pg");
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (!pg) {
+    const err = lastErr;
     const from = state;
     transition("FAILED");
     console.log(

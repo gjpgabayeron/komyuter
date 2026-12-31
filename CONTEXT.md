@@ -117,7 +117,7 @@ The state in which an Account may reach only its own identity and the password-c
 _Avoid_: Password reset, must-change flag, first-login flow
 
 **Session Revocation**:
-The refusal of a live session at the authorization seam on its next request — for a Deactivated Account or one under Forced Password Change. A Supabase token is not un-issued; the seam, not the token's expiry, is what ends access.
+The refusal of a live session at the authorization seam on its next request — for a Deactivated Account or one under Forced Password Change. A Better Auth session token is not un-issued; the seam, not the token's expiry, is what ends access.
 _Avoid_: Logout (that is the Account's own action), token invalidation
 
 **Attribution**:
