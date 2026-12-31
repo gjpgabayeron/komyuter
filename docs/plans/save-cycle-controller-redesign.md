@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 date: 2027-01-01
 ---
 
@@ -107,3 +107,6 @@ reverting the local refactor commit; no migration or release step is involved.
 ## Progress
 
 - 2027-01-01: T001-T007 complete: controller module, provider adapter, 22 controller/rules tests; full admin suite 93 files / 858 tests green; typecheck, eslint and prettier pass.
+- 2027-01-01: Completed; audited in
+  [`2027-01-01-save-cycle-controller-state-machine-audit.md`](../audits/2027-01-01-save-cycle-controller-state-machine-audit.md)
+  (SOUND within audited scope and evidence after one fix cycle).

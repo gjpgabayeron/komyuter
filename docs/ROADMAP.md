@@ -353,7 +353,11 @@ is not checked in; these entries are the record.
    can only be tested through a jsdom harness. Deepening: a plain-TypeScript Save Cycle module behind
    a small interface — ownership token, base versions, ordered cycle, conflict re-base — with the
    provider as the adapter that binds hooks and toasts. ADR-0020's rule is enforced in one place.
-   Plan: `docs/plans/save-cycle-extraction.md`.
+   Plans: `docs/plans/save-cycle-extraction.md` and
+   `docs/plans/save-cycle-controller-redesign.md` (both completed — the controller owns the base
+   versions and returns one outcome envelope). Audits:
+   `docs/audits/2027-01-01-save-cycle-state-machine-audit.md` and
+   `docs/audits/2027-01-01-save-cycle-controller-state-machine-audit.md`.
 2. **Share one geometry truth** (in-process). The server reimplements distances already in
    `@komyuter/shared`, and the admin copies the endpoint rule with a different result shape, so
    save-time and publish-time validation can disagree. Deepening: every distance, tolerance and
