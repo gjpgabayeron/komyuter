@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 date: 2026-12-31
 ---
 
@@ -115,3 +115,5 @@ rollback is `git revert` of the merge; no migration or release step is involved.
 
 - 2026-12-31: Plan created; roadmap candidate 1 links this plan (T008).
 - 2026-12-31: T001-T009 complete: Save Cycle module, provider adapter, 17 unit tests; full admin suite 93 files / 852 tests green; typecheck and lint pass.
+- 2027-01-01: Completed; follow-up interface redesign recorded in
+  [`save-cycle-controller-redesign.md`](save-cycle-controller-redesign.md).
