@@ -18,8 +18,8 @@ import {
 } from "@/lib/api";
 import { queryClient } from "@/lib/queryClient";
 import { usePlottingStore } from "@/lib/plottingStore";
-import { useDetourStore } from "@/features/detours/detourStore";
 import {
+  resetDetourUi,
   resetRestrictionEditor,
   resetSessionStore,
 } from "@/features/routes/workspace/editing";
@@ -136,7 +136,7 @@ beforeEach(() => {
   clearStoredToken();
   queryClient.clear();
   usePlottingStore.getState().reset();
-  useDetourStore.getState().close();
+  resetDetourUi(false);
   resetRestrictionEditor();
   resetSessionStore();
 });

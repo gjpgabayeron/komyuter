@@ -351,6 +351,18 @@ export type SessionIntent =
   | { readonly type: "CommitDetourEdit"; readonly at: number }
   | { readonly type: "CancelDetourEdit" }
   | {
+      readonly type: "MarkDetourSaved";
+      readonly detour: Detour;
+      readonly at: number;
+    }
+  | {
+      readonly type: "RestoreDetourDraft";
+      readonly draft: DetourDraft;
+      readonly at: number;
+    }
+  | { readonly type: "DetourKeepAsNew"; readonly at: number }
+  | { readonly type: "SetSessionError"; readonly message: string | null }
+  | {
       readonly type: "DeleteDetour";
       readonly id: EntityId;
       readonly at: number;
@@ -400,13 +412,15 @@ export type SessionEffect =
   | { readonly type: "confirmDiscardTransaction"; readonly label: string }
   | { readonly type: "escapeUnhandled" };
 
-/** What a draft slot stores: the working copy and what it started from. */
+/** What a draft slot stores: the working copy, what it started from, and the
+ *  open preview so an in-flight sub-editor (a detour draft) survives a reload. */
 export interface SerializedSession {
   readonly documentId: string;
   readonly baseVersion: number;
   readonly baseFingerprint: string;
   readonly working: DirectionDocument;
   readonly selection: Selection;
+  readonly preview: PreviewState;
 }
 
 export const DEFAULT_RESTRICTION_KIND: RestrictionKind = "both";

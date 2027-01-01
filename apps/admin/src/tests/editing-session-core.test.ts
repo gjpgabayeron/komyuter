@@ -626,7 +626,7 @@ describe("effect ownership and serialization", () => {
     expect(sessionEpoch(CLOSED)).toBe(0);
   });
 
-  it("serializes the working copy and base identity without history", () => {
+  it("serializes the working copy, base identity and open preview without history", () => {
     const session = sessionOf(open());
     const payload = serializeSession(session);
     expect(payload).toEqual({
@@ -635,6 +635,7 @@ describe("effect ownership and serialization", () => {
       baseFingerprint: session.base.fingerprint,
       working: session.working,
       selection: { kind: "none" },
+      preview: session.preview,
     });
     expect("history" in payload).toBe(false);
   });

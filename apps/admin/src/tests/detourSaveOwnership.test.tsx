@@ -57,12 +57,27 @@ vi.mock("@/features/auth/auth", () => ({
   useAuth: () => ({ user: { id: "user-1" } }),
 }));
 
-import {
-  detourLoopKeys,
-  useDetourStore,
-  type DetourTarget,
-} from "@/features/detours/detourStore";
 import { useDetourSave } from "@/features/detours/useDetourSave";
+import {
+  beginDetourEdit,
+  beginDetourNew,
+  closeDetourEditor,
+  detourEditor,
+  detourEditorId,
+  detourFromWire,
+  detourMapClick,
+  detourUi,
+  openSession,
+  resetSessionStore,
+  seedSessionDocument,
+  sessionState,
+  setDetourCommuterInstruction,
+  setDetourLabel,
+  setLoopSnapper,
+  whenDetourLoopsSettled,
+  type Detour,
+  type DirectionDocument,
+} from "@/features/routes/workspace/editing";
 import type { DetourEntity } from "@/features/routes/routesApi";
 import {
   SaveCycle,
@@ -76,20 +91,6 @@ const MERGE: CoordinatePair = [122.52, 10.62];
 const BASE: GeoLineString = {
   type: "LineString",
   coordinates: [SPLIT, [122.51, 10.61], MERGE],
-};
-
-const TARGET: DetourTarget = {
-  directionId: "dir-1",
-  directionLabel: "Outbound",
-  routeId: "route-1",
-  routeName: "Route 1",
-  basePolyline: BASE,
-  existingDetourCount: 2,
-  existingDetourLabels: [],
-  stops: [
-    { stop_id: "stop-1", name: "Stop 1", location: SPLIT },
-    { stop_id: "stop-2", name: "Stop 2", location: MERGE },
-  ],
 };
 
 const DETOUR = {
@@ -121,6 +122,26 @@ const DETOUR = {
   is_active: true,
 } as unknown as DetourEntity;
 
+function makeDocument(detours: readonly Detour[] = []): DirectionDocument {
+  return {
+    id: "dir-1",
+    version: 3,
+    routeId: "route-1",
+    label: "Outbound",
+    meta: {
+      name: "Route 1",
+      shortName: "R1",
+      color: "#1B6DB2",
+      isActive: true,
+      fareConfigId: null,
+    },
+    polyline: { coordinates: BASE.coordinates },
+    stops: [],
+    detours,
+    restrictions: [],
+  };
+}
+
 const wrapper = ({ children }: { children: ReactNode }) =>
   createElement(
     QueryClientProvider,
@@ -132,58 +153,43 @@ const wrapper = ({ children }: { children: ReactNode }) =>
     children,
   );
 
+const identitySnap = async (coordinates: CoordinatePair[]) => ({
+  type: "LineString" as const,
+  coordinates,
+});
+
 /** A composition that validates for the create path. */
-function fillValidDraft() {
-  const entry = { coordinate: SPLIT, index: 0, fraction: 0, distanceMeters: 0 };
-  const exit = { coordinate: MERGE, index: 2, fraction: 0, distanceMeters: 0 };
-  const detourStops = [
-    {
-      id: "draft-stop-1",
-      name: "Detour stop",
-      location: WAYPOINT,
-      type: "waiting_area" as const,
-      is_guaranteed_service: false,
-      landmark_hint: null,
-      notes: null,
-    },
-  ];
-  const loop = {
-    type: "LineString" as const,
-    coordinates: [SPLIT, WAYPOINT, MERGE] as CoordinatePair[],
-  };
-  useDetourStore.setState({
-    entry,
-    exit,
-    detourStops,
-    loop,
-    loopState: {
-      status: "ready",
-      ...detourLoopKeys(entry, exit, detourStops),
-      loop,
-    },
-    label: "Detour 3",
-    commuterInstruction: "Ride the bypass.",
-    additionalDistanceMeters: 420,
-    touched: true,
-  });
+async function fillValidDraft() {
+  beginDetourNew();
+  detourMapClick(SPLIT);
+  detourMapClick(MERGE);
+  detourMapClick(WAYPOINT);
+  await whenDetourLoopsSettled();
+  setDetourLabel("Detour 3");
+  setDetourCommuterInstruction("Ride the bypass.");
 }
+
+const lastError = () => openSession(sessionState())?.lastError ?? null;
 
 beforeEach(() => {
   localStorage.clear();
+  setLoopSnapper(identitySnap);
   usePlottingStore.setState({ directionId: "dir-1", routeId: "route-1" });
-  useDetourStore.getState().close();
+  resetSessionStore();
+  seedSessionDocument(makeDocument());
   mocks.create.mockClear();
   mocks.update.mockClear();
 });
 
 afterEach(() => {
-  useDetourStore.getState().close();
+  closeDetourEditor();
+  setLoopSnapper(null);
+  resetSessionStore();
 });
 
 describe("detour save ownership (M-1)", () => {
   it("does not write a late create failure onto a newer editor", async () => {
-    useDetourStore.getState().openNew(TARGET);
-    fillValidDraft();
+    await fillValidDraft();
     const { result } = renderHook(() => useDetourSave(), { wrapper });
 
     const saving = result.current.saveDetour(3);
@@ -191,9 +197,10 @@ describe("detour save ownership (M-1)", () => {
 
     // The operator opens another detour while the create is in flight.
     act(() => {
-      useDetourStore.getState().openNew(TARGET);
+      closeDetourEditor();
+      beginDetourNew();
     });
-    const newerSession = useDetourStore.getState().draftSessionId;
+    const newerSession = detourEditorId();
 
     act(() => {
       mocks.rejectCreate(
@@ -202,17 +209,18 @@ describe("detour save ownership (M-1)", () => {
     });
     await expect(saving).resolves.toEqual({ ok: false });
 
-    const after = useDetourStore.getState();
-    expect(after.open).toBe(true);
-    expect(after.draftSessionId).toBe(newerSession);
-    expect(after.lastError).toBeNull();
-    expect(after.deleted).toBe(false);
+    expect(detourEditor()).not.toBeNull();
+    expect(detourEditorId()).toBe(newerSession);
+    expect(lastError()).toBeNull();
+    expect(detourUi().deleted).toBe(false);
   });
 
   it("does not mark a newer editor deleted when a late edit gets a 404", async () => {
-    useDetourStore.getState().openEdit(DETOUR, TARGET);
+    resetSessionStore();
+    seedSessionDocument(makeDocument([detourFromWire(DETOUR)]));
+    beginDetourEdit("det-1");
     act(() => {
-      useDetourStore.getState().setLabel("Detour 3 renamed");
+      setDetourLabel("Detour 3 renamed");
     });
     const { result } = renderHook(() => useDetourSave(), { wrapper });
 
@@ -220,9 +228,10 @@ describe("detour save ownership (M-1)", () => {
     await vi.waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
 
     act(() => {
-      useDetourStore.getState().openNew(TARGET);
+      closeDetourEditor();
+      beginDetourNew();
     });
-    const newerSession = useDetourStore.getState().draftSessionId;
+    const newerSession = detourEditorId();
 
     act(() => {
       mocks.rejectUpdate(
@@ -231,16 +240,14 @@ describe("detour save ownership (M-1)", () => {
     });
     await expect(saving).resolves.toEqual({ ok: false });
 
-    const after = useDetourStore.getState();
-    expect(after.open).toBe(true);
-    expect(after.draftSessionId).toBe(newerSession);
-    expect(after.deleted).toBe(false);
-    expect(after.lastError).toBeNull();
+    expect(detourEditor()).not.toBeNull();
+    expect(detourEditorId()).toBe(newerSession);
+    expect(detourUi().deleted).toBe(false);
+    expect(lastError()).toBeNull();
   });
 
   it("still surfaces a failure on the editor that owns the save", async () => {
-    useDetourStore.getState().openNew(TARGET);
-    fillValidDraft();
+    await fillValidDraft();
     const { result } = renderHook(() => useDetourSave(), { wrapper });
 
     const saving = result.current.saveDetour(3);
@@ -251,7 +258,7 @@ describe("detour save ownership (M-1)", () => {
     });
     await expect(saving).resolves.toEqual({ ok: false });
 
-    expect(useDetourStore.getState().lastError).toBe("Save failed.");
+    expect(lastError()).toBe("Save failed.");
   });
 });
 
@@ -296,17 +303,21 @@ describe("save cycle detour verification", () => {
   }
 
   it("refuses the save cycle at the detour half when the loop is still building", async () => {
-    useDetourStore.getState().openNew(TARGET);
-    fillValidDraft();
-    const state = useDetourStore.getState();
-    useDetourStore.setState({
-      loop: null,
-      additionalDistanceMeters: null,
-      loopState: {
-        status: "building",
-        ...detourLoopKeys(state.entry, state.exit, state.detourStops),
-      },
-    });
+    beginDetourNew();
+    detourMapClick(SPLIT);
+    detourMapClick(MERGE);
+    await whenDetourLoopsSettled();
+    // The next snap is held, so the loop stays building after the stop.
+    let release!: () => void;
+    setLoopSnapper(
+      (coordinates) =>
+        new Promise((resolve) => {
+          release = () => resolve({ type: "LineString", coordinates });
+        }),
+    );
+    detourMapClick(WAYPOINT);
+    setDetourCommuterInstruction("Ride the bypass.");
+    expect(detourEditor()?.loopStatus).toBe("building");
 
     const { result } = renderHook(() => useDetourSave(), { wrapper });
     const { cycle, deps } = makeCycleWithDetour((version) =>
@@ -323,13 +334,19 @@ describe("save cycle detour verification", () => {
     if (outcome.status === "refused") {
       expect(outcome.reason).toBe("child-save-failed");
     }
-    expect(useDetourStore.getState().lastError).toMatch(/still building/i);
+    expect(lastError()).toMatch(/still building/i);
+
+    // Release the held snap so no loop task leaks into the next test.
+    release();
+    await whenDetourLoopsSettled();
   });
 
   it("advances the save cycle after a ready detour is created", async () => {
-    useDetourStore.getState().openNew(TARGET);
-    fillValidDraft();
+    await fillValidDraft();
     mocks.create.mockResolvedValueOnce({
+      ...DETOUR,
+      detour_id: "det-2",
+      label: "Detour 3",
       direction_version: 4,
       restriction_warnings: [],
     });
@@ -349,5 +366,10 @@ describe("save cycle detour verification", () => {
       expect.objectContaining({ base_version: 3 }),
     );
     expect(outcome.status).toBe("saved");
+    // The saved detour lands in the session document with its server id.
+    const session = openSession(sessionState());
+    expect(
+      session?.working.detours.some((detour) => detour.id.value === "det-2"),
+    ).toBe(true);
   });
 });

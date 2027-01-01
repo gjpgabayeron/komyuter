@@ -715,11 +715,18 @@ function stepHistory(session: EditingSession, delta: -1 | 1): ReduceResult {
     return openUnchanged(session);
   }
   const entry = session.history[index];
+  // Stepping back onto the transaction's start snapshot restores the preview
+  // the transaction opened with (the draft being edited), not the pre-open
+  // history entry's preview — otherwise undo would close the open editor.
+  const atTransactionStart =
+    session.transaction !== null && index === session.transaction.startIndex;
   const next: EditingSession = {
     ...session,
     historyIndex: index,
     working: entry.document,
-    preview: entry.preview,
+    preview: atTransactionStart
+      ? session.transaction!.startPreview
+      : entry.preview,
     selection: entry.selection,
     focused: reconcileFocus(entry.document, session.focused),
   };
@@ -845,6 +852,15 @@ function stopsKey(stops: readonly DetourStop[]): string {
         `${stop.id.kind}:${stop.id.value}@${stop.location[0]},${stop.location[1]}`,
     )
     .join("|");
+}
+
+/** The loop-effect keys for a composition (exported for tests and adapters). */
+export function detourLoopKeys(
+  entry: DetourAnchor | null,
+  exit: DetourAnchor | null,
+  stops: readonly DetourStop[],
+): DetourLoopKeys {
+  return loopKeys(entry, exit, stops);
 }
 
 function loopKeys(
@@ -1547,6 +1563,130 @@ function commitDetourEdit(session: EditingSession, at: number): ReduceResult {
   return openResult(changed.session, changed.effects);
 }
 
+/**
+ * Applies a saved detour to the working and base documents and closes the
+ * transaction. Temporary Phase 3 bridge, the mirror of `markRestrictionSaved`:
+ * the save hook persists one detour at a time, so the base moves by that one
+ * entity; Phase 4 replaces this with `SaveResult(document)`.
+ */
+function markDetourSaved(
+  session: EditingSession,
+  detour: Detour,
+  at: number,
+): ReduceResult {
+  const upsert = (document: DirectionDocument): DirectionDocument => {
+    const exists = document.detours.some((candidate) =>
+      sameEntityId(candidate.id, detour.id),
+    );
+    return {
+      ...document,
+      detours: exists
+        ? document.detours.map((candidate) =>
+            sameEntityId(candidate.id, detour.id) ? detour : candidate,
+          )
+        : [...document.detours, detour],
+    };
+  };
+  const working = upsert(session.working);
+  const baseDocument = upsert(session.base.document);
+  const selection: Selection = { kind: "detour", id: detour.id };
+  const cleared: EditingSession = {
+    ...session,
+    transaction: null,
+    armedTool: "select",
+    focused: null,
+    selection,
+    preview: emptyPreview(),
+    lastError: null,
+    save: { status: "idle" },
+    base: {
+      document: baseDocument,
+      fingerprint: documentFingerprint(baseDocument),
+    },
+  };
+  const changed = pushChange(cleared, working, {
+    label: "Save detour",
+    at,
+    selection,
+  });
+  return openResult(
+    changed.session,
+    changed.effects.length > 0
+      ? changed.effects
+      : [{ type: "clearDraft", documentId: session.documentId }],
+  );
+}
+
+/**
+ * Puts a restored draft into the open detour transaction (US4). The anchors
+ * and mode were already re-projected against the live polyline by the caller;
+ * the loop is rebuilt when the restored draft has none it can trust.
+ */
+function restoreDetourDraft(
+  session: EditingSession,
+  draft: DetourDraft,
+  at: number,
+): ReduceResult {
+  const current = detourDraftOf(session);
+  if (!current) return openUnchanged(session);
+  const usable =
+    draft.loopState.status === "ready" || draft.loopState.status === "error";
+  const loopState: DetourLoopState = usable
+    ? draft.loopState
+    : draft.entry && draft.exit
+      ? buildingLoop(draft.entry, draft.exit, draft.stops)
+      : draft.loopState;
+  const next: DetourDraft = {
+    ...draft,
+    startIndex: current.startIndex,
+    baseline: draft.editId ? (current.baseline ?? draft.baseline) : null,
+    loopState,
+  };
+  const result = updateDetourPreview(
+    session,
+    next,
+    { label: "Restore detour draft", at },
+    loopState.status === "building",
+  );
+  return result;
+}
+
+/** D6: the saved detour was deleted elsewhere; keep the composition as a new one. */
+function detourKeepAsNew(session: EditingSession, at: number): ReduceResult {
+  const draft = detourDraftOf(session);
+  if (!draft || draft.editId === null) return openUnchanged(session);
+  const editId = draft.editId;
+  // The detour is gone on the server, so it leaves the document too — which
+  // also frees its label for the new one (RA-19).
+  const withoutDetour = (document: DirectionDocument): DirectionDocument => ({
+    ...document,
+    detours: document.detours.filter(
+      (candidate) => !sameEntityId(candidate.id, editId),
+    ),
+  });
+  const working = withoutDetour(session.working);
+  const baseDocument = withoutDetour(session.base.document);
+  const next: DetourDraft = {
+    ...draft,
+    id: localId(crypto.randomUUID()),
+    editId: null,
+    baseline: null,
+  };
+  const changed = pushChange(
+    {
+      ...session,
+      working,
+      base: {
+        document: baseDocument,
+        fingerprint: documentFingerprint(baseDocument),
+      },
+    },
+    { preview: { ...session.preview, detourDraft: next } },
+    { label: "Detour as new", at },
+  );
+  return openResult(changed.session, changed.effects);
+}
+
 function deleteDetour(session: EditingSession, id: EntityId): ReduceResult {
   if (session.transaction) return openUnchanged(session);
   const inWorking = session.working.detours.some((detour) =>
@@ -1741,6 +1881,14 @@ function dispatch(state: SessionState, intent: SessionIntent): ReduceResult {
       return commitDetourEdit(session, intent.at);
     case "CancelDetourEdit":
       return cancelTransaction(session);
+    case "MarkDetourSaved":
+      return markDetourSaved(session, intent.detour, intent.at);
+    case "RestoreDetourDraft":
+      return restoreDetourDraft(session, intent.draft, intent.at);
+    case "DetourKeepAsNew":
+      return detourKeepAsNew(session, intent.at);
+    case "SetSessionError":
+      return openResult({ ...session, lastError: intent.message });
     case "DeleteDetour":
       return deleteDetour(session, intent.id);
     case "Undo":

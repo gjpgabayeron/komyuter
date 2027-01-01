@@ -267,7 +267,7 @@ and snapping are effects with epoch ownership; draft persistence uses session se
 
 - [x] T116 Detour transaction intents (anchors, waypoints, label/instructions, swap, delete)
       and loop/snap effects
-- [ ] T117 Migrate `DetourLayer`, `RouteMap` detour markers, `DetourGroup`, `RouteHeader`
+- [x] T117 Migrate `DetourLayer`, `RouteMap` detour markers, `DetourGroup`, `RouteHeader`
       branch switcher, `useDetourSave`; delete the two detour stores
 
 ### Phase 4: Session for plotting and route editing
@@ -388,6 +388,31 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
   not started.
 
 - 2027-01-01: Phase 3 T117 in progress - added `editing/detourValidation.ts` (`validateDetourDraft` with the old `validateSave` messages and payload) and `tests/detour-validation.test.ts` (6 tests); admin suite green. The UI migration (DetourGroup, DetourStopGroup, useDetourSave, RouteMap detour markers, RouteHeader branch switcher, provider, draft persistence) and the deletion of `detourStore` / `detourPreviewStore` are next.
+- 2027-01-01: Phase 3 T117 landed - the detour editor runs on the editing session:
+  `session/types.ts` gained `MarkDetourSaved`, `RestoreDetourDraft`, `DetourKeepAsNew`,
+  `SetSessionError` and a `preview` field on `SerializedSession`; `reduce.ts` gained the
+  detour save/restore/keep-as-new handlers and `stepHistory` restores the transaction's
+  start preview (undo inside a detour transaction no longer closes the editor);
+  `selectors.ts` gained `detourDraftContentKey` (dirty is authored content only, parity
+  with the old `isPristine`) and `detourEditor.ts` gained `useDetourUiStore` (saving,
+  deleted, draft offer, hidden lines, snap readout, per-editor identity), the save/close
+  commands and a store-level effect runner (registered by `detourLoop.ts`) so undo, redo
+  and cancel rebuild a pending loop. `features/detours/detourDraft.ts` persists
+  `serializeSession` (working copy + base fingerprint + preview) and restores by
+  re-projecting the anchors onto the live polyline; `features/detours/detourPreview.ts`
+  replaces the preview store; `useDetourSave` validates through `validateDetourDraft`,
+  builds the edit patch from the baseline document detour and commits the saved detour
+  into the session (`MarkDetourSaved`); `DetourGroup`, `DetourStopGroup`, `RouteMap`,
+  `MapSceneHost` (saved detour lines now render through the adapter — the Phase 1 quirk is
+  fixed), `PlotActionBar`, `PropertiesPanel`, `RouteList`, `RouteHeader`, `RestrictionLayer`,
+  `RouteWorkspace`, `RouteWorkspaceProvider` and `workspace/session/{snapshot,hooks,commands}`
+  read the session. `detourStore.ts`, `detourPreviewStore.ts` and `target.ts` are deleted.
+  Tests: `detour-store.test.ts` replaced by `detour-session.test.ts` (11 tests);
+  `detour-describe`, `detourSaveOwnership`, `detourDraftClear`, `attribution-detour`,
+  `geometry-parity`, `detourPreview`, `editing-session`, `navigationGuards`, `versioning`,
+  `auth-hardening`, `workspaceHarness` and `routeSceneAdapter` rewritten onto the session.
+  Admin suite: 103 files / 971 tests passed (exit 0); `tsc --noEmit` exit 0; eslint 0
+  errors (1 pre-existing react-refresh warning); prettier clean. T118 next.
 
 ## Handoff prompt (paste to the next agent)
 

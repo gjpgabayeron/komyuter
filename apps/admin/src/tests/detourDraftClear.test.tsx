@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
-import { loadDetourDraftFor, saveDetourDraftFor } from "@/lib/draft";
+import { loadDetourDraftFor } from "@/lib/draft";
 import { usePlottingStore } from "@/lib/plottingStore";
 
 interface Deferred {
@@ -47,11 +47,18 @@ vi.mock("@/features/auth/auth", () => ({
   useAuth: () => ({ user: { id: "user-1" } }),
 }));
 
-import {
-  useDetourStore,
-  type DetourTarget,
-} from "@/features/detours/detourStore";
 import { useDetourSave } from "@/features/detours/useDetourSave";
+import {
+  beginDetourEdit,
+  closeDetourEditor,
+  detourEditor,
+  detourFromWire,
+  resetSessionStore,
+  seedSessionDocument,
+  setDetourLabel,
+  type DirectionDocument,
+} from "@/features/routes/workspace/editing";
+import { persistDetourDraft } from "@/features/detours/detourDraft";
 import type { DetourEntity } from "@/features/routes/routesApi";
 
 const SPLIT: CoordinatePair = [122.5, 10.6];
@@ -61,20 +68,6 @@ const MERGE: CoordinatePair = [122.52, 10.62];
 const BASE: GeoLineString = {
   type: "LineString",
   coordinates: [SPLIT, [122.51, 10.61], MERGE],
-};
-
-const TARGET: DetourTarget = {
-  directionId: "dir-1",
-  directionLabel: "Outbound",
-  routeId: "route-1",
-  routeName: "Route 1",
-  basePolyline: BASE,
-  existingDetourCount: 2,
-  existingDetourLabels: [],
-  stops: [
-    { stop_id: "stop-1", name: "Stop 1", location: SPLIT },
-    { stop_id: "stop-2", name: "Stop 2", location: MERGE },
-  ],
 };
 
 const DETOUR = {
@@ -106,6 +99,26 @@ const DETOUR = {
   is_active: true,
 } as unknown as DetourEntity;
 
+function makeDocument(): DirectionDocument {
+  return {
+    id: "dir-1",
+    version: 3,
+    routeId: "route-1",
+    label: "Outbound",
+    meta: {
+      name: "Route 1",
+      shortName: "R1",
+      color: "#1B6DB2",
+      isActive: true,
+      fareConfigId: null,
+    },
+    polyline: { coordinates: BASE.coordinates },
+    stops: [],
+    detours: [detourFromWire(DETOUR)],
+    restrictions: [],
+  };
+}
+
 const wrapper = ({ children }: { children: ReactNode }) =>
   createElement(
     QueryClientProvider,
@@ -118,27 +131,27 @@ const wrapper = ({ children }: { children: ReactNode }) =>
   );
 
 function writeDraft() {
-  const snapshot = useDetourStore.getState().serializeDraft();
-  expect(snapshot).not.toBeNull();
-  if (snapshot) saveDetourDraftFor("user-1", "dir-1", "det-1", snapshot);
+  persistDetourDraft("user-1", "dir-1");
 }
 
 beforeEach(() => {
   localStorage.clear();
   usePlottingStore.setState({ directionId: "dir-1", routeId: "route-1" });
-  useDetourStore.getState().close();
+  resetSessionStore();
+  seedSessionDocument(makeDocument());
   mocks.update.mockClear();
 });
 
 afterEach(() => {
-  useDetourStore.getState().close();
+  closeDetourEditor();
+  resetSessionStore();
 });
 
 describe("detour save draft ownership (M-2)", () => {
   it("keeps a newer session's draft when an earlier save lands late", async () => {
-    useDetourStore.getState().openEdit(DETOUR, TARGET);
+    beginDetourEdit("det-1");
     act(() => {
-      useDetourStore.getState().setLabel("Detour 3 renamed");
+      setDetourLabel("Detour 3 renamed");
     });
     const { result } = renderHook(() => useDetourSave(), { wrapper });
 
@@ -148,32 +161,36 @@ describe("detour save draft ownership (M-2)", () => {
     // The operator reopens the same detour while the save is in flight. The
     // new session writes its own autosave to the same per-detour key.
     act(() => {
-      useDetourStore.getState().openEdit(DETOUR, TARGET);
+      closeDetourEditor();
+      beginDetourEdit("det-1");
     });
     act(() => {
-      useDetourStore.getState().setLabel("Detour 3 reopened");
+      setDetourLabel("Detour 3 reopened");
     });
-    const newerSession = useDetourStore.getState().draftSessionId;
     writeDraft();
     expect(loadDetourDraftFor("user-1", "dir-1", "det-1")).not.toBeNull();
 
     await act(async () => {
-      mocks.resolveUpdate({ direction_version: 5 });
+      mocks.resolveUpdate({
+        ...DETOUR,
+        label: "Detour 3 renamed",
+        direction_version: 5,
+      });
       await Promise.resolve();
     });
 
     await expect(saving).resolves.toMatchObject({ ok: true });
     expect(loadDetourDraftFor("user-1", "dir-1", "det-1")).not.toBeNull();
-    const after = useDetourStore.getState();
-    expect(after.open).toBe(true);
-    expect(after.editDetourId).toBe("det-1");
-    expect(after.draftSessionId).toBe(newerSession);
+    const after = detourEditor();
+    expect(after).not.toBeNull();
+    expect(after?.editDetourId).toEqual({ kind: "server", value: "det-1" });
+    expect(after?.label).toBe("Detour 3 reopened");
   });
 
   it("clears its own draft and closes when the save still owns the editor", async () => {
-    useDetourStore.getState().openEdit(DETOUR, TARGET);
+    beginDetourEdit("det-1");
     act(() => {
-      useDetourStore.getState().setLabel("Detour 3 renamed");
+      setDetourLabel("Detour 3 renamed");
     });
     writeDraft();
     const { result } = renderHook(() => useDetourSave(), { wrapper });
@@ -182,12 +199,27 @@ describe("detour save draft ownership (M-2)", () => {
     await vi.waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
 
     await act(async () => {
-      mocks.resolveUpdate({ direction_version: 5 });
+      mocks.resolveUpdate({
+        direction_version: 5,
+        detour_id: "det-1",
+        direction_id: "dir-1",
+        label: "Detour 3 renamed",
+        entry: { type: "Point", coordinates: SPLIT },
+        exit: { type: "Point", coordinates: MERGE },
+        detour_polyline: {
+          type: "LineString",
+          coordinates: [SPLIT, WAYPOINT, MERGE],
+        },
+        commuter_instruction: "Ride the bypass.",
+        driver_instruction: null,
+        detour_stops: [],
+        is_active: true,
+      });
       await Promise.resolve();
     });
 
     await expect(saving).resolves.toMatchObject({ ok: true });
     expect(loadDetourDraftFor("user-1", "dir-1", "det-1")).toBeNull();
-    expect(useDetourStore.getState().open).toBe(false);
+    expect(detourEditor()).toBeNull();
   });
 });

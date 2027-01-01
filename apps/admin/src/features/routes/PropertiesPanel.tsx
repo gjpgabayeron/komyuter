@@ -1,7 +1,11 @@
 import { Badge } from "@/components/ui/badge";
 import { Plate } from "@/components/shared/Plate";
 import { usePlottingStore } from "@/lib/plottingStore";
-import { useDetourStore } from "@/features/detours/detourStore";
+import {
+  openSession,
+  useDetourEditor,
+  useSessionStore,
+} from "@/features/routes/workspace/editing";
 import {
   useDetourEditing,
   useWorkspaceAccess,
@@ -18,6 +22,8 @@ import { useRouteQuery } from "./useRouteQueries";
  * keeps a "Route settings" headline so it does not repeat the route name in
  * the left plate; stops and alternatives use their own object name.
  */
+const NO_STOPS: NonNullable<ReturnType<typeof useDetourEditor>>["stops"] = [];
+
 export function PropertiesPanel() {
   const { readOnly } = useWorkspaceAccess();
   const detourEditing = useDetourEditing();
@@ -26,11 +32,14 @@ export function PropertiesPanel() {
   const selection = usePlottingStore((s) => s.selection);
   const routeMeta = usePlottingStore((s) => s.routeMeta);
   const stops = usePlottingStore((s) => s.stops);
-  const detourOpen = useDetourStore((s) => s.open);
-  const detourLabel = useDetourStore((s) => s.label);
-  const detourTarget = useDetourStore((s) => s.target);
-  const detourStops = useDetourStore((s) => s.detourStops);
-  const selectedDetourStopId = useDetourStore((s) => s.selectedDetourStopId);
+  const detour = useDetourEditor();
+  const detourOpen = detour !== null;
+  const detourLabel = detour?.label ?? "";
+  const detourStops = detour?.stops ?? NO_STOPS;
+  const selectedDetourStopId = detour?.selectedStopId ?? null;
+  const document = useSessionStore(
+    (s) => openSession(s.session)?.working ?? null,
+  );
   const routeQuery = useRouteQuery(routeId);
   const route = routeQuery.data;
 
@@ -40,10 +49,18 @@ export function PropertiesPanel() {
         ? (stops.find((stop) => stop.id === selection.stopId) ?? null)
         : null;
     const activeDetourStop = selectedDetourStopId
-      ? (detourStops.find((stop) => stop.id === selectedDetourStopId) ?? null)
+      ? (detourStops.find(
+          (stop) =>
+            stop.id.kind === selectedDetourStopId.kind &&
+            stop.id.value === selectedDetourStopId.value,
+        ) ?? null)
       : null;
     const detourStopIndex = activeDetourStop
-      ? detourStops.findIndex((stop) => stop.id === activeDetourStop.id) + 1
+      ? detourStops.findIndex(
+          (stop) =>
+            stop.id.kind === activeDetourStop.id.kind &&
+            stop.id.value === activeDetourStop.id.value,
+        ) + 1
       : 0;
 
     let title = "Route settings";
@@ -66,8 +83,8 @@ export function PropertiesPanel() {
       status = null;
     } else if (detourOpen) {
       title = detourLabel.trim() || "Untitled alternative";
-      context = detourTarget
-        ? `${detourTarget.routeName} · ${detourTarget.directionLabel}`
+      context = document
+        ? `${document.meta.name} · ${document.label}`
         : "Alternative route";
       status = null;
     }

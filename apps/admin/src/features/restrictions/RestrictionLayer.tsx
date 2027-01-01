@@ -10,7 +10,7 @@ import {
   useDirectionsQuery,
   useRestrictionsQuery,
 } from "@/features/routes/useRouteQueries";
-import { useDetourStore } from "@/features/detours/detourStore";
+import { useDetourEditor } from "@/features/routes/workspace/editing";
 import {
   RESTRICTION_KIND_TEXT,
   restrictionColorFor,
@@ -66,8 +66,9 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
   const mode = editor.mode;
   const editing = editor.editing;
   const detourId = editor.detourId;
-  const detourOpen = useDetourStore((s) => s.open);
-  const editDetourId = useDetourStore((s) => s.editDetourId);
+  const detourView = useDetourEditor();
+  const detourOpen = detourView !== null;
+  const editDetourId = detourView?.editDetourId?.value ?? null;
   const scopeDetourId = detourOpen ? (editDetourId ?? detourId) : null;
 
   const { data: directions } = useDirectionsQuery(routeId);

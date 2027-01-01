@@ -28,7 +28,8 @@ export function previewOwnedBy(
 /**
  * A read-only preview of a saved alternative, opened by clicking its line or
  * stop marker while the main route is focused. It deliberately does NOT open
- * the editor: the popup carries the CTA that does that.
+ * the editor: the popup carries the CTA that does that. View state only — it
+ * never touches the editing session.
  */
 export const useDetourPreviewStore = create<DetourPreviewState>((set) => ({
   preview: null,
@@ -38,3 +39,14 @@ export const useDetourPreviewStore = create<DetourPreviewState>((set) => ({
     }),
   hide: () => set({ preview: null }),
 }));
+
+export function showDetourPreview(
+  detour: DetourEntity,
+  at: readonly [number, number],
+): void {
+  useDetourPreviewStore.getState().show(detour, at);
+}
+
+export function hideDetourPreview(): void {
+  useDetourPreviewStore.getState().hide();
+}

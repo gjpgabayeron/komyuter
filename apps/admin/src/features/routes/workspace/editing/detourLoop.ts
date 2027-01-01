@@ -1,6 +1,10 @@
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
 import { snapPreview } from "@/features/routes/routesApi";
-import { dispatchSession, sessionState } from "./sessionStore";
+import {
+  dispatchSession,
+  sessionState,
+  setSessionEffectRunner,
+} from "./sessionStore";
 import { sessionEpoch } from "./session/effects";
 import type { SessionEffect } from "./session/types";
 
@@ -69,3 +73,9 @@ export function runBuildDetourLoop(
   });
   return task;
 }
+
+// The session store hands every reducer effect to this runner, so undo, redo,
+// cancel and every command rebuild a pending loop through the same path.
+setSessionEffectRunner((effect, epoch) => {
+  if (effect.type === "buildDetourLoop") void runBuildDetourLoop(effect, epoch);
+});

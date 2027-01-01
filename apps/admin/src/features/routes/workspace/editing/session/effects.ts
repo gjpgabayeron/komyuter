@@ -36,7 +36,8 @@ export function acceptsResult(
   return result.epoch === currentEpoch;
 }
 
-/** The draft payload: the working copy, its base identity and selection. */
+/** The draft payload: the working copy, its base identity, selection and the
+ *  open preview (an in-flight detour or restriction draft). */
 export function serializeSession(session: EditingSession): SerializedSession {
   return {
     documentId: session.documentId,
@@ -44,5 +45,6 @@ export function serializeSession(session: EditingSession): SerializedSession {
     baseFingerprint: session.base.fingerprint,
     working: session.working,
     selection: session.selection,
+    preview: session.preview,
   };
 }

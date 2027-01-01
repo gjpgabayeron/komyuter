@@ -1,5 +1,8 @@
-import { useDetourStore } from "@/features/detours/detourStore";
-import { restrictionEditor } from "@/features/routes/workspace/editing";
+import {
+  detourEditor,
+  detourUi,
+  restrictionEditor,
+} from "@/features/routes/workspace/editing";
 import { usePlottingStore } from "@/lib/plottingStore";
 
 /**
@@ -29,7 +32,8 @@ export interface SessionSnapshot {
 
 export function readSessionSnapshot(): SessionSnapshot {
   const plotting = usePlottingStore.getState();
-  const detour = useDetourStore.getState();
+  const detour = detourEditor();
+  const detourState = detourUi();
   const restriction = restrictionEditor();
   return {
     routeId: plotting.routeId,
@@ -39,10 +43,10 @@ export function readSessionSnapshot(): SessionSnapshot {
     draftDirty: plotting.draftDirty,
     stopSelected: plotting.selection.type === "stop",
     searchActive: plotting.searchActive,
-    detourOpen: detour.open,
-    detourEditId: detour.editDetourId,
-    detourSaving: detour.saving,
-    detourTouched: detour.open && detour.touched,
+    detourOpen: detour !== null,
+    detourEditId: detour?.editDetourId?.value ?? null,
+    detourSaving: detourState.saving,
+    detourTouched: detour !== null && detour.dirty,
     restrictionEditing: restriction.editing,
     restrictionMode: restriction.mode,
     restrictionDetourId: restriction.detourId,

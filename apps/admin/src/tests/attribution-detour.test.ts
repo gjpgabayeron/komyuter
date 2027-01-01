@@ -1,19 +1,25 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GeoLineString } from "@komyuter/shared";
 import type { DetourEntity } from "@/features/routes/routesApi";
 import {
-  createDetourStore,
-  type DetourTarget,
-  type LoopSnapper,
-} from "@/features/detours/detourStore";
+  beginDetourNew,
+  detourEditor,
+  detourFromWire,
+  detourMapClick,
+  resetSessionStore,
+  setLoopSnapper,
+  whenDetourLoopsSettled,
+} from "@/features/routes/workspace/editing";
+import { identitySnap, seed } from "./support/detourSession";
 
 /**
- * Attribution on detours (ADR-0025, ticket #46). The Detour surface reads the
- * saved `editBaseline`, and the Detour Stop surface reads the draft stop; both
- * must carry the server's `{ userId, name } | null` so the panel and the stop
- * editor can render a name (or "Not recorded" for a row that predates the
- * columns). The pure seam here is the store's mapping of a saved detour into
- * its editable draft — it must not drop what the server returned.
+ * Attribution on detours (ADR-0025, ticket #46). The document model carries no
+ * attribution (it is not part of what an administrator edits); the panels read
+ * the saved detour row from the detours query — looked up by the draft's edit
+ * id — and render the server's `{ userId, name } | null` from it. The pure
+ * seam here is `detourFromWire`: it must map the saved row to a document
+ * detour that keeps the identity the panel joins on, and a newly added draft
+ * stop must carry no attribution at all.
  */
 
 const BASE: GeoLineString = {
@@ -24,24 +30,6 @@ const BASE: GeoLineString = {
     [122.52, 10.62],
   ],
 };
-
-const TARGET: DetourTarget = {
-  directionId: "dir-1",
-  directionLabel: "Outbound",
-  routeId: "route-1",
-  routeName: "Route 1",
-  basePolyline: BASE,
-  existingDetourCount: 1,
-  stops: [
-    { stop_id: "stop-1", name: "Terminal", location: [122.5, 10.6] },
-    { stop_id: "stop-2", name: "Bridge", location: [122.52, 10.62] },
-  ],
-};
-
-const echoSnap = (async (coordinates: [number, number][]) => ({
-  type: "LineString" as const,
-  coordinates,
-})) as unknown as LoopSnapper;
 
 const CREATOR = { userId: "user-owner", name: "Ada Reyes" };
 const LAST_WRITER = { userId: "user-plotter", name: "Ben Cruz" };
@@ -100,22 +88,38 @@ function savedDetour(): DetourEntity {
   };
 }
 
-describe("detour store — attribution carry-through (ticket #46)", () => {
-  it("keeps the saved detour's creator and last writer on the edit baseline", () => {
-    const store = createDetourStore(echoSnap);
-    store.getState().openEdit(savedDetour(), TARGET);
+beforeEach(() => {
+  setLoopSnapper(identitySnap);
+  seed();
+});
 
-    const baseline = store.getState().editBaseline;
-    expect(baseline?.created_by).toEqual(CREATOR);
-    expect(baseline?.updated_by).toEqual(LAST_WRITER);
+afterEach(() => {
+  setLoopSnapper(null);
+  resetSessionStore();
+});
+
+describe("detour attribution (ticket #46)", () => {
+  it("maps the saved row to a document detour the panel can join on", () => {
+    const saved = savedDetour();
+    const detour = detourFromWire(saved);
+    expect(detour.id).toEqual({ kind: "server", value: "detour-1" });
+    expect(detour.stops.map((stop) => stop.id.value)).toEqual([
+      "dstop-1",
+      "dstop-2",
+    ]);
+    // The panels look the saved row up by that id and read the attribution
+    // from the row itself (ADR-0025).
+    const row = [saved].find(
+      (candidate) => candidate.detour_id === detour.id.value,
+    );
+    expect(row?.created_by).toEqual(CREATOR);
+    expect(row?.updated_by).toEqual(LAST_WRITER);
   });
 
-  it("carries each saved detour stop's attribution into its editable draft", () => {
-    const store = createDetourStore(echoSnap);
-    store.getState().openEdit(savedDetour(), TARGET);
-
-    const [first, second] = store.getState().detourStops;
-    // The stop the server attributed keeps it.
+  it("keeps each saved detour stop's attribution on its row, null when unrecorded", () => {
+    const saved = savedDetour();
+    detourFromWire(saved);
+    const [first, second] = saved.detour_stops;
     expect(first.created_by).toEqual(CREATOR);
     expect(first.updated_by).toEqual(LAST_WRITER);
     // The stop written before the columns existed reads null, not an invented actor.
@@ -123,17 +127,17 @@ describe("detour store — attribution carry-through (ticket #46)", () => {
     expect(second.updated_by).toBeNull();
   });
 
-  it("leaves a newly added draft detour stop unattributed", () => {
-    const store = createDetourStore(echoSnap);
-    store.getState().openNew(TARGET);
-    // split → merge → waypoint (the branching-node flow).
-    store.getState().handleMapClick([122.5, 10.6]);
-    store.getState().handleMapClick([122.52, 10.62]);
-    store.getState().handleMapClick([122.505, 10.605]);
-
-    const [added] = store.getState().detourStops;
-    // The server has not observed a write for this stop yet.
-    expect(added.created_by ?? null).toBeNull();
-    expect(added.updated_by ?? null).toBeNull();
+  it("leaves a newly added draft detour stop unattributed", async () => {
+    beginDetourNew();
+    detourMapClick([120.99, 14.61]);
+    detourMapClick([121.0, 14.62]);
+    detourMapClick([120.995, 14.65]);
+    await whenDetourLoopsSettled();
+    const [added] = detourEditor()?.stops ?? [];
+    expect(added).toBeDefined();
+    // The document stop has no attribution fields: the server has not
+    // observed a write for it yet.
+    expect("created_by" in added).toBe(false);
+    expect("updated_by" in added).toBe(false);
   });
 });

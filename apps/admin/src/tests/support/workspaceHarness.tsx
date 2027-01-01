@@ -11,11 +11,12 @@ import {
   useParams,
 } from "react-router-dom";
 import { vi } from "vitest";
-import { useDetourStore } from "@/features/detours/detourStore";
 import {
+  resetDetourUi,
   resetRestrictionEditor,
   resetSessionStore,
 } from "@/features/routes/workspace/editing";
+import { useDetourPreviewStore } from "@/features/detours/detourPreview";
 import { usePlottingStore } from "@/lib/plottingStore";
 import {
   RouteWorkspaceProvider,
@@ -180,7 +181,8 @@ export function workspaceMocks() {
 export function resetWorkspaceHarness(): void {
   usePlottingStore.getState().reset();
   usePlottingStore.setState({ conflictPreview: null });
-  useDetourStore.setState({ open: false });
+  resetDetourUi(false);
+  useDetourPreviewStore.getState().hide();
   resetRestrictionEditor();
   resetSessionStore();
   mocks.routeQuery.data = null;

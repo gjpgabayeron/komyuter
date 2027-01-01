@@ -15,7 +15,8 @@ import { NarrowWindowGate } from "@/features/routes/NarrowWindowGate";
 import { PlotActionBar } from "@/features/routes/PlotActionBar";
 import { ReadOnlyPlate } from "@/features/routes/ReadOnlyPlate";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
-import { useDetourStore } from "@/features/detours/detourStore";
+import { useDetourDraftPersistence } from "@/features/detours/useDetourDraftPersistence";
+import { useDetourEditor } from "@/features/routes/workspace/editing";
 import { RestrictionLayer } from "@/features/restrictions/RestrictionLayer";
 import {
   requestEnterRestriction,
@@ -116,8 +117,9 @@ function RouteWorkspaceInner() {
   // and gets a status plate where the plotting tools would be (ticket #47).
   const access = useWorkspaceAccess();
 
-  const detourOpen = useDetourStore((s) => s.open);
-  const editDetourId = useDetourStore((s) => s.editDetourId);
+  const detour = useDetourEditor();
+  const detourOpen = detour !== null;
+  const editDetourId = detour?.editDetourId?.value ?? null;
   const restrictionEditorState = useRestrictionEditor();
   const restrictionEditing = restrictionEditorState.editing;
   const session = useEditingSession();
@@ -125,6 +127,7 @@ function RouteWorkspaceInner() {
   const directionId = usePlottingStore((s) => s.directionId);
 
   useRestrictionDraftPersistence(routeId, directionId);
+  useDetourDraftPersistence();
 
   // Restriction editing follows the focused path. Switching alternatives or
   // returning to Main must re-scope the editor instead of leaving markers and

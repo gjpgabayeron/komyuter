@@ -1,21 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { DETOUR_PARITY_FIXTURES, PATH_PARITY_FIXTURES } from "@komyuter/shared";
-import type { CoordinatePair, ProjectedPoint } from "@komyuter/shared";
+import type { CoordinatePair } from "@komyuter/shared";
 import {
-  createDetourStore,
   detourLoopKeys,
-  type DetourLoopState,
-  type DetourStopDraft,
-  type DetourTarget,
-} from "@/features/detours/detourStore";
+  localId,
+  validateDetourDraft,
+  type DetourAnchor,
+  type DetourDraft,
+  type DetourStop,
+} from "@/features/routes/workspace/editing";
 import { validateDirectionSave } from "@/features/routes/workspace/saveCycle/rules";
 import type { DraftStop } from "@/lib/plottingStore";
 
-const projected = (coordinate: CoordinatePair): ProjectedPoint => ({
+const anchor = (coordinate: CoordinatePair): DetourAnchor => ({
   coordinate,
   index: 0,
   fraction: 0,
-  distanceMeters: 0,
 });
 
 const pathRefusalCode = (issueCode: string | null): string | null => {
@@ -59,58 +59,47 @@ describe("shared geometry parity — admin save preflight", () => {
   it.each(DETOUR_PARITY_FIXTURES)(
     "detour fixture: $name",
     ({ basePolyline, loop, entry, exit, expectedIssueCode }) => {
-      const entryPoint = projected(entry);
-      const exitPoint = projected(exit);
-      const detourStops: DetourStopDraft[] = [
+      const entryAnchor = anchor(entry);
+      const exitAnchor = anchor(exit);
+      const stops: DetourStop[] = [
         {
-          id: "detour-stop-1",
+          id: localId("detour-stop-1"),
           name: "Detour stop",
           location: loop.coordinates[1] ?? loop.coordinates[0] ?? entry,
           type: "waiting_area",
-          is_guaranteed_service: false,
-          landmark_hint: null,
+          isGuaranteedService: false,
+          landmarkHint: null,
           notes: null,
         },
       ];
-      const loopState: DetourLoopState = {
-        status: "ready",
-        ...detourLoopKeys(entryPoint, exitPoint, detourStops),
-        loop,
-      };
-      const target: DetourTarget = {
-        directionId: "dir-1",
-        directionLabel: "Fixture direction",
-        routeId: "route-1",
-        routeName: "Fixture route",
-        basePolyline,
-        existingDetourCount: 0,
-        existingDetourLabels: [],
-        stops: [
-          { stop_id: "stop-a", name: "Start", location: entry },
-          { stop_id: "stop-b", name: "End", location: exit },
-        ],
-      };
-      const store = createDetourStore(async (coordinates) => ({
-        type: "LineString" as const,
-        coordinates,
-      }));
-      store.getState().openNew(target);
-      store.setState({
-        open: true,
+      const draft: DetourDraft = {
+        id: localId("detour-draft"),
+        editId: null,
+        baseline: null,
+        startIndex: 0,
         mode: "waypoint",
-        target,
-        entry: entryPoint,
-        exit: exitPoint,
-        detourStops,
-        loopState,
-        loop,
+        entry: entryAnchor,
+        exit: exitAnchor,
+        stops,
+        loopState: {
+          status: "ready",
+          ...detourLoopKeys(entryAnchor, exitAnchor, stops),
+          loop: { coordinates: loop.coordinates },
+          warning: null,
+        },
         label: "Fixture detour",
         commuterInstruction: "Take the detour",
         driverInstruction: "",
         isActive: true,
-        touched: true,
+        additionalDistanceMeters: 0,
+        refusal: null,
+        composeError: null,
+        selectedStopId: null,
+      };
+      const result = validateDetourDraft(draft, {
+        basePolyline: { coordinates: basePolyline.coordinates },
+        existingLabels: [],
       });
-      const result = store.getState().validateSave();
       expect(result.ok).toBe(expectedIssueCode === null);
     },
   );

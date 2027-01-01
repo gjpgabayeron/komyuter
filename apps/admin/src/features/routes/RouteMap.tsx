@@ -32,16 +32,22 @@ import {
   SHAPE_CLASS,
   SIGNBOARD_BLUE,
 } from "./map/constants";
-import { useDetourStore } from "@/features/detours/detourStore";
 import { splitBaseForDetour } from "@/features/detours/detourSplit";
 import {
   previewOwnedBy,
   useDetourPreviewStore,
-} from "@/features/detours/detourPreviewStore";
+} from "@/features/detours/detourPreview";
 import {
+  detourEditor,
+  detourMapClick,
+  moveDetourAnchor,
+  moveDetourStop,
   pickRestrictionVertex,
   restrictionEditor,
+  selectDetourStop,
+  useDetourEditor,
   useRestrictionEditor,
+  type DetourStop,
 } from "@/features/routes/workspace/editing";
 import {
   activeEditor,
@@ -57,10 +63,10 @@ import {
 import {
   useDirectionsQuery,
   useDetoursQuery,
-  useDirectionStopsQuery,
 } from "@/features/routes/useRouteQueries";
-import { buildDetourTarget } from "@/features/detours/target";
 import { pinSizeForZoom } from "./poiScope";
+
+const NO_DETOUR_STOPS: readonly DetourStop[] = [];
 
 interface Viewport {
   longitude: number;
@@ -126,12 +132,14 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
   const pickedPx = pinSizeForZoom(mapViewport?.zoom) + 6;
   // Detour stops are first-class stops while the detour editor is open: the
   // same marker plates as base stops, draggable, clickable → property panel.
-  const detourOpen = useDetourStore((s) => s.open);
+  // The open detour transaction lives in the editing session (Phase 3).
+  const detour = useDetourEditor();
+  const detourOpen = detour !== null;
   const restrictionEditing = useRestrictionEditor().editing;
-  const detourStops = useDetourStore((s) => s.detourStops);
-  const selectedDetourStopId = useDetourStore((s) => s.selectedDetourStopId);
-  const detourEntry = useDetourStore((s) => s.entry);
-  const detourExit = useDetourStore((s) => s.exit);
+  const detourStops = detour?.stops ?? NO_DETOUR_STOPS;
+  const selectedDetourStopId = detour?.selectedStopId ?? null;
+  const detourEntry = detour?.entry ?? null;
+  const detourExit = detour?.exit ?? null;
   const detourPreview = useDetourPreviewStore((s) => s.preview);
   const hideDetourPreview = useDetourPreviewStore((s) => s.hide);
   const detourSplit = useMemo(() => {
@@ -139,12 +147,10 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
     return splitBaseForDetour(polyline, detourEntry, detourExit);
   }, [detourOpen, detourEntry, detourExit, polyline]);
   const openDirectionId = usePlottingStore((s) => s.directionId);
-  const routeMeta = usePlottingStore((s) => s.routeMeta);
   // W2: a save in flight freezes every map mutation (click, drag, placement).
   const saving = usePlottingStore((s) => s.saving);
   const { data: savedDetours } = useDetoursQuery(openDirectionId);
   const { data: directions } = useDirectionsQuery(routeId);
-  const { data: directionStops } = useDirectionStopsQuery(openDirectionId);
   const openDirection =
     directions?.find((d) => d.direction_id === openDirectionId) ?? null;
 
@@ -169,12 +175,15 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
       case "pickRestrictionVertex": {
         if (!openDirection) return;
         const restriction = restrictionEditor();
-        const detourState = useDetourStore.getState();
+        const openDetour = detourEditor();
         const liveLoop =
-          detourState.open &&
-          detourState.editDetourId === restriction.detourId &&
-          detourState.loop
-            ? detourState.loop
+          openDetour &&
+          openDetour.editDetourId?.value === restriction.detourId &&
+          openDetour.loop
+            ? {
+                type: "LineString" as const,
+                coordinates: [...openDetour.loop.coordinates],
+              }
             : null;
         const rangeLine =
           route.target === "base"
@@ -194,9 +203,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
       case "detourClick":
         // While the detour editor is open the map taps belong to it
         // (entry/exit/waypoint placement).
-        useDetourStore
-          .getState()
-          .handleMapClick([event.lngLat.lng, event.lngLat.lat]);
+        detourMapClick([event.lngLat.lng, event.lngLat.lat]);
         return;
       case "clearSelection":
         // Select tool: tapping empty map clears the selection. A stray map tap
@@ -221,7 +228,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
     // A base stop selected from the merged detour list opens the base stop
     // editor while the detour draft stays live. Clear the detour-stop
     // selection so the rail has one clear subject.
-    useDetourStore.getState().selectDetourStop(null);
+    selectDetourStop(null);
     setSelection(selectStop(stopId));
   };
 
@@ -391,22 +398,8 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    if (!openDirection) return;
                     hideDetourPreview();
-                    openDetourEdit(
-                      detourPreview.detour,
-                      buildDetourTarget(
-                        openDirection,
-                        routeMeta?.name ?? "Route",
-                        savedDetours?.length ?? 0,
-                        (directionStops ?? []).map((s) => ({
-                          stop_id: s.stop_id,
-                          name: s.name,
-                          location: s.location.coordinates,
-                        })),
-                        (savedDetours ?? []).map((d) => d.label),
-                      ),
-                    );
+                    openDetourEdit(detourPreview.detour.detour_id);
                   }}
                   className="bg-primary text-primary-foreground hover:bg-primary/90 flex w-full items-center justify-center gap-1 rounded-sm px-2 py-1.5 text-xs font-semibold"
                 >
@@ -532,9 +525,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
               latitude={detourEntry.coordinate[1]}
               draggable={true}
               onDragEnd={(event: { lngLat: { lng: number; lat: number } }) =>
-                useDetourStore
-                  .getState()
-                  .moveEntry([event.lngLat.lng, event.lngLat.lat])
+                moveDetourAnchor("entry", [event.lngLat.lng, event.lngLat.lat])
               }
             >
               <div className="relative flex flex-col items-center">
@@ -557,9 +548,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
               latitude={detourExit.coordinate[1]}
               draggable={true}
               onDragEnd={(event: { lngLat: { lng: number; lat: number } }) =>
-                useDetourStore
-                  .getState()
-                  .moveExit([event.lngLat.lng, event.lngLat.lat])
+                moveDetourAnchor("exit", [event.lngLat.lng, event.lngLat.lat])
               }
             >
               <div className="relative flex flex-col items-center">
@@ -582,21 +571,19 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
         {detourOpen &&
           layers.detourStops &&
           detourStops.map((stop, index) => {
-            const selected = selectedDetourStopId === stop.id;
+            const selected =
+              selectedDetourStopId !== null &&
+              selectedDetourStopId.kind === stop.id.kind &&
+              selectedDetourStopId.value === stop.id.value;
             const shape = getStopShape(stop.type);
             return (
               <Marker
-                key={stop.id}
+                key={stop.id.value}
                 longitude={stop.location[0]}
                 latitude={stop.location[1]}
                 draggable={true}
                 onDragEnd={(event: { lngLat: { lng: number; lat: number } }) =>
-                  useDetourStore
-                    .getState()
-                    .moveDetourStop(stop.id, [
-                      event.lngLat.lng,
-                      event.lngLat.lat,
-                    ])
+                  moveDetourStop(stop.id, [event.lngLat.lng, event.lngLat.lat])
                 }
               >
                 <div className="relative flex flex-col items-center">
@@ -606,7 +593,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
                     onClick={(event) => {
                       event.stopPropagation();
                       setSelection(clearSelection);
-                      useDetourStore.getState().selectDetourStop(stop.id);
+                      selectDetourStop(stop.id);
                     }}
                     style={{
                       backgroundColor: "#ffffff",

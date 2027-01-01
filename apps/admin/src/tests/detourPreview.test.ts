@@ -3,7 +3,7 @@ import {
   previewOwnedBy,
   useDetourPreviewStore,
   type DetourPreview,
-} from "@/features/detours/detourPreviewStore";
+} from "@/features/detours/detourPreview";
 import type { DetourEntity } from "@/features/routes/routesApi";
 
 const POINT = {

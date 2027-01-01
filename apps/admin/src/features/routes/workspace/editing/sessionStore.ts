@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { documentFingerprint } from "./document/fingerprint";
 import type { DirectionDocument } from "./document/types";
 import { reduce } from "./session/reduce";
+import { sessionEpoch } from "./session/effects";
 import { isDirty } from "./session/selectors";
 import type {
   SessionEffect,
@@ -22,12 +23,29 @@ interface SessionStoreState {
   dispatch: (intent: SessionIntent) => readonly SessionEffect[];
 }
 
+/** The runner for the reducer's data effects (ADR-0039 §5). It is injected by
+ *  `detourLoop.ts` so the store does not import the network layer directly. */
+export type SessionEffectRunner = (
+  effect: SessionEffect,
+  epoch: number,
+) => void;
+
+let effectRunner: SessionEffectRunner | null = null;
+
+export function setSessionEffectRunner(next: SessionEffectRunner | null): void {
+  effectRunner = next;
+}
+
 export const useSessionStore = create<SessionStoreState>((set, get) => ({
   session: { status: "closed", epoch: 0 },
   dispatch: (intent) => {
     const current = get().session;
     const result = reduce(current, intent);
     if (result.state !== current) set({ session: result.state });
+    if (effectRunner) {
+      const epoch = sessionEpoch(result.state);
+      for (const effect of result.effects) effectRunner(effect, epoch);
+    }
     return result.effects;
   },
 }));

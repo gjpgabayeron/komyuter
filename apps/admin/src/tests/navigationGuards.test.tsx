@@ -7,7 +7,12 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { useDetourStore } from "@/features/detours/detourStore";
+import {
+  beginDetourNew,
+  detourEditor,
+  documentFromRouteDetail,
+  seedSessionDocument,
+} from "@/features/routes/workspace/editing";
 import { loadDraft } from "@/lib/draft";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { getWorkspaceBridge } from "@/lib/workspaceBridge";
@@ -133,10 +138,18 @@ describe("Navigation guards (WP8)", () => {
 
   it("closes the detour editor when the route changes (D5)", async () => {
     renderWorkspaceHarness({ path: PATH_A });
-    act(() => useDetourStore.setState({ open: true }));
+    act(() => {
+      const document = documentFromRouteDetail(
+        routeDetailFixture(),
+        DIRECTION_A,
+      );
+      if (document) seedSessionDocument(document);
+      beginDetourNew();
+    });
+    expect(detourEditor()).not.toBeNull();
 
     act(() => usePlottingStore.getState().openRoute(ROUTE_B));
 
-    await waitFor(() => expect(useDetourStore.getState().open).toBe(false));
+    await waitFor(() => expect(detourEditor()).toBeNull());
   });
 });

@@ -1,11 +1,27 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GeoLineString } from "@komyuter/shared";
-import type { DetourEntity } from "@/features/routes/routesApi";
 import {
-  createDetourStore,
-  type DetourTarget,
-  type LoopSnapper,
-} from "@/features/detours/detourStore";
+  beginDetourEdit,
+  beginDetourNew,
+  closeDetourEditor,
+  detourDraft,
+  detourEditor,
+  detourMapClick,
+  openSession,
+  resetSessionStore,
+  seedSessionDocument,
+  serializeSession,
+  sessionState,
+  setDetourCommuterInstruction,
+  setDetourLabel,
+  setLoopSnapper,
+  validateDetourDraft,
+  whenDetourLoopsSettled,
+  type DirectionDocument,
+  type Detour,
+  serverId,
+} from "@/features/routes/workspace/editing";
+import { restoreDetourSessionDraft } from "@/features/detours/detourDraft";
 
 const BASE: GeoLineString = {
   type: "LineString",
@@ -16,33 +32,9 @@ const BASE: GeoLineString = {
   ],
 };
 
-const STOPS = [
-  {
-    stop_id: "stop-1",
-    name: "Terminal",
-    location: [122.5, 10.6] as [number, number],
-  },
-  {
-    stop_id: "stop-2",
-    name: "Market",
-    location: [122.51, 10.61] as [number, number],
-  },
-  {
-    stop_id: "stop-3",
-    name: "Bridge",
-    location: [122.52, 10.62] as [number, number],
-  },
-];
-
-const TARGET: DetourTarget = {
-  directionId: "dir-1",
-  directionLabel: "Outbound",
-  routeId: "route-1",
-  routeName: "Route 1",
-  basePolyline: BASE,
-  existingDetourCount: 0,
-  stops: STOPS,
-};
+const SPLIT = [122.5, 10.6] as [number, number];
+const MERGE = [122.52, 10.62] as [number, number];
+const WAYPOINT = [122.505, 10.605] as [number, number];
 
 /** Snake path — lengthens each leg slightly vs the base line. */
 const extendedSnap = vi.fn(
@@ -54,51 +46,120 @@ const extendedSnap = vi.fn(
         : [[pair[0] - 0.0009, pair[1] + 0.0009], pair],
     ),
   }),
-) as unknown as LoopSnapper;
+);
 
 const echoSnap = vi.fn(
   async (coordinates: [number, number][]): Promise<GeoLineString> => ({
     type: "LineString",
     coordinates,
   }),
-) as unknown as LoopSnapper;
+);
 
-const SPLIT = [122.5, 10.6] as [number, number];
-const MERGE = [122.52, 10.62] as [number, number];
-const WAYPOINT = [122.505, 10.605] as [number, number];
+function savedDetour(): Detour {
+  return {
+    id: serverId("det-1"),
+    label: "Detour 1",
+    entry: [122.5, 10.6],
+    exit: [122.52, 10.62],
+    polyline: {
+      coordinates: [
+        [122.5, 10.6],
+        [122.505, 10.605],
+        [122.52, 10.62],
+      ],
+    },
+    stops: [
+      {
+        id: serverId("dstp-1"),
+        name: "Market detour stop",
+        location: [122.505, 10.605],
+        type: "waiting_area",
+        isGuaranteedService: false,
+        landmarkHint: null,
+        notes: null,
+      },
+    ],
+    commuterInstruction: "Take the diversion.",
+    driverInstruction: null,
+    isActive: true,
+  };
+}
 
-/** Looks the store and composes split → merge → one waypoint. */
-async function placedStore(snap: LoopSnapper = echoSnap, count = 0) {
-  const store = createDetourStore(snap);
-  store.getState().openNew({ ...TARGET, existingDetourCount: count });
-  const get = () => store.getState();
-  get().handleMapClick(SPLIT);
-  get().handleMapClick(MERGE);
-  get().handleMapClick(WAYPOINT);
-  await vi.waitFor(() => expect(get().loop).not.toBeNull());
-  return store;
+function makeDocument(detours: readonly Detour[]): DirectionDocument {
+  return {
+    id: "dir-1",
+    version: 1,
+    routeId: "route-1",
+    label: "Outbound",
+    meta: {
+      name: "Route 1",
+      shortName: "R1",
+      color: "#1B6DB2",
+      isActive: true,
+      fareConfigId: null,
+    },
+    polyline: { coordinates: BASE.coordinates },
+    stops: [],
+    detours,
+    restrictions: [],
+  };
+}
+
+function seed(detours: readonly Detour[] = []): void {
+  resetSessionStore();
+  seedSessionDocument(makeDocument(detours));
+}
+
+const options = () => {
+  const session = openSession(sessionState());
+  return {
+    basePolyline: session?.working.polyline ?? { coordinates: [] },
+    existingLabels: session?.working.detours.map((d) => d.label) ?? [],
+  };
+};
+
+beforeEach(() => {
+  setLoopSnapper(echoSnap);
+  seed();
+});
+
+afterEach(() => {
+  setLoopSnapper(null);
+  resetSessionStore();
+});
+
+/** Composes split → merge → one waypoint through the session commands. */
+async function placed(count = 0) {
+  const detours = Array.from({ length: count }, (_, index) => ({
+    ...savedDetour(),
+    id: serverId(`seed-${index}`),
+    label: `Seed ${index + 1}`,
+  }));
+  seed(detours);
+  beginDetourNew();
+  detourMapClick(SPLIT);
+  detourMapClick(MERGE);
+  detourMapClick(WAYPOINT);
+  await whenDetourLoopsSettled();
+  return detourEditor();
 }
 
 describe("detour describe — labels (US2, FR-008)", () => {
   it("auto-generates labels in creation order", async () => {
-    const store = await placedStore(echoSnap, 0);
-    expect(store.getState().label).toBe("Detour 1");
-    const second = await placedStore(echoSnap, 4);
-    expect(second.getState().label).toBe("Detour 5");
+    expect((await placed(0))?.label).toBe("Detour 1");
+    expect((await placed(4))?.label).toBe("Detour 5");
   });
 
   it("blocks saves with a message that names the missing field", async () => {
-    const store = await placedStore();
-    const get = () => store.getState();
-
-    get().setLabel("");
-    let result = get().validateSave();
+    await placed();
+    setDetourLabel("");
+    let result = validateDetourDraft(detourDraft(), options());
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toContain("label");
 
-    get().setLabel("Detour 1");
-    get().setCommuterInstruction("");
-    result = get().validateSave();
+    setDetourLabel("Detour 1");
+    setDetourCommuterInstruction("");
+    result = validateDetourDraft(detourDraft(), options());
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toContain("instruction");
   });
@@ -106,82 +167,46 @@ describe("detour describe — labels (US2, FR-008)", () => {
 
 describe("detour describe — additional distance (FR-011)", () => {
   it("is the loop length minus the replaced arc, recomputed as waypoints grow", async () => {
-    const store = createDetourStore(extendedSnap);
-    store.getState().openNew(TARGET);
-    const get = () => store.getState();
-    get().handleMapClick(SPLIT);
-    get().handleMapClick(MERGE);
-    get().handleMapClick(WAYPOINT);
+    setLoopSnapper(extendedSnap);
+    seed();
+    beginDetourNew();
+    detourMapClick(SPLIT);
+    detourMapClick(MERGE);
+    detourMapClick(WAYPOINT);
     await vi.waitFor(() =>
-      expect(get().additionalDistanceMeters).not.toBeNull(),
+      expect(detourEditor()?.additionalDistanceMeters).not.toBeNull(),
     );
-    const first = get().additionalDistanceMeters as number;
+    const first = detourEditor()?.additionalDistanceMeters as number;
     expect(first).toBeGreaterThan(0);
 
     // A farther waypoint lengthens the road-followed loop → extra grows.
-    get().handleMapClick([122.515, 10.62]);
+    detourMapClick([122.515, 10.62]);
     await vi.waitFor(() => {
-      expect((get().additionalDistanceMeters as number) > first).toBe(true);
+      expect((detourEditor()?.additionalDistanceMeters as number) > first).toBe(
+        true,
+      );
     });
   });
 });
 
 describe("detour edit — prefilled composition (US3, FR-013)", () => {
-  const detour: DetourEntity = {
-    detour_id: "det-1",
-    direction_id: "dir-1",
-    label: "Detour 1",
-    entry: { type: "Point", coordinates: [122.5, 10.6] },
-    exit: { type: "Point", coordinates: [122.52, 10.62] },
-    detour_polyline: {
-      type: "LineString",
-      coordinates: [
-        [122.5, 10.6],
-        [122.505, 10.605],
-        [122.52, 10.62],
-      ],
-    },
-    additional_distance_meters: 120,
-    commuter_instruction: "Take the diversion.",
-    driver_instruction: null,
-    detour_stops: [
-      {
-        detour_stop_id: "dstp-1",
-        detour_id: "det-1",
-        stop_order: 0,
-        name: "Market detour stop",
-        location: { type: "Point", coordinates: [122.505, 10.605] },
-        type: "waiting_area",
-        is_guaranteed_service: false,
-        landmark_hint: null,
-        notes: null,
-        created_at: "2026-01-01T00:00:00Z",
-        updated_at: "2026-01-01T00:00:00Z",
-        created_by: null,
-        updated_by: null,
-      },
-    ],
-    is_active: true,
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-    created_by: null,
-    updated_by: null,
-  };
+  it("hydrates nodes, stops, and fields into the waypoint phase", async () => {
+    seed([savedDetour()]);
+    expect(beginDetourEdit("det-1")).toBe(true);
+    const view = detourEditor();
+    expect(view).toMatchObject({
+      mode: "waypoint",
+      editDetourId: { kind: "server", value: "det-1" },
+      label: "Detour 1",
+      loopStatus: "ready",
+    });
+    expect(view?.entry?.index).toBe(0);
+    expect(view?.exit?.index).toBe(2);
+    expect(view?.stops).toHaveLength(1);
+    expect(view?.stops[0]?.name).toBe("Market detour stop");
+    expect(view?.loop?.coordinates).toHaveLength(3);
 
-  it("openEdit hydrates nodes, stops, and fields into the waypoint phase", async () => {
-    const store = createDetourStore(echoSnap);
-    store.getState().openEdit(detour, TARGET);
-    const state = store.getState();
-    expect(state.editDetourId).toBe("det-1");
-    expect(state.mode).toBe("waypoint");
-    expect(state.label).toBe("Detour 1");
-    expect(state.entry?.index).toBe(0);
-    expect(state.exit?.index).toBe(2);
-    expect(state.detourStops).toHaveLength(1);
-    expect(state.detourStops[0]?.name).toBe("Market detour stop");
-    expect(state.loop?.coordinates).toHaveLength(3);
-
-    const result = state.validateSave();
+    const result = validateDetourDraft(detourDraft(), options());
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.payload.detour_polyline.coordinates).toEqual([
@@ -194,34 +219,51 @@ describe("detour edit — prefilled composition (US3, FR-013)", () => {
   });
 
   it("a waypoint click in edit mode appends a stop but never stomps the saved text", async () => {
-    const store = createDetourStore(echoSnap);
-    store.getState().openEdit(detour, TARGET);
-    const get = () => store.getState();
-    get().handleMapClick([122.507, 10.607]);
-    expect(get().detourStops).toHaveLength(2);
-    expect(get().label).toBe("Detour 1"); // saved text survives
-    expect(get().commuterInstruction).toBe("Take the diversion.");
+    seed([savedDetour()]);
+    beginDetourEdit("det-1");
+    detourMapClick([122.507, 10.607]);
+    const view = detourEditor();
+    expect(view?.stops).toHaveLength(2);
+    expect(view?.label).toBe("Detour 1"); // saved text survives
+    expect(view?.commuterInstruction).toBe("Take the diversion.");
   });
 });
 
 describe("detour draft persistence (US4, T031)", () => {
-  it("serializes a round-trippable snapshot with mode + stops", async () => {
-    const store = await placedStore();
-    const draft = store.getState().serializeDraft();
-    expect(draft).not.toBeNull();
-    if (!draft) return;
-    expect(draft.mode).toBe("waypoint");
-    expect(draft.detourStops).toHaveLength(1);
+  it("round-trips the session serialization back into a detour transaction", async () => {
+    const placedView = await placed();
+    expect(placedView?.mode).toBe("waypoint");
+    expect(placedView?.stops).toHaveLength(1);
 
-    store.getState().close();
-    const restored = createDetourStore(echoSnap);
-    restored.getState().restoreDraft(draft);
-    const state = restored.getState();
-    expect(state.open).toBe(true);
-    expect(state.mode).toBe("waypoint");
-    expect(state.entry?.index).toBe(0);
-    expect(state.exit?.index).toBe(2);
-    expect(state.detourStops).toHaveLength(1);
-    expect(state.draftOffer).toBe(false);
+    const session = openSession(sessionState());
+    expect(session).not.toBeNull();
+    const payload = JSON.parse(JSON.stringify(serializeSession(session!)));
+
+    closeDetourEditor();
+    resetSessionStore();
+    seedSessionDocument(makeDocument([]));
+
+    expect(restoreDetourSessionDraft(payload)).toBe(true);
+    const state = detourEditor();
+    expect(state).not.toBeNull();
+    expect(state?.mode).toBe("waypoint");
+    expect(state?.entry?.index).toBe(0);
+    expect(state?.exit?.index).toBe(2);
+    expect(state?.stops).toHaveLength(1);
+    expect(state?.dirty).toBe(true);
+  });
+
+  it("refuses a draft whose base has moved since it was stored", async () => {
+    await placed();
+    const session = openSession(sessionState());
+    const payload = {
+      ...JSON.parse(JSON.stringify(serializeSession(session!))),
+      baseFingerprint: "stale",
+    };
+    closeDetourEditor();
+    resetSessionStore();
+    seedSessionDocument(makeDocument([]));
+    expect(restoreDetourSessionDraft(payload)).toBe(false);
+    expect(detourEditor()).toBeNull();
   });
 });

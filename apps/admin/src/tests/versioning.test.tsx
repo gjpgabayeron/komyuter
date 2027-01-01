@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { ApiError } from "@/lib/api";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
-import { useDetourStore } from "@/features/detours/detourStore";
+import {
+  beginDetourNew,
+  documentFromRouteDetail,
+  seedSessionDocument,
+  setDetourLabel,
+} from "@/features/routes/workspace/editing";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { queryClient } from "@/lib/queryClient";
 import { routeKeys } from "@/lib/queryKeys";
@@ -280,6 +285,13 @@ describe("Direction Version threading (WP7)", () => {
  * the replace fixture above covers the versioned path). This guards the
  * deferred shape the harness uses for other tests.
  */
+function openDirtyDetour(): void {
+  const document = documentFromRouteDetail(routeDetailFixture(), DIRECTION_ID);
+  if (document) seedSessionDocument(document);
+  beginDetourNew();
+  setDetourLabel("Detour renamed");
+}
+
 describe("detour save outcome shape", () => {
   beforeEach(() => {
     resetWorkspaceHarness();
@@ -307,7 +319,7 @@ describe("detour save outcome shape", () => {
     // A dirty detour drags every save through the detour step, which must
     // hand its new version to the direction save.
     act(() => {
-      useDetourStore.setState({ open: true, touched: true });
+      openDirtyDetour();
     });
     fireEvent.click(screen.getByTestId("save"));
     await flush();
@@ -338,7 +350,7 @@ describe("detour save outcome shape", () => {
     renderWorkspaceHarness({ path: ROUTE_PATH });
     act(() => seedDirtyDirection());
     act(() => {
-      useDetourStore.setState({ open: true, touched: true });
+      openDirtyDetour();
     });
     fireEvent.click(screen.getByTestId("save"));
     await flush();

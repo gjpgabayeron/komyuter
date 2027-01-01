@@ -3,10 +3,12 @@ import { useMap } from "react-map-gl/maplibre";
 import type { MapLayerMouseEvent } from "react-map-gl/maplibre";
 import type { GeoLineString } from "@komyuter/shared";
 import type { DetourBaseSplit } from "@/features/detours/detourSplit";
-import { useDetourPreviewStore } from "@/features/detours/detourPreviewStore";
-import { useDetourStore } from "@/features/detours/detourStore";
+import { useDetourPreviewStore } from "@/features/detours/detourPreview";
 import {
+  isDetourEditing,
   isRestrictionEditing,
+  useDetourEditor,
+  useDetourUiStore,
   useRestrictionEditor,
 } from "@/features/routes/workspace/editing";
 import {
@@ -46,10 +48,23 @@ export const MapSceneHost = memo(function MapSceneHost({
   const routeId = usePlottingStore((s) => s.routeId);
   const directionId = usePlottingStore((s) => s.directionId);
   const routeColor = usePlottingStore((s) => s.routeMeta?.color ?? null);
+  const detoursVisible = usePlottingStore((s) => s.layers.detours);
 
-  const detourOpen = useDetourStore((s) => s.open);
-  const detourTargeted = useDetourStore((s) => s.target !== null);
-  const detourLoop = useDetourStore((s) => s.loop);
+  const detour = useDetourEditor();
+  const hiddenDetourIds = useDetourUiStore((s) => s.hiddenDetourIds);
+  const detourOpen = detour !== null;
+  const detourTargeted = detour !== null;
+  const detourLoop = useMemo(
+    () =>
+      detour?.loop
+        ? {
+            type: "LineString" as const,
+            coordinates: [...detour.loop.coordinates],
+          }
+        : null,
+    [detour],
+  );
+  const editDetourId = detour?.editDetourId?.value ?? null;
 
   const restrictionEditorState = useRestrictionEditor();
   const selectedId = restrictionEditorState.selectedId;
@@ -57,7 +72,6 @@ export const MapSceneHost = memo(function MapSceneHost({
   const toIndex = restrictionEditorState.toIndex;
   const restrictionKind = restrictionEditorState.kind;
   const restrictionDetourId = restrictionEditorState.detourId;
-  const editDetourId = useDetourStore((s) => s.editDetourId);
   const scopeDetourId = detourOpen
     ? (editDetourId ?? restrictionDetourId)
     : null;
@@ -81,6 +95,9 @@ export const MapSceneHost = memo(function MapSceneHost({
         detourTargeted,
         detourColor: routeColor ?? DEFAULT_ROUTE_COLOR,
         detours: detours ?? [],
+        detoursVisible,
+        hiddenDetourIds,
+        savedDetourColor: routeColor ?? DEFAULT_ROUTE_COLOR,
         direction,
         restrictions: restrictions ?? [],
         scopeDetourId,
@@ -100,6 +117,8 @@ export const MapSceneHost = memo(function MapSceneHost({
       detourTargeted,
       routeColor,
       detours,
+      detoursVisible,
+      hiddenDetourIds,
       direction,
       restrictions,
       scopeDetourId,
@@ -130,7 +149,7 @@ export const MapSceneHost = memo(function MapSceneHost({
   useEffect(() => {
     if (!map) return;
     const onClick = (event: MapLayerMouseEvent) => {
-      if (useDetourStore.getState().open) return;
+      if (isDetourEditing()) return;
       if (isRestrictionEditing()) return;
       const detourId = event.features?.[0]?.properties?.detourId;
       const detour = (detours ?? []).find(

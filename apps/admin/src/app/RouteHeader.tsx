@@ -31,8 +31,13 @@ import { filterDetours, filterRoutes } from "@/lib/headerSearch";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { getWorkspaceBridge } from "@/lib/workspaceBridge";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
-import { buildDetourTarget } from "@/features/detours/target";
-import { useDetourStore } from "@/features/detours/detourStore";
+import {
+  deleteDetour as deleteDetourFromSession,
+  detourEditor,
+  detourFromWire,
+  markDetourSaved,
+  useDetourEditor,
+} from "@/features/routes/workspace/editing";
 import {
   closeDetour,
   openDetourEdit,
@@ -41,7 +46,6 @@ import {
 import {
   useDeleteDetourMutation,
   useDetoursQuery,
-  useDirectionStopsQuery,
   useDirectionsQuery,
   useRouteQuery,
   useRoutesQuery,
@@ -97,10 +101,7 @@ export function RouteHeader() {
       {editing ? (
         <>
           <Slash />
-          <BranchSwitcher
-            routeName={routeName ?? "Route"}
-            readOnly={readOnly}
-          />
+          <BranchSwitcher readOnly={readOnly} />
         </>
       ) : null}
     </div>
@@ -261,21 +262,16 @@ function RouteSwitcher({
   );
 }
 
-function BranchSwitcher({
-  routeName,
-  readOnly,
-}: {
-  routeName: string;
-  readOnly: boolean;
-}) {
+function BranchSwitcher({ readOnly }: { readOnly: boolean }) {
   const routeId = usePlottingStore((s) => s.routeId);
   const directionId = usePlottingStore((s) => s.directionId);
-  const open = useDetourStore((s) => s.open);
-  const touched = useDetourStore((s) => s.touched);
-  const editBaseline = useDetourStore((s) => s.editBaseline);
+  const detour = useDetourEditor();
+  const open = detour !== null;
+  const touched = detour !== null && detour.dirty;
+  const editDetourId = detour?.editDetourId?.value ?? null;
   const detoursQuery = useDetoursQuery(directionId);
   const directionsQuery = useDirectionsQuery(routeId);
-  const stopsQuery = useDirectionStopsQuery(directionId);
+
   const deleteMutation = useDeleteDetourMutation(directionId ?? "");
   const updateMutation = useUpdateDetourMutation(directionId ?? "");
   const [query, setQuery] = useState("");
@@ -288,7 +284,8 @@ function BranchSwitcher({
     () => filterDetours(detours, query),
     [detours, query],
   );
-  const stops = stopsQuery.data ?? [];
+  const editBaseline =
+    detours.find((candidate) => candidate.detour_id === editDetourId) ?? null;
   const currentLabel = open ? (editBaseline?.label ?? "Detour") : "Main";
 
   const execute = (action: Exclude<PendingAction, null>) => {
@@ -298,35 +295,10 @@ function BranchSwitcher({
         closeDetour();
         break;
       case "open":
-        openDetourEdit(
-          action.detour,
-          buildDetourTarget(
-            direction,
-            routeName,
-            detours.length,
-            stops.map((stop) => ({
-              stop_id: stop.stop_id,
-              name: stop.name,
-              location: stop.location.coordinates,
-            })),
-            detours.map((detour) => detour.label),
-          ),
-        );
+        openDetourEdit(action.detour.detour_id);
         break;
       case "new":
-        openDetourNew(
-          buildDetourTarget(
-            direction,
-            routeName,
-            detours.length,
-            stops.map((stop) => ({
-              stop_id: stop.stop_id,
-              name: stop.name,
-              location: stop.location.coordinates,
-            })),
-            detours.map((detour) => detour.label),
-          ),
-        );
+        openDetourNew();
         break;
       case "delete":
         if (!direction) break;
@@ -336,9 +308,9 @@ function BranchSwitcher({
             baseVersion: direction.version,
           })
           .then(() => {
-            if (editBaseline?.detour_id === action.detour.detour_id) {
-              closeDetour();
-            }
+            if (editDetourId === action.detour.detour_id) closeDetour();
+            else if (detourEditor() !== null) closeDetour();
+            deleteDetourFromSession(action.detour.detour_id);
           })
           .catch(() => {
             // Toast handled by the mutation.
@@ -463,7 +435,7 @@ function BranchSwitcher({
                         Inactive
                       </Badge>
                     ) : null}
-                    {editBaseline?.detour_id === detour.detour_id ? (
+                    {editDetourId === detour.detour_id ? (
                       <Check className="text-primary size-3.5 shrink-0" />
                     ) : null}
                   </button>
@@ -500,6 +472,13 @@ function BranchSwitcher({
                                   is_active: !detour.is_active,
                                   base_version: direction.version,
                                 },
+                              })
+                              .then((saved) => {
+                                // Keep the session document in step with the
+                                // toggle unless an editor owns a transaction.
+                                if (detourEditor() === null) {
+                                  markDetourSaved(detourFromWire(saved));
+                                }
                               })
                               .catch((error: unknown) => {
                                 // X2: the update mutation no longer toasts, so

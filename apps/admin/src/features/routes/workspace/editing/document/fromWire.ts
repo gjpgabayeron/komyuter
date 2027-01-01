@@ -31,12 +31,22 @@ export interface WireRestriction {
   readonly is_active: boolean;
 }
 
+/** The API returns a point either as a bare pair or as a GeoJSON Point (the
+ *  route detail and detour endpoints differ), so the mapper accepts both. */
+export type WirePoint =
+  | CoordinatePair
+  | { readonly type: "Point"; readonly coordinates: CoordinatePair };
+
+function pointCoordinates(point: WirePoint): CoordinatePair {
+  return Array.isArray(point) ? point : point.coordinates;
+}
+
 export interface WireDetourStop {
   readonly detour_stop_id: string;
   readonly detour_id: string;
   readonly stop_order: number;
   readonly name: string;
-  readonly location: CoordinatePair;
+  readonly location: WirePoint;
   readonly type: StopType;
   readonly is_guaranteed_service: boolean;
   readonly landmark_hint: string | null;
@@ -47,8 +57,8 @@ export interface WireDetour {
   readonly detour_id: string;
   readonly direction_id: string;
   readonly label: string;
-  readonly entry: CoordinatePair;
-  readonly exit: CoordinatePair;
+  readonly entry: WirePoint;
+  readonly exit: WirePoint;
   readonly detour_polyline: GeoLineString;
   readonly commuter_instruction: string;
   readonly driver_instruction: string | null;
@@ -62,7 +72,7 @@ export interface WireStop {
   readonly name: string;
   readonly stop_order: number;
   readonly type: StopType;
-  readonly location: CoordinatePair;
+  readonly location: WirePoint;
   readonly is_guaranteed_service: boolean;
   readonly ar_marker_enabled: boolean;
   readonly landmark_hint: string | null;
@@ -113,7 +123,7 @@ function stopFromWire(stop: WireStop): StopLink {
     id: serverId(stop.stop_id),
     name: stop.name,
     type: stop.type,
-    location: stop.location,
+    location: pointCoordinates(stop.location),
     isGuaranteedService: stop.is_guaranteed_service,
     arMarkerEnabled: stop.ar_marker_enabled,
     landmarkHint: stop.landmark_hint,
@@ -127,19 +137,19 @@ function detourStopFromWire(stop: WireDetourStop): DetourStop {
     id: serverId(stop.detour_stop_id),
     name: stop.name,
     type: stop.type,
-    location: stop.location,
+    location: pointCoordinates(stop.location),
     isGuaranteedService: stop.is_guaranteed_service,
     landmarkHint: stop.landmark_hint,
     notes: stop.notes,
   };
 }
 
-function detourFromWire(detour: WireDetour): Detour {
+export function detourFromWire(detour: WireDetour): Detour {
   return {
     id: serverId(detour.detour_id),
     label: detour.label,
-    entry: detour.entry,
-    exit: detour.exit,
+    entry: pointCoordinates(detour.entry),
+    exit: pointCoordinates(detour.exit),
     polyline: { coordinates: detour.detour_polyline.coordinates },
     stops: [...detour.detour_stops]
       .sort((a, b) => a.stop_order - b.stop_order)

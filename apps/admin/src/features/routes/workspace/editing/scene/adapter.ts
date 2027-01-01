@@ -39,6 +39,12 @@ export interface RouteSceneInput {
   readonly detourTargeted: boolean;
   readonly detourColor: string;
   readonly detours: readonly Detour[];
+  /** The Layers → Detours toggle: saved alternative lines only draw while on. */
+  readonly detoursVisible: boolean;
+  /** Per-detour eye toggles (view preference, never persisted). */
+  readonly hiddenDetourIds: readonly string[];
+  /** Saved alternative lines use the route color or the default route color. */
+  readonly savedDetourColor: string;
   readonly direction: SceneDirection | null;
   readonly restrictions: readonly Restriction[];
   readonly scopeDetourId: string | null;
@@ -85,6 +91,32 @@ function routePreviewFeatures(input: RouteSceneInput): SceneFeature[] {
       geometry: input.connecting,
     },
   ];
+}
+
+/**
+ * Saved alternative lines: the OPEN direction's detours in the route color,
+ * dashed and faded, minus the eye-hidden ones. While a detour editor is open
+ * the saved lines step aside so the live composition is the only alternative
+ * competing with the main route (parity with the deleted `DetourLayer`).
+ */
+function detourFeatures(input: RouteSceneInput): SceneFeature[] {
+  if (!input.detoursVisible || input.detourOpen) return [];
+  const features: SceneFeature[] = [];
+  for (const detour of input.detours) {
+    if (input.hiddenDetourIds.includes(detour.detour_id)) continue;
+    features.push({
+      type: "Feature",
+      properties: {
+        kind: "detour",
+        color: input.savedDetourColor,
+        detourIndex: 0,
+        detourId: detour.detour_id,
+        active: detour.is_active,
+      },
+      geometry: detour.detour_polyline,
+    });
+  }
+  return features;
 }
 
 function detourDraftFeatures(input: RouteSceneInput): SceneFeature[] {
@@ -218,13 +250,15 @@ export function buildRouteScene(input: RouteSceneInput): Scene {
     revision: [input.connecting],
     features: routePreviewFeatures(input),
   };
-  // Saved detour lines are not emitted: the workspace mounts the old
-  // DetourLayer only while the editor is open, so its saved branch never
-  // rendered (pre-existing wiring; Phase 3 owns the fix). Only the live draft
-  // loop is drawn, exactly as before.
   committed[COMMITTED_SOURCES.detourLines] = {
-    revision: [input.detours],
-    features: [],
+    revision: [
+      input.detours,
+      input.detoursVisible,
+      input.detourOpen,
+      input.hiddenDetourIds,
+      input.savedDetourColor,
+    ],
+    features: detourFeatures(input),
   };
   preview[PREVIEW_SOURCES.detourDraft] = {
     revision: [

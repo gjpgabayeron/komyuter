@@ -27,7 +27,17 @@ import { SHAPE_CLASS } from "./map/constants";
 import { pathFromConnections } from "@/lib/connections";
 import { cn } from "@/lib/utils";
 import { Plate } from "@/components/shared/Plate";
-import { useDetourStore } from "@/features/detours/detourStore";
+import {
+  closeDetourEditor,
+  detourEditor,
+  openSession,
+  selectDetourStop,
+  useDetourEditor,
+  useSessionStore,
+  type DetourStop,
+} from "@/features/routes/workspace/editing";
+
+const NO_DETOUR_STOPS: readonly DetourStop[] = [];
 import {
   useDeleteRouteMutation,
   useRouteQuery,
@@ -98,13 +108,15 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
   const deleteMutation = useDeleteRouteMutation();
 
   const stops = usePlottingStore((s) => s.stops);
-  const detourOpen = useDetourStore((s) => s.open);
-  const detourStops = useDetourStore((s) => s.detourStops);
-  const detourEntry = useDetourStore((s) => s.entry);
-  const detourExit = useDetourStore((s) => s.exit);
-  const detourTarget = useDetourStore((s) => s.target);
-  const selectedDetourStopId = useDetourStore((s) => s.selectedDetourStopId);
-  const selectDetourStop = useDetourStore((s) => s.selectDetourStop);
+  const detour = useDetourEditor();
+  const detourOpen = detour !== null;
+  const detourStops = detour?.stops ?? NO_DETOUR_STOPS;
+  const detourEntry = detour?.entry ?? null;
+  const detourExit = detour?.exit ?? null;
+  const detourBasePolyline = useSessionStore(
+    (s) => openSession(s.session)?.working.polyline ?? null,
+  );
+  const selectedDetourStopId = detour?.selectedStopId ?? null;
   const routeMeta = usePlottingStore((s) => s.routeMeta);
   const setRouteMeta = usePlottingStore((s) => s.setRouteMeta);
   const saving = usePlottingStore((s) => s.saving);
@@ -188,10 +200,10 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
     const positioned = stops.map((stop, index) => ({
       stop,
       index,
-      projection: detourTarget
+      projection: detourBasePolyline
         ? projectPointOnPolyline(
             stop.location,
-            detourTarget.basePolyline.coordinates,
+            detourBasePolyline.coordinates,
             Number.POSITIVE_INFINITY,
           )
         : null,
@@ -215,7 +227,7 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
       before: positioned.filter(beforeEntry),
       after: positioned.filter(afterExit),
     };
-  }, [detourOpen, detourEntry, detourExit, detourTarget, stops]);
+  }, [detourOpen, detourEntry, detourExit, detourBasePolyline, stops]);
 
   const renderDetourBaseStop = (
     item: (typeof detourSections.before)[number],
@@ -280,10 +292,13 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
     index: number,
   ) => {
     const shape = getStopShape(stop.type);
-    const selected = selectedDetourStopId === stop.id;
+    const selected =
+      selectedDetourStopId !== null &&
+      selectedDetourStopId.kind === stop.id.kind &&
+      selectedDetourStopId.value === stop.id.value;
     return (
       <button
-        key={stop.id}
+        key={stop.id.value}
         type="button"
         onClick={() => {
           selectDetourStop(stop.id);
@@ -343,12 +358,12 @@ export function RouteList({ onCreateRoute, onCloseEdit }: RouteListProps) {
                   // a second press leaves the workspace as usual. If a base
                   // stop was opened from the merged list, Back first clears
                   // that selection and returns to the detour editor.
-                  if (useDetourStore.getState().open) {
+                  if (detourEditor() !== null) {
                     if (usePlottingStore.getState().selection.type === "stop") {
                       usePlottingStore.getState().setSelection(clearSelection);
                       return;
                     }
-                    useDetourStore.getState().close();
+                    closeDetourEditor();
                     return;
                   }
                   if (onCloseEdit) onCloseEdit();

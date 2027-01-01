@@ -3,8 +3,15 @@ import {
   canUndo as plottingCanUndo,
 } from "@/lib/plottingHistory";
 import { usePlottingStore } from "@/lib/plottingStore";
-import { useDetourStore } from "@/features/detours/detourStore";
-import { useRestrictionEditor } from "@/features/routes/workspace/editing";
+import {
+  canRedo as sessionCanRedo,
+  canUndo as sessionCanUndo,
+  openSession,
+  useDetourEditor,
+  useDetourUiStore,
+  useRestrictionEditor,
+  useSessionStore,
+} from "@/features/routes/workspace/editing";
 import { redoEditing, undoEditing } from "./commands";
 import {
   activeEditor,
@@ -26,19 +33,21 @@ export interface EditingSession {
  * Reactive view of the editing session for components that render from it
  * (the toolbar's undo/redo readiness, the save button's disabled state). It
  * subscribes to primitives only, so it never re-renders on unrelated store
- * changes, and every decision comes from `snapshot.ts`.
+ * changes, and every decision comes from `snapshot.ts`. The detour editor's
+ * history is the editing session's own history (Phase 3).
  */
 export function useEditingSession(): EditingSession {
   const routeId = usePlottingStore((s) => s.routeId);
   const saving = usePlottingStore((s) => s.saving);
   const history = usePlottingStore((s) => s.history);
-  const detourOpen = useDetourStore((s) => s.open);
-  const detourSaving = useDetourStore((s) => s.saving);
-  const detourHasPast = useDetourStore((s) => s.past.length > 0);
-  const detourHasFuture = useDetourStore((s) => s.future.length > 0);
+  const detour = useDetourEditor();
+  const detourSaving = useDetourUiStore((s) => s.saving);
+  const session = useSessionStore((s) => openSession(s.session));
   const restriction = useRestrictionEditor();
   const restrictionEditing = restriction.editing;
   const restrictionSaving = restriction.saving;
+  const detourOpen = detour !== null;
+  const detourInTransaction = session !== null && session.transaction !== null;
 
   const flags: Pick<
     SessionSnapshot,
@@ -61,14 +70,14 @@ export function useEditingSession(): EditingSession {
   const canUndo =
     !busy &&
     (editor === "detour"
-      ? detourHasPast
+      ? detourInTransaction && sessionCanUndo(session)
       : editor === "plotting"
         ? plottingCanUndo(history)
         : false);
   const canRedo =
     !busy &&
     (editor === "detour"
-      ? detourHasFuture
+      ? detourInTransaction && sessionCanRedo(session)
       : editor === "plotting"
         ? plottingCanRedo(history)
         : false);

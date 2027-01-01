@@ -31,7 +31,10 @@ import {
 import { writesDraft } from "@/lib/capabilities";
 import { useAuth } from "@/features/auth/auth";
 import { useCapabilities } from "@/features/auth/useCapabilities";
-import { useDetourStore } from "@/features/detours/detourStore";
+import {
+  isDetourEditing,
+  useDetourEditor,
+} from "@/features/routes/workspace/editing";
 import { closeAllEditors, isSessionDirty } from "./session";
 import { useDetourSave } from "@/features/detours/useDetourSave";
 import { useRestrictionEditor } from "@/features/routes/workspace/editing";
@@ -185,7 +188,8 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   const focusedRouteId = usePlottingStore((s) => s.focusedRouteId);
   const snap = usePlottingStore((s) => s.snap);
   const draftDirty = usePlottingStore((s) => s.draftDirty);
-  const detourTouched = useDetourStore((s) => s.open && s.touched);
+  const detourView = useDetourEditor();
+  const detourTouched = detourView !== null && detourView.dirty;
   const restrictionEditorState = useRestrictionEditor();
   const restrictionDirty =
     restrictionEditorState.editing && restrictionEditorState.dirty;
@@ -961,7 +965,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   // drafted to localStorage continuously, but the native prompt still
   // protects the tab-close path on top of the restore offer.
   const detourOpenRef = useRef(false);
-  detourOpenRef.current = useDetourStore.getState().open;
+  detourOpenRef.current = isDetourEditing();
 
   // --- N4: the URL mirrors the open Route, and Back/Forward is guarded ---
   // The address bar, refresh and copied links identify the editing screen; a
@@ -1141,7 +1145,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         data: routeQuery.data,
       },
       routes: routesQuery.data ?? [],
-      detourOpen: useDetourStore.getState().open,
+      detourOpen: isDetourEditing(),
       restrictionDirty,
     }),
     persistDirection: async (request) =>

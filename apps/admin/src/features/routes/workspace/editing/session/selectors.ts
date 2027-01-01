@@ -1,4 +1,4 @@
-﻿import { documentFingerprint } from "../document/fingerprint";
+import { documentFingerprint } from "../document/fingerprint";
 import {
   sameEntityId,
   type DirectionDocument,
@@ -13,7 +13,7 @@ import type {
   SessionState,
 } from "./types";
 
-/** Derived questions about a session — never stored as flags. */
+/** Derived questions about a session � never stored as flags. */
 
 export function openSession(state: SessionState): EditingSession | null {
   return state.status === "open" ? state.session : null;
@@ -97,6 +97,35 @@ export function emptyPreview(): PreviewState {
   return { restrictionDraft: null, pendingRange: null, detourDraft: null };
 }
 
+/**
+ * Canonical key of the detour draft's CONTENT: what the operator authored.
+ * Transient preview state (a refusal, a compose error, the selected stop, the
+ * loop's build status) is deliberately excluded, so a refused map tap never
+ * makes a clean composition look dirty (parity with the old `isPristine`).
+ */
+export function detourDraftContentKey(draft: DetourDraft | null): string {
+  if (!draft) return "null";
+  return JSON.stringify([
+    draft.editId ? [draft.editId.kind, draft.editId.value] : null,
+    draft.entry ? [draft.entry.coordinate[0], draft.entry.coordinate[1]] : null,
+    draft.exit ? [draft.exit.coordinate[0], draft.exit.coordinate[1]] : null,
+    draft.stops.map((stop) => [
+      stop.id.kind,
+      stop.id.value,
+      stop.name,
+      stop.type,
+      stop.location,
+      stop.isGuaranteedService,
+      stop.landmarkHint,
+      stop.notes,
+    ]),
+    draft.label,
+    draft.commuterInstruction,
+    draft.driverInstruction,
+    draft.isActive,
+  ]);
+}
+
 /** True when the open transaction changed the document or its preview. */
 export function isTransactionDirty(session: EditingSession): boolean {
   const transaction = session.transaction;
@@ -106,6 +135,8 @@ export function isTransactionDirty(session: EditingSession): boolean {
     session.historyIndex !== transaction.startIndex ||
     restrictionDraftKey(session.preview.restrictionDraft) !==
       restrictionDraftKey(start.restrictionDraft) ||
+    detourDraftContentKey(session.preview.detourDraft) !==
+      detourDraftContentKey(start.detourDraft) ||
     JSON.stringify(session.preview.pendingRange) !==
       JSON.stringify(start.pendingRange)
   );

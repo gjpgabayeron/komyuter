@@ -39,8 +39,8 @@ function line(points: CoordinatePair[]): GeoLineString | null {
  */
 export function splitBaseForDetour(
   base: GeoLineString,
-  entry: ProjectedPoint,
-  exit: ProjectedPoint,
+  entry: Pick<ProjectedPoint, "coordinate">,
+  exit: Pick<ProjectedPoint, "coordinate">,
 ): DetourBaseSplit | null {
   const start = projectPointOnPolyline(
     entry.coordinate,

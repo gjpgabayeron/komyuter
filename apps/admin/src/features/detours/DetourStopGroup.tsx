@@ -8,29 +8,48 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import type { StopType } from "@komyuter/shared";
 import { STOP_TYPE_LABELS } from "@/features/routes/stopLabels";
 import { formatAttributionName } from "@/features/routes/attribution";
-import { useDetourStore } from "./detourStore";
+import { useDetoursQuery } from "@/features/routes/useRouteQueries";
+import {
+  openSession,
+  removeDetourStop,
+  selectDetourStop,
+  updateDetourStop,
+  useDetourUiStore,
+  useSessionStore,
+  useDetourEditor,
+  type EntityId,
+} from "@/features/routes/workspace/editing";
 
 /**
  * The DetourStopGroup — the right property-panel editor for a detour stop
  * SELECTED on the map (marker click), mirroring how a base stop opens
- * StopGroup/StopEditor: editable fields on top, static details below.
+ * StopGroup/StopEditor: editable fields on top, static details below. Reads
+ * the open detour transaction from the editing session.
  */
 export function DetourStopGroup() {
-  const selectedId = useDetourStore((s) => s.selectedDetourStopId);
-  const index = useDetourStore(
-    (s) => s.detourStops.findIndex((stop) => stop.id === selectedId) + 1,
+  const view = useDetourEditor();
+  const saving = useDetourUiStore((s) => s.saving);
+  const directionId = useSessionStore(
+    (state) => openSession(state.session)?.documentId ?? null,
   );
-  const detourStop = useDetourStore(
-    (s) =>
-      s.detourStops.find((stop) => stop.id === s.selectedDetourStopId) ?? null,
-  );
-  const updateDetourStop = useDetourStore((s) => s.updateDetourStop);
-  const removeDetourStop = useDetourStore((s) => s.removeDetourStop);
-  const selectDetourStop = useDetourStore((s) => s.selectDetourStop);
-  const saving = useDetourStore((s) => s.saving);
+  const { data: detours } = useDetoursQuery(directionId);
   const [removeOpen, setRemoveOpen] = useState(false);
 
+  if (!view || view.selectedStopId === null) return null;
+  const selectedId: EntityId = view.selectedStopId;
+  const index = view.stops.findIndex(
+    (stop) =>
+      stop.id.kind === selectedId.kind && stop.id.value === selectedId.value,
+  );
+  const detourStop = index === -1 ? null : view.stops[index];
   if (!detourStop) return null;
+  const editId = view.editDetourId?.value ?? null;
+  const wireStop =
+    detours
+      ?.find((detour) => detour.detour_id === editId)
+      ?.detour_stops.find(
+        (stop) => stop.detour_stop_id === detourStop.id.value,
+      ) ?? null;
 
   return (
     <section aria-label="Detour stop">
@@ -75,10 +94,10 @@ export function DetourStopGroup() {
           </Label>
           <Switch
             id="detour-stop-guaranteed"
-            checked={detourStop.is_guaranteed_service}
+            checked={detourStop.isGuaranteedService}
             onCheckedChange={(checked) =>
               updateDetourStop(detourStop.id, {
-                is_guaranteed_service: checked,
+                isGuaranteedService: checked,
               })
             }
           />
@@ -90,10 +109,10 @@ export function DetourStopGroup() {
           </Label>
           <Input
             id="detour-stop-landmark"
-            value={detourStop.landmark_hint ?? ""}
+            value={detourStop.landmarkHint ?? ""}
             onChange={(event) =>
               updateDetourStop(detourStop.id, {
-                landmark_hint: event.target.value || null,
+                landmarkHint: event.target.value || null,
               })
             }
             className="h-8"
@@ -119,21 +138,21 @@ export function DetourStopGroup() {
       </fieldset>
 
       <DetailSection>
-        <DetailRow label="Stop number">{index}</DetailRow>
+        <DetailRow label="Stop number">{index + 1}</DetailRow>
         <DetailRow label="Longitude">
           {detourStop.location[0].toFixed(5)}
         </DetailRow>
         <DetailRow label="Latitude">
           {detourStop.location[1].toFixed(5)}
         </DetailRow>
-        {detourStop.created_by && (
+        {wireStop?.created_by && (
           <DetailRow label="Created by">
-            {formatAttributionName(detourStop.created_by)}
+            {formatAttributionName(wireStop.created_by)}
           </DetailRow>
         )}
-        {detourStop.updated_by && (
+        {wireStop?.updated_by && (
           <DetailRow label="Last written by">
-            {formatAttributionName(detourStop.updated_by)}
+            {formatAttributionName(wireStop.updated_by)}
           </DetailRow>
         )}
       </DetailSection>

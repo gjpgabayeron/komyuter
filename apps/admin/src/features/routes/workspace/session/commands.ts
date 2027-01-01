@@ -1,17 +1,19 @@
 import { clearSelection } from "@/lib/selection";
 import { usePlottingStore } from "@/lib/plottingStore";
-import { useDetourPreviewStore } from "@/features/detours/detourPreviewStore";
+import { hideDetourPreview } from "@/features/detours/detourPreview";
+import type { Restriction } from "@komyuter/shared";
 import {
-  useDetourStore,
-  type DetourTarget,
-} from "@/features/detours/detourStore";
-import type { Detour as DetourEntity, Restriction } from "@komyuter/shared";
-import {
+  beginDetourEdit,
+  beginDetourNew,
+  closeDetourEditor,
+  detourEditorEditId,
+  dispatchSession,
   enterRestrictions as enterRestrictionsEditor,
   leaveRestrictionEditor as leaveRestrictionEditorCommand,
   requestExitRestriction,
   requestSelectRestriction as requestSelectRestrictionCommand,
   requestStartNewRestriction,
+  resetDetourUi,
   resetRestrictionEditor,
   resetSessionStore,
 } from "@/features/routes/workspace/editing";
@@ -26,9 +28,9 @@ import {
 
 /**
  * The interim editing-session commands (the session-routing layer from the
- * pre-redesign branch). The restriction editor's state now lives in the
- * editing session; these commands translate UI requests into the restriction
- * editor adapter and the detour/plotting stores until phases 3–4 migrate them.
+ * pre-redesign branch). The restriction and detour editors now live in the
+ * editing session; these commands translate UI requests into session commands
+ * and the plotting store until phase 4 migrates it.
  */
 
 /** Leaves the restriction editor through its discard guard, then runs `after`. */
@@ -36,31 +38,27 @@ export function leaveRestrictionEditor(after?: () => void): boolean {
   return leaveRestrictionEditorCommand(after);
 }
 
-export function openDetourEdit(
-  detour: DetourEntity,
-  target: DetourTarget,
-): void {
+export function openDetourEdit(detourId: string): void {
   leaveRestrictionEditor(() => {
     usePlottingStore.getState().setSelection(clearSelection);
-    useDetourStore.getState().openEdit(detour, target);
+    beginDetourEdit(detourId);
   });
 }
 
-export function openDetourNew(target: DetourTarget): void {
+export function openDetourNew(): void {
   leaveRestrictionEditor(() => {
     usePlottingStore.getState().setSelection(clearSelection);
-    useDetourStore.getState().openNew(target);
+    beginDetourNew();
   });
 }
 
 export function closeDetour(): void {
-  useDetourStore.getState().close();
+  closeDetourEditor();
 }
 
 export function enterRestrictions(): void {
-  const detour = useDetourStore.getState();
   usePlottingStore.getState().setTool("select");
-  enterRestrictionsEditor(detour.open ? detour.editDetourId : null);
+  enterRestrictionsEditor(detourEditorEditId() ?? null);
 }
 
 export function exitRestrictions(): void {
@@ -80,7 +78,7 @@ export function undoEditing(): void {
   const snapshot = readSessionSnapshot();
   switch (undoTarget(snapshot)) {
     case "detour":
-      useDetourStore.getState().undo();
+      dispatchSession({ type: "Undo" });
       break;
     case "plotting":
       usePlottingStore.getState().undo();
@@ -94,7 +92,7 @@ export function redoEditing(): void {
   const snapshot = readSessionSnapshot();
   switch (redoTarget(snapshot)) {
     case "detour":
-      useDetourStore.getState().redo();
+      dispatchSession({ type: "Redo" });
       break;
     case "plotting":
       usePlottingStore.getState().redo();
@@ -114,7 +112,7 @@ export function runEscape(context: EscapeContext): EscapeAction["kind"] {
       usePlottingStore.getState().setSelection(clearSelection);
       break;
     case "closeDetour":
-      useDetourStore.getState().close();
+      closeDetourEditor();
       break;
     case "clearSearch":
       usePlottingStore.getState().clearSearchSession();
@@ -130,15 +128,15 @@ export function runEscape(context: EscapeContext): EscapeAction["kind"] {
 }
 
 export function closeAllEditors(): void {
-  if (useDetourStore.getState().open) useDetourStore.getState().close();
-  useDetourPreviewStore.getState().hide();
+  if (detourEditorEditId() !== undefined) closeDetourEditor();
+  hideDetourPreview();
   resetRestrictionEditor();
 }
 
 export function resetEditingSession(): void {
   usePlottingStore.getState().reset();
-  useDetourStore.getState().reset();
-  useDetourPreviewStore.getState().hide();
+  resetDetourUi(false);
+  hideDetourPreview();
   resetRestrictionEditor(true);
   resetSessionStore();
 }

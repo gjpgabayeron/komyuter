@@ -82,6 +82,9 @@ function input(overrides: Partial<RouteSceneInput> = {}): RouteSceneInput {
     detourTargeted: false,
     detourColor: "#222222",
     detours: [],
+    detoursVisible: true,
+    hiddenDetourIds: [],
+    savedDetourColor: "#222222",
     direction: { base_polyline: BASE },
     restrictions: [],
     scopeDetourId: null,
@@ -167,10 +170,42 @@ describe("buildRouteScene", () => {
       },
     ]);
     expect(open.committed[COMMITTED_SOURCES.detourLines].features).toEqual([]);
+    // Saved alternative lines step aside while a detour editor is open.
     const closed = buildRouteScene(
       input({ detourOpen: false, detourLoop: DRAFT, detourTargeted: true }),
     );
     expect(closed.preview[PREVIEW_SOURCES.detourDraft].features).toEqual([]);
+  });
+
+  it("draws the saved detour lines while the detour editor is closed", () => {
+    const scene = buildRouteScene(
+      input({
+        detours: [detour(), detour({ detour_id: "det-2", is_active: false })],
+        detoursVisible: true,
+        hiddenDetourIds: ["det-2"],
+        savedDetourColor: "#444444",
+      }),
+    );
+    expect(scene.committed[COMMITTED_SOURCES.detourLines].features).toEqual([
+      {
+        type: "Feature",
+        properties: {
+          kind: "detour",
+          color: "#444444",
+          detourIndex: 0,
+          detourId: "det-1",
+          active: true,
+        },
+        geometry: DETOUR_LINE,
+      },
+    ]);
+    // The Layers → Detours toggle hides them all.
+    const hidden = buildRouteScene(
+      input({ detours: [detour()], detoursVisible: false }),
+    );
+    expect(hidden.committed[COMMITTED_SOURCES.detourLines].features).toEqual(
+      [],
+    );
   });
 
   it("draws active and selected restrictions over the base polyline", () => {

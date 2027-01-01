@@ -15,8 +15,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { usePlottingStore, type BaseMapStyle } from "@/lib/plottingStore";
-import { useRestrictionEditor } from "@/features/routes/workspace/editing";
-import { useDetourStore } from "@/features/detours/detourStore";
+import {
+  useDetourEditor,
+  useRestrictionEditor,
+} from "@/features/routes/workspace/editing";
 import {
   enterRestrictions,
   exitRestrictions,
@@ -320,8 +322,9 @@ function EditorModeToggle() {
   const editing = useRestrictionEditor().editing;
   const saving = usePlottingStore((s) => s.saving);
   const restrictionSaving = useRestrictionEditor().saving;
-  const detourOpen = useDetourStore((s) => s.open);
-  const editDetourId = useDetourStore((s) => s.editDetourId);
+  const detour = useDetourEditor();
+  const detourOpen = detour !== null;
+  const editDetourId = detour?.editDetourId?.value ?? null;
   const modeLocked = saving || restrictionSaving;
   const restrictionBlocked = !editing && detourOpen && editDetourId === null;
 
