@@ -377,7 +377,13 @@ is not checked in; these entries are the record.
 3. **One wire contract in `@komyuter/shared`** (in-process). Route, Stop, Direction and Detour are
    described four times — shared types, shared schemas, server entities, admin `routesApi` — and the
    copies have drifted. Deepening: one schema per wire entity in shared, with server and admin
-   types derived from it (ADR-0025, ADR-0034).
+   types derived from it (ADR-0025, ADR-0034). Plan: `docs/plans/one-wire-contract.md` (completed —
+   strict zod read and response schemas in `packages/shared/src/schemas/domain.ts`, inferred entity
+   and envelope types, shared enum lists feeding drizzle `pgEnum`, server and admin duplicates
+   deleted). The rule is recorded in `docs/adr/0037-one-wire-contract.md`; the contract is proven by
+   `apps/server/tests/integration/wire-contract.test.ts` (strict parse of every in-scope admin
+   success payload). Follow-ups: #126 (overview over-fetches full stops) and #127 (non-plotted
+   direction create omits `version`).
 
 **Worth exploring — recorded after the Strong three.**
 

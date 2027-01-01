@@ -1,6 +1,6 @@
 # ADR-0037: One wire contract owned by shared schemas (DECIDED)
 
-- **Status**: Decided
+- **Status**: Decided — implemented
 - **Date**: 2027-01-01
 - **Related**: `docs/adr/0020-concurrent-plotting-safety.md`, `docs/adr/0025-attribution-as-account-references.md`, `docs/adr/0031-stop-identity-across-saves.md`, `docs/adr/0034-lossless-dataset-export.md`, `docs/adr/0036-shared-geometry-rules.md`
 

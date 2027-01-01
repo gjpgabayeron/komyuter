@@ -1,5 +1,5 @@
 ---
-status: in-review
+status: completed
 date: 2027-01-01
 ---
 
@@ -10,14 +10,14 @@ date: 2027-01-01
 Make `@komyuter/shared` the single authority for the wire shape of every admin-facing domain
 entity, so the server, the admin dashboard and the shared package can no longer describe the same
 payload differently. Today Route, Stop, Direction, Detour, DetourStop, Restriction and
-FareConfiguration are described up to four times â€” shared hand-written types
+FareConfiguration are described up to four times — shared hand-written types
 (`packages/shared/src/types/domain.ts`), shared create/update body schemas
 (`packages/shared/src/schemas/domain.ts`), server entity interfaces
 (`apps/server/src/domain/entities.ts` plus hand-built handler literals) and admin API types
 (`apps/admin/src/features/routes/routesApi.ts`, `apps/admin/src/features/fares/api.ts`,
-`apps/admin/src/features/routes/overview/helpers.ts`) â€” and the copies have drifted.
+`apps/admin/src/features/routes/overview/helpers.ts`) — and the copies have drifted.
 
-Recorded in `docs/ROADMAP.md` Â§Architecture review recommendations, candidate 3 (Strong); related
+Recorded in `docs/ROADMAP.md` §Architecture review recommendations, candidate 3 (Strong); related
 decisions `docs/adr/0025-attribution-as-account-references.md`,
 `docs/adr/0020-concurrent-plotting-safety.md`,
 `docs/adr/0031-stop-identity-across-saves.md` and
@@ -42,9 +42,9 @@ rather than fixed here.
   `routesApi.ts`, `fares/api.ts` and the overview cache consumers.
 - Non-scope (documented): Accounts/Roles DTOs (`apps/server/src/domain/authorization.ts` and
   `apps/admin/src/features/accounts/`); the export contract (`packages/shared/src/schemas/export-dataset.ts`,
-  `types/export-dataset.ts`) which stays independent per ADR-0034 Â§3; `apps/mobile` (no
+  `types/export-dataset.ts`) which stays independent per ADR-0034 §3; `apps/mobile` (no
   `@komyuter/shared` import today); admin UI/view types (`RouteMetaDraft`, `DraftStop`,
-  `DetourSavePayload`, `OverviewRoute`, `DetourDraftSnapshot`, â€¦) which stay local; the duplicated
+  `DetourSavePayload`, `OverviewRoute`, `DetourDraftSnapshot`, …) which stay local; the duplicated
   `iso()` helper and the overview over-fetch, which belong to roadmap candidate 7 (server
   read-model seam); database migrations (the enum values are unchanged).
 
@@ -55,8 +55,8 @@ Shared zod schemas own each wire shape. Read entity schemas are named after the 
 `restrictionSchema`, `fareConfigurationSchema`); endpoint envelopes are composed from them
 (`routeSummarySchema`, `routeDetailSchema`, `directionSummarySchema`, `directionDetailSchema`,
 `directionSaveResultSchema`, `detourSaveResultSchema`, `restrictionSaveResultSchema`, the
-overview schema and delete result schemas). The existing input schema that collides â€”
-`detourStopSchema` (used only by `createDetourSchema` inside shared) â€” is renamed
+overview schema and delete result schemas). The existing input schema that collides —
+`detourStopSchema` (used only by `createDetourSchema` inside shared) — is renamed
 `detourStopInputSchema`. Every entity and envelope TypeScript type is `z.infer`ed from its schema;
 `packages/shared/src/types/domain.ts` keeps only the types not derived from schemas
 (`AttributedAccount`, `Attribution`), and the `@komyuter/shared` barrel exports stay stable in
@@ -64,11 +64,11 @@ name.
 
 The shared enum schema is the single spelling of each value list: the TS unions are inferred, the
 existing `*_VALUES` exports derive from `z.enum(...).options`, and drizzle's `pgEnum(...)` consumes
-the same tuple. Read schemas describe the server's current runtime payload exactly â€” including
+the same tuple. Read schemas describe the server's current runtime payload exactly — including
 fields the hand-written copies omitted (`version` on Route and Direction, `ar_marker_enabled` on
 Stop, `is_active` on FareConfiguration, `direction_count`, `active_route_count`,
 `direction_version`, `restriction_warnings`) and excluding fields the wire does not emit
-(`direction_kind`, `derived_from_stop_id`). Schemas are used for types only â€” no Fastify `response`
+(`direction_kind`, `derived_from_stop_id`). Schemas are used for types only — no Fastify `response`
 schema is attached, so no production serialization or field stripping is introduced; the contract
 is proven by a strict integration test that parses each endpoint's success payload against its
 shared response schema and rejects unknown keys.
@@ -83,7 +83,7 @@ per phase on `feat/one-wire-contract` and merged to `dev` through one pull reque
 
 ### Phase 1: Decision record
 
-Entry criteria: grilling rounds 1â€“2 agreed (scope, schema-first authority, wire-neutral policy,
+Entry criteria: grilling rounds 1–2 agreed (scope, schema-first authority, wire-neutral policy,
 type-only response schemas, server/admin derivation, enum authority, strict contract test,
 follow-ups).
 
@@ -91,7 +91,7 @@ Exit criteria: ADR-0037 exists and is committed before any code change in this p
 
 - [x] T001 Add ADR-0037 recording the one-wire-contract rule (shared zod schema is the single
       authority per wire entity; response schemas are type-only, never Fastify response serializers;
-      the export contract stays independent; enum lists are owned by shared) â€” `docs/adr/0037-one-wire-contract.md`
+      the export contract stays independent; enum lists are owned by shared) — `docs/adr/0037-one-wire-contract.md`
 
 ### Phase 2: Shared wire contract
 
@@ -103,25 +103,25 @@ previously exported symbol (except the renamed `detourStopInputSchema`); no cons
 
 - [x] T002 Make the shared enums the single spelling: `STOP_TYPE_VALUES`, `DIRECTION_KIND_VALUES`
       and `RESTRICTION_KIND_VALUES` derive from the zod enum options, and `StopType`,
-      `DirectionKind`, `RestrictionKind` infer from the schemas â€” `packages/shared/src/schemas/domain.ts`,
+      `DirectionKind`, `RestrictionKind` infer from the schemas — `packages/shared/src/schemas/domain.ts`,
       `packages/shared/src/types/domain.ts`
 - [x] T003 Add read wire entity schemas for Route, Stop, Direction, Detour, DetourStop, Restriction
       and FareConfiguration describing the server's current runtime payload (attribution
       `{ userId, name } | null`, ISO-string timestamps, `version` on Route and Direction,
       `ar_marker_enabled` on Stop, `is_active` on FareConfiguration; not `direction_kind` or
-      `derived_from_stop_id`) â€” `packages/shared/src/schemas/domain.ts`
+      `derived_from_stop_id`) — `packages/shared/src/schemas/domain.ts`
 - [x] T004 Rename the input `detourStopSchema` to `detourStopInputSchema`; add the admin-consumed
       endpoint response schemas composed from the entity schemas (route summary/detail, direction
       summary/detail, direction save result, the non-plotted direction create result that omits
       `version`, detour save result, restriction save result, overview with its actual full stop
-      payload replacing the lean `overviewStopSchema`, and the delete result shapes) â€”
+      payload replacing the lean `overviewStopSchema`, and the delete result shapes) —
       `packages/shared/src/schemas/domain.ts`
 - [x] T005 Infer every entity and envelope type from its schema, delete the hand-written entity
       interfaces and keep only `AttributedAccount` / `Attribution`; keep the `@komyuter/shared`
-      barrel unchanged â€” `packages/shared/src/types/domain.ts`, `packages/shared/src/schemas/domain.ts`,
+      barrel unchanged — `packages/shared/src/types/domain.ts`, `packages/shared/src/schemas/domain.ts`,
       `packages/shared/src/index.ts`
 - [x] T006 [P] Add colocated schema tests for the read entity schemas, response envelopes, enum
-      options and the input `detourStopInputSchema` rename â€” `packages/shared/src/schemas/domain.test.ts`
+      options and the input `detourStopInputSchema` rename — `packages/shared/src/schemas/domain.test.ts`
 
 ### Phase 3: Server adoption
 
@@ -134,16 +134,16 @@ no migration.
 - [x] T007 Delete the local entity interfaces in `apps/server/src/domain/entities.ts`
       (`StopEntity`, `DetourEntity`, `DetourStopEntity`, `RestrictionEntity`, `DirectionEntity`,
       `DirectionSummaryEntity`) in favour of the shared types and type every loader's return
-      against them â€” `apps/server/src/domain/entities.ts`
+      against them — `apps/server/src/domain/entities.ts`
 - [x] T008 Type every in-scope handler response (routes, directions, stops, detours, restrictions,
       fare configs) against the shared entity/envelope types, and derive the local input duplicates
-      from the shared input schemas (`PlotStopInput`, server `DetourStopInput`) â€”
+      from the shared input schemas (`PlotStopInput`, server `DetourStopInput`) —
       `apps/server/src/api/routes.ts`, `apps/server/src/api/directions.ts`,
       `apps/server/src/api/stops.ts`, `apps/server/src/api/detours.ts`,
       `apps/server/src/api/restrictions.ts`, `apps/server/src/api/fare-configs.ts`,
       `apps/server/src/domain/derive.ts`
 - [x] T009 Feed the drizzle `pgEnum` value lists from the shared enum options (values unchanged, no
-      migration) â€” `apps/server/src/db/schema.ts`
+      migration) — `apps/server/src/db/schema.ts`
 
 ### Phase 4: Admin adoption
 
@@ -155,28 +155,28 @@ type remains under `apps/admin/src`; UI/view types stay local and unchanged in b
 - [x] T010 Derive the admin route-family wire types from the shared schemas and delete the local
       duplicates (`RouteSummary`, `StopEntity`, `DirectionEntity`, `RouteDetail`,
       `DirectionSaveResult`, `DetourStopEntity`, `DetourStopInput`, `DetourEntity`, payload types,
-      `RestrictionSaveResult`) â€” `apps/admin/src/features/routes/routesApi.ts`
+      `RestrictionSaveResult`) — `apps/admin/src/features/routes/routesApi.ts`
 - [x] T011 Derive the fare wire types (`FareConfigListItem`, `FareConfigDetail`) from the shared
-      schemas â€” `apps/admin/src/features/fares/api.ts`
+      schemas — `apps/admin/src/features/fares/api.ts`
 - [x] T012 Adjust the remaining shared-type consumers to the widened inferred types without
-      changing UI behaviour (overview view model, plotting/detour stores) â€”
+      changing UI behaviour (overview view model, plotting/detour stores) —
       `apps/admin/src/features/routes/overview/helpers.ts`, `apps/admin/src/lib/plottingStore.ts`,
       `apps/admin/src/features/detours/detourStore.ts`
 
 ### Phase 5: Contract verification and records
 
-Entry criteria: Phases 2â€“4 green.
+Entry criteria: Phases 2–4 green.
 
 Exit criteria: the strict wire-contract suite passes against compose Postgres; the roadmap
 candidate is annotated and the follow-up defects are filed; all gates pass and the PR is open to
 `dev`.
 
-- [ ] T013 Add the strict wire-contract integration suite: call every in-scope admin endpoint and
+- [x] T013 Add the strict wire-contract integration suite: call every in-scope admin endpoint and
       strict-parse its success payload against the matching shared response schema (unknown keys
-      rejected) â€” `apps/server/tests/integration/wire-contract.test.ts`
-- [ ] T014 [P] Annotate the roadmap candidate 3 entry with this plan and the delivered schemas, and
-      file the two defects recorded below as GitHub issues â€” `docs/ROADMAP.md`
-- [ ] T015 Run the full gates (see Verification), commit per phase, push the branch and open the PR
+      rejected) — `apps/server/tests/integration/wire-contract.test.ts`
+- [x] T014 [P] Annotate the roadmap candidate 3 entry with this plan and the delivered schemas, and
+      file the two defects recorded below as GitHub issues — `docs/ROADMAP.md`
+- [x] T015 Run the full gates (see Verification), commit per phase, push the branch and open the PR
       to `dev`
 
 ## Dependencies and blockers
@@ -188,19 +188,19 @@ candidate is annotated and the follow-up defects are filed; all gates pass and t
   schema describes an existing response.
 - Implementation starts only after the plan review supplies the go signal; this plan is committed as
   `in-review` first.
-- The admin derivation (T010â€“T012) depends on the shared inferred types (Phase 2) and the server
+- The admin derivation (T010–T012) depends on the shared inferred types (Phase 2) and the server
   read shapes being fixed (Phase 3), so a mismatch fails the typecheck before the contract test
   exists.
 
 ## Risks
 
-| Risk                                                                         | Likelihood | Impact | Mitigation                                                                                                      |
-| ---------------------------------------------------------------------------- | ---------- | ------ | --------------------------------------------------------------------------------------------------------------- |
-| A read schema faithfully describes the old type instead of the runtime wire  | Medium     | High   | Write each read schema from the handler's actual output shape; T013 strict-parses every endpoint response       |
-| Deriving admin payloads from schemas widens accepted types (optional fields) | Medium     | Medium | Typecheck gates T010â€“T012; no runtime validation or payload change; any revealed looseness is a type-only fix |
-| Overview's aligned full-stop schema widens `OverviewRouteEntity` stops       | Medium     | Medium | Compile-only change; verify the overview view model and caches in T012                                          |
-| Drizzle `pgEnum` rejects the zod-derived tuple at the type level             | Low        | Low    | Values are identical literals; if typing fights, keep the drizzle tuple and hold a shared-values parity test    |
-| Someone attaches the read schemas as Fastify response schemas later          | Low        | Medium | ADR-0037 records the type-only decision; response serialization would strip fields the admin relies on          |
+| Risk                                                                         | Likelihood | Impact | Mitigation                                                                                                    |
+| ---------------------------------------------------------------------------- | ---------- | ------ | ------------------------------------------------------------------------------------------------------------- |
+| A read schema faithfully describes the old type instead of the runtime wire  | Medium     | High   | Write each read schema from the handler's actual output shape; T013 strict-parses every endpoint response     |
+| Deriving admin payloads from schemas widens accepted types (optional fields) | Medium     | Medium | Typecheck gates T010–T012; no runtime validation or payload change; any revealed looseness is a type-only fix |
+| Overview's aligned full-stop schema widens `OverviewRouteEntity` stops       | Medium     | Medium | Compile-only change; verify the overview view model and caches in T012                                        |
+| Drizzle `pgEnum` rejects the zod-derived tuple at the type level             | Low        | Low    | Values are identical literals; if typing fights, keep the drizzle tuple and hold a shared-values parity test  |
+| Someone attaches the read schemas as Fastify response schemas later          | Low        | Medium | ADR-0037 records the type-only decision; response serialization would strip fields the admin relies on        |
 
 ## Rollout and rollback
 
@@ -210,10 +210,10 @@ is involved.
 
 ## Verification and definition of done
 
-- `corepack pnpm --filter @komyuter/shared test` â€” existing suites plus the new colocated schema
+- `corepack pnpm --filter @komyuter/shared test` — existing suites plus the new colocated schema
   tests are green.
-- `corepack pnpm --filter admin test` â€” full suite green.
-- `corepack pnpm --filter server test` â€” unit half green; integration half green with compose
+- `corepack pnpm --filter admin test` — full suite green.
+- `corepack pnpm --filter server test` — unit half green; integration half green with compose
   Postgres, including the strict wire-contract suite.
 - `corepack pnpm typecheck`, `corepack pnpm lint`, `corepack pnpm format:check` pass.
 - No hand-written duplicate of a shared wire entity, response envelope or input schema remains in
@@ -238,22 +238,22 @@ The wire-neutral work describes these truthfully; fixing them is separate work.
   endpoint schema describes the omission; the inconsistency gets a GitHub issue.
 - **Fields present in DB/export but on no wire response**: `direction_kind` and
   `derived_from_stop_id` are not added to the read schemas because no endpoint emits them.
-- **Duplicated `iso()` helper** in seven server modules â€” remains roadmap candidate 7 (read-model
+- **Duplicated `iso()` helper** in seven server modules — remains roadmap candidate 7 (read-model
   seam).
 - **Admin payload types lacked `stop_order` / `detour_id`**: derived types expose the input
   schema's optional fields; no request shape or runtime behaviour changes.
-- **Out of scope**: Accounts/Roles DTOs, the independent export contract (ADR-0034 Â§3), `apps/mobile`,
+- **Out of scope**: Accounts/Roles DTOs, the independent export contract (ADR-0034 §3), `apps/mobile`,
   admin UI/view types, and database migrations.
 
 ## Progress
 
-- 2027-01-01: Plan created on `feat/one-wire-contract`; grilling rounds 1â€“2 settled scope (all
+- 2027-01-01: Plan created on `feat/one-wire-contract`; grilling rounds 1–2 settled scope (all
   seven domain wire entities plus admin-consumed envelopes; Accounts/Roles and mobile out),
   schema-first authority with inferred types, wire-neutral behaviour policy, type-only response
   schemas proven by a strict integration contract test, server/admin derivation, shared enum
   authority including drizzle, the two-file shared module layout and naming, ADR-0037 first, and
   the recorded follow-ups.
-- 2027-01-01: T001 done â€” `docs/adr/0037-one-wire-contract.md` records the one-wire-contract rule
+- 2027-01-01: T001 done — `docs/adr/0037-one-wire-contract.md` records the one-wire-contract rule
   and is committed before any code change.
 - 2027-01-01: T002–T006 done — shared zod schemas own the read entities and response envelopes
   (strict), enums own their value lists, `detourStopSchema` renamed `detourStopInputSchema`, all
@@ -263,4 +263,7 @@ The wire-neutral work describes these truthfully; fixing them is separate work.
   shared schemas, drizzle enums fed from shared value tuples; server typecheck and 205 unit tests green.
 - 2027-01-01: T010–T012 done — admin route/fare wire types inferred from shared schemas, local
   duplicates deleted, direction list typed as the summary payload, metadata cache keeps
-  direction_count, test fixtures carry the real fields; admin typecheck and tests green.
+  `direction_count`, test fixtures carry the real fields; admin typecheck and tests green.
+- 2027-01-01: T013–T015 done — strict wire-contract integration suite added and green against
+  compose Postgres; roadmap candidate 3 annotated; follow-ups #126 (overview over-fetch) and #127
+  (non-plotted direction create omits `version`) filed; all gates run and the plan is complete.
