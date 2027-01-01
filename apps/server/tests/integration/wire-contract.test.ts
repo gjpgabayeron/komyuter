@@ -15,6 +15,7 @@ import {
   deleteDirectionOperation,
   deleteRouteOperation,
   deleteStopOperation,
+  directionCreatePlottedRequestSchema,
   getDirectionOperation,
   getFareConfigOperation,
   getRouteOperation,
@@ -401,5 +402,63 @@ describe("Wire contract (ADR-0037, ADR-0038)", () => {
     expect([...seen].sort()).toEqual(
       ADMIN_OPERATIONS.map((operation) => operation.id).sort(),
     );
+  });
+
+  it("keeps the shared geometry rule behind a schema-valid plotted contract", async () => {
+    const routeId = uniqueRouteId("wire-geometry");
+    const created = await call(createRouteOperation, {
+      body: {
+        route_id: routeId,
+        name: "Wire Geometry Route",
+        short_name: "WG",
+      },
+    });
+    const body = {
+      label: "To End",
+      base_polyline: LINE,
+      stops: [
+        {
+          name: "Start",
+          type: "terminal" as const,
+          location: point(A),
+          stop_order: 1,
+        },
+        {
+          name: "Far",
+          type: "major_stop" as const,
+          location: point([122.7, 10.9]),
+          stop_order: 2,
+        },
+        {
+          name: "End",
+          type: "major_stop" as const,
+          location: point(B),
+          stop_order: 3,
+        },
+      ],
+    };
+    expect(directionCreatePlottedRequestSchema.safeParse(body).success).toBe(
+      true,
+    );
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/admin/routes/${routeId}/directions`,
+      headers: auth(),
+      payload: body,
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({
+      success: false,
+      error: { code: "VALIDATION_ERROR" },
+    });
+
+    expect(
+      await call(listDirectionsOperation, { params: { routeId } }),
+    ).toEqual([]);
+    await call(deleteRouteOperation, {
+      params: { routeId },
+      query: { base_version: created.version },
+    });
   });
 });
