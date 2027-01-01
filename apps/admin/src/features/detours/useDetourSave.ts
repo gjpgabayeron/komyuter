@@ -257,7 +257,8 @@ export function useDetourSave() {
       return {
         ok: true,
         directionVersion: saved.direction_version ?? baseVersion,
-        restrictionWarnings: saved.restriction_warnings ?? [],
+        // A create response carries no restriction warnings (only an update does).
+        restrictionWarnings: [],
       };
     } catch (error) {
       if (

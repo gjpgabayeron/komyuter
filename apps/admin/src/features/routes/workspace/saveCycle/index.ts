@@ -5,6 +5,7 @@ import type { DraftStop, RouteMetaDraft } from "@/lib/plottingStore";
 import type {
   CreateDirectionPayload,
   DirectionSaveResult,
+  Route,
   RouteDetail,
   RouteSummary,
 } from "@/features/routes/routesApi";
@@ -103,7 +104,7 @@ export interface SaveCycleDeps {
   persistDirection(
     request: DirectionWriteRequest,
   ): Promise<DirectionSaveResult>;
-  persistMetadata(request: MetadataWriteRequest): Promise<RouteSummary>;
+  persistMetadata(request: MetadataWriteRequest): Promise<Route>;
   children: {
     detour(baseVersion: number): Promise<ChildResult>;
     restriction(baseVersion: number): Promise<ChildResult>;
@@ -128,7 +129,7 @@ export type MetadataApplied =
       kind: "written";
       meta: RouteMetaDraft;
       version: number;
-      updated: RouteSummary;
+      updated: Route;
     }
   | { kind: "adopted"; meta: RouteMetaDraft; version: number };
 

@@ -4,6 +4,7 @@ import { routeKeys } from "@/lib/queryKeys";
 import type {
   DirectionEntity,
   DirectionSaveResult,
+  Route,
   RouteDetail,
   RouteSummary,
 } from "./routesApi";
@@ -37,17 +38,10 @@ function toDirection(
     created_by: result.created_by,
     updated_by: result.updated_by,
     stops: result.stops,
-  };
-}
-
-function leanStop(
-  stop: DirectionSaveResult["stops"][number],
-): OverviewRouteEntity["stops"][number] {
-  return {
-    stop_id: stop.stop_id,
-    name: stop.name,
-    type: stop.type,
-    location: stop.location,
+    // The save payload carries stops only; the detail cache's detour and
+    // restriction lists stay owned by their own queries.
+    detours: [],
+    restrictions: [],
   };
 }
 
@@ -78,7 +72,7 @@ export function patchRouteFromSave(
               ...entry,
               base_polyline: result.base_polyline,
               return_polyline: result.return_direction.base_polyline,
-              stops: result.stops.map(leanStop),
+              stops: result.stops,
             }
           : entry,
       );
@@ -88,10 +82,7 @@ export function patchRouteFromSave(
 
 /** After a route metadata update: patch the detail route row, the overview
  *  entry, and the list summary row — no refetch. */
-export function patchRouteMeta(
-  queryClient: QueryClient,
-  route: RouteSummary,
-): void {
+export function patchRouteMeta(queryClient: QueryClient, route: Route): void {
   queryClient.setQueryData<RouteDetail>(
     routeKeys.detail(route.route_id),
     (current) => {
@@ -129,8 +120,9 @@ export function patchRouteMeta(
   );
   queryClient.setQueryData<RouteSummary[]>(routeKeys.all, (current) => {
     if (!current) return current;
+    // The PUT response carries no `direction_count`; keep the cached count.
     return current.map((row) =>
-      row.route_id === route.route_id ? route : row,
+      row.route_id === route.route_id ? { ...row, ...route } : row,
     );
   });
 }

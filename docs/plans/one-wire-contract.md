@@ -1,4 +1,4 @@
-﻿---
+---
 status: in-review
 date: 2027-01-01
 ---
@@ -152,13 +152,13 @@ Entry criteria: Phase 2 and Phase 3 green.
 Exit criteria: admin suite and typecheck green; no hand-written wire entity, envelope or payload
 type remains under `apps/admin/src`; UI/view types stay local and unchanged in behaviour.
 
-- [ ] T010 Derive the admin route-family wire types from the shared schemas and delete the local
+- [x] T010 Derive the admin route-family wire types from the shared schemas and delete the local
       duplicates (`RouteSummary`, `StopEntity`, `DirectionEntity`, `RouteDetail`,
       `DirectionSaveResult`, `DetourStopEntity`, `DetourStopInput`, `DetourEntity`, payload types,
       `RestrictionSaveResult`) â€” `apps/admin/src/features/routes/routesApi.ts`
-- [ ] T011 Derive the fare wire types (`FareConfigListItem`, `FareConfigDetail`) from the shared
+- [x] T011 Derive the fare wire types (`FareConfigListItem`, `FareConfigDetail`) from the shared
       schemas â€” `apps/admin/src/features/fares/api.ts`
-- [ ] T012 Adjust the remaining shared-type consumers to the widened inferred types without
+- [x] T012 Adjust the remaining shared-type consumers to the widened inferred types without
       changing UI behaviour (overview view model, plotting/detour stores) â€”
       `apps/admin/src/features/routes/overview/helpers.ts`, `apps/admin/src/lib/plottingStore.ts`,
       `apps/admin/src/features/detours/detourStore.ts`
@@ -261,3 +261,6 @@ The wire-neutral work describes these truthfully; fixing them is separate work.
 - 2027-01-01: T007–T009 done — server entity interfaces deleted in favour of shared inferred types,
   in-scope handler responses typed against shared entities/envelopes, input duplicates derived from
   shared schemas, drizzle enums fed from shared value tuples; server typecheck and 205 unit tests green.
+- 2027-01-01: T010–T012 done — admin route/fare wire types inferred from shared schemas, local
+  duplicates deleted, direction list typed as the summary payload, metadata cache keeps
+  direction_count, test fixtures carry the real fields; admin typecheck and tests green.

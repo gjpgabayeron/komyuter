@@ -39,6 +39,7 @@ function stopEntity(
     type: "waiting_area",
     location: { type: "Point", coordinates },
     is_guaranteed_service: true,
+    ar_marker_enabled: true,
     landmark_hint: null,
     notes: null,
     is_active: true,

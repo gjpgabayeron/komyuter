@@ -16,6 +16,7 @@ const persisted: StopEntity = {
   type: "waiting_area" as StopEntity["type"],
   location: { type: "Point", coordinates: [121.047, 14.565] },
   is_guaranteed_service: false,
+  ar_marker_enabled: true,
   landmark_hint: "Beside the barangay hall",
   notes: "Night trips skip this stop",
   is_active: true,

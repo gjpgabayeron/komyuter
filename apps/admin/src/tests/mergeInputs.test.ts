@@ -46,6 +46,7 @@ const serverStop: StopEntity = {
   type: "terminal",
   location: { type: "Point", coordinates: A },
   is_guaranteed_service: true,
+  ar_marker_enabled: true,
   landmark_hint: "Beside the plaza",
   notes: null,
   is_active: true,
@@ -69,6 +70,8 @@ const direction: DirectionEntity = {
   created_by: null,
   updated_by: null,
   stops: [serverStop],
+  detours: [],
+  restrictions: [],
 };
 
 const route: RouteDetail = {

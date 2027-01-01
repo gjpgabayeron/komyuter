@@ -43,6 +43,7 @@ const stopEntity = (
   type: "terminal",
   location: { type: "Point", coordinates: location },
   is_guaranteed_service: false,
+  ar_marker_enabled: false,
   landmark_hint: null,
   notes: null,
   is_active: true,
@@ -66,6 +67,8 @@ const direction: DirectionEntity = {
   created_by: null,
   updated_by: null,
   stops: [stopEntity("s1", "One", A), stopEntity("s2", "Two", B)],
+  detours: [],
+  restrictions: [],
 };
 
 const detail: RouteDetail = {
@@ -282,7 +285,7 @@ describe("saveCycle rules", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.payload.label).toBe("To Two");
-      expect(result.payload.stops.map((stop) => stop.stop_id)).toEqual([
+      expect((result.payload.stops ?? []).map((stop) => stop.stop_id)).toEqual([
         "s1",
         "s2",
       ]);

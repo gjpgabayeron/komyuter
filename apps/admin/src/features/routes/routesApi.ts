@@ -1,138 +1,96 @@
+import type { z } from "zod";
+import {
+  createDetourSchema,
+  createDirectionSchema,
+  createRestrictionSchema,
+  createRouteSchema,
+  updateDetourSchema,
+  updateDirectionSchema,
+  updateRestrictionSchema,
+} from "@komyuter/shared";
 import type {
-  Attribution,
   CoordinatePair,
-  GeoLineString,
-  GeoPoint,
+  Detour,
+  DetourDeleteResult,
+  DetourSaveResult,
+  DetourStop,
+  DetourStopInput,
+  DetourUpdateResult,
+  DirectionDetail,
+  DirectionSaveResult,
+  DirectionSummary,
   OverviewRouteEntity,
+  PlotStopInput,
   Restriction,
-  RestrictionKind,
+  RestrictionDeleteResult,
+  RestrictionSaveResult as SharedRestrictionSaveResult,
+  Route,
+  RouteDeleteResult,
+  RouteDetail,
+  RouteSummary,
   SnappedPath,
-  StopType,
+  Stop,
+  StopDeleteResult,
 } from "@komyuter/shared";
 import { api } from "@/lib/api";
 
-/** GET /api/admin/routes row. */
-export interface RouteSummary {
-  route_id: string;
-  name: string;
-  short_name: string;
-  color: string | null;
-  is_active: boolean;
-  fare_config_id: string | null;
-  /** Route Version (ADR-0020): the base a metadata save sends back. */
-  version: number;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-  direction_count: number;
-}
+// Wire types are inferred from the shared schemas (ADR-0037); these aliases
+// keep the admin's existing import names and stay type-only.
 
-export interface StopEntity {
-  stop_id: string;
-  direction_id: string;
-  name: string;
-  stop_order: number;
-  type: StopType;
-  location: GeoPoint;
-  is_guaranteed_service: boolean;
-  landmark_hint: string | null;
-  notes: string | null;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
+/** GET /api/admin/routes row and POST /api/admin/routes result. */
+export type { RouteSummary };
 
-export interface DirectionEntity {
-  direction_id: string;
-  route_id: string;
-  label: string;
-  base_polyline: GeoLineString;
-  origin_stop_id: string | null;
-  destination_stop_id: string | null;
-  is_active: boolean;
-  /** Direction Version (ADR-0020): the base a plotted save sends back. */
-  version: number;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-  /** Present in the RouteDetail flow (detail endpoint embeds stops); NOT
-   *  populated by the directions LIST endpoint (`loadDirectionSummary`), so
-   *  list-driven consumers must fetch stops via the dedicated stops query. */
-  stops: StopEntity[];
-}
+/** PUT /api/admin/routes/:routeId result (no `direction_count` on the wire). */
+export type { Route };
 
 /** GET /api/admin/routes/:routeId row. */
-export interface RouteDetail {
-  route_id: string;
-  name: string;
-  short_name: string;
-  color: string | null;
-  is_active: boolean;
-  fare_config_id: string | null;
-  version: number;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-  directions: DirectionEntity[];
-}
+export type { RouteDetail };
 
-export interface CreateRoutePayload {
-  name: string;
-  short_name: string;
-  color?: string | null;
-  fare_config_id?: string | null;
-  is_active?: boolean;
-}
+export type RouteDeletePayload = RouteDeleteResult;
 
-export interface SaveStopPayload {
-  /** The id this stop already has on the server (ADR-0031). A stop the
-   *  plotter just placed sends no id; the save names it. */
-  stop_id?: string;
-  name: string;
-  type: StopType;
-  location: GeoPoint;
-  is_guaranteed_service?: boolean;
-  landmark_hint?: string | null;
-  notes?: string | null;
-}
+/** Wire Stop entity. */
+export type StopEntity = Stop;
+export type StopDeletePayload = StopDeleteResult;
 
-export interface CreateDirectionPayload {
-  label: string;
-  base_polyline: GeoLineString;
-  stops: SaveStopPayload[];
-}
+/** Full Direction embedded in RouteDetail (stops, detours, restrictions). */
+export type DirectionEntity = DirectionDetail;
+export type { DirectionSummary };
+
+export type CreateRoutePayload = z.infer<typeof createRouteSchema>;
+
+/** A plotted-save stop input; the id the row already has rides along. */
+export type SaveStopPayload = PlotStopInput;
+
+export type CreateDirectionPayload = z.infer<typeof createDirectionSchema>;
 
 /** A replace carries the Direction Version it was based on (ADR-0020). */
-export type ReplaceDirectionPayload = CreateDirectionPayload & {
-  base_version: number;
-};
+export type ReplaceDirectionPayload = z.infer<typeof updateDirectionSchema>;
 
-/** Flat base-direction payload returned by the atomic save + its derived return. */
-export interface DirectionSaveResult {
-  direction_id: string;
-  route_id: string;
-  label: string;
-  base_polyline: GeoLineString;
-  origin_stop_id: string | null;
-  destination_stop_id: string | null;
-  is_active: boolean;
-  version: number;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-  stops: StopEntity[];
-  /** Warnings for active main-route restrictions whose positional range no
-   *  longer matches the polyline this save persisted. The save succeeds; the
-   *  operator can re-range them against the saved path. */
-  restriction_warnings?: string[];
-  return_direction: Omit<DirectionSaveResult, "return_direction">;
-}
+export type { DirectionSaveResult };
+
+/** A stop owned by a detour (never part of the base chain). */
+export type DetourStopEntity = DetourStop;
+
+/** A detour-stop authoring input (order comes from the array position). */
+export type { DetourStopInput };
+
+export type DetourEntity = Detour;
+
+export type SaveDetourPayload = z.infer<typeof createDetourSchema>;
+
+export type UpdateDetourPayload = z.infer<typeof updateDetourSchema>;
+
+/** A restriction's writable fields. `from`/`to` are base-polyline indices. */
+export type SaveRestrictionPayload = z.infer<typeof createRestrictionSchema>;
+
+export type UpdateRestrictionPayload = z.infer<typeof updateRestrictionSchema>;
+
+/** A restriction plus the Direction Version its write produced. */
+export type RestrictionSaveResult = SharedRestrictionSaveResult;
+
+export type RestrictionDeactivateResult = RestrictionDeleteResult;
+
+export type { DetourSaveResult, DetourUpdateResult, DetourDeleteResult };
 
 export async function listRoutes(): Promise<RouteSummary[]> {
   const { data } = await api.get<RouteSummary[]>("/api/admin/routes");
@@ -159,8 +117,8 @@ export async function createRoute(
 export async function deleteRoute(
   routeId: string,
   baseVersion: number,
-): Promise<{ route_id: string }> {
-  const { data } = await api.delete<{ route_id: string }>(
+): Promise<RouteDeleteResult> {
+  const { data } = await api.delete<RouteDeleteResult>(
     `/api/admin/routes/${routeId}?base_version=${baseVersion}`,
   );
   return data;
@@ -175,11 +133,8 @@ export async function updateRoute(
       "name" | "short_name" | "color" | "fare_config_id"
     > & { is_active?: boolean }
   > & { base_version: number },
-): Promise<RouteSummary> {
-  const { data } = await api.put<RouteSummary>(
-    `/api/admin/routes/${routeId}`,
-    patch,
-  );
+): Promise<Route> {
+  const { data } = await api.put<Route>(`/api/admin/routes/${routeId}`, patch);
   return data;
 }
 
@@ -190,17 +145,15 @@ export async function getRoute(routeId: string): Promise<RouteDetail> {
 
 export async function listDirections(
   routeId: string,
-): Promise<DirectionEntity[]> {
-  const { data } = await api.get<DirectionEntity[]>(
+): Promise<DirectionSummary[]> {
+  const { data } = await api.get<DirectionSummary[]>(
     `/api/admin/routes/${routeId}/directions`,
   );
   return data;
 }
 
-export async function getDirectionStops(
-  directionId: string,
-): Promise<StopEntity[]> {
-  const { data } = await api.get<StopEntity[]>(
+export async function getDirectionStops(directionId: string): Promise<Stop[]> {
+  const { data } = await api.get<Stop[]>(
     `/api/admin/directions/${directionId}/stops`,
   );
   return data;
@@ -241,78 +194,8 @@ export async function snapPreview(
   return data;
 }
 
-/** A stop owned by a detour (never part of the base chain). */
-export interface DetourStopEntity {
-  detour_stop_id: string;
-  detour_id: string;
-  stop_order: number;
-  name: string;
-  location: GeoPoint;
-  type: StopType;
-  is_guaranteed_service: boolean;
-  landmark_hint: string | null;
-  notes: string | null;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
-
-/** A detour-stop authoring input (order comes from the array position). */
-export interface DetourStopInput {
-  /** The existing row this input replaces (D1). Unknown ids create a stop. */
-  detour_stop_id?: string;
-  name: string;
-  location: GeoPoint;
-  type?: StopType;
-  is_guaranteed_service?: boolean;
-  landmark_hint?: string | null;
-  notes?: string | null;
-}
-
-export interface DetourEntity {
-  detour_id: string;
-  direction_id: string;
-  label: string;
-  entry: GeoPoint;
-  exit: GeoPoint;
-  detour_polyline: GeoLineString;
-  additional_distance_meters: number | null;
-  commuter_instruction: string;
-  driver_instruction: string | null;
-  detour_stops: DetourStopEntity[];
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-  /** The Direction Version the write produced (M2d aggregate versioning). */
-  direction_version?: number;
-  /** RA-10: detour-scoped ranges the loop move invalidated. */
-  restriction_warnings?: string[];
-}
-
-export interface SaveDetourPayload {
-  /** The Direction Version this write is based on (M2d). */
-  base_version?: number;
-  label: string;
-  entry: GeoPoint;
-  exit: GeoPoint;
-  detour_polyline: GeoLineString;
-  additional_distance_meters?: number | null;
-  commuter_instruction: string;
-  driver_instruction?: string | null;
-  detour_stops?: DetourStopInput[] | null;
-}
-
-export type UpdateDetourPayload = Partial<SaveDetourPayload> & {
-  is_active?: boolean;
-};
-
-export async function listDetours(
-  directionId: string,
-): Promise<DetourEntity[]> {
-  const { data } = await api.get<DetourEntity[]>(
+export async function listDetours(directionId: string): Promise<Detour[]> {
+  const { data } = await api.get<Detour[]>(
     `/api/admin/directions/${directionId}/detours`,
   );
   return data;
@@ -321,8 +204,8 @@ export async function listDetours(
 export async function createDetour(
   directionId: string,
   payload: SaveDetourPayload,
-): Promise<DetourEntity> {
-  const { data } = await api.post<DetourEntity>(
+): Promise<DetourSaveResult> {
+  const { data } = await api.post<DetourSaveResult>(
     `/api/admin/directions/${directionId}/detours`,
     payload,
   );
@@ -332,8 +215,8 @@ export async function createDetour(
 export async function updateDetour(
   detourId: string,
   patch: UpdateDetourPayload,
-): Promise<DetourEntity> {
-  const { data } = await api.put<DetourEntity>(
+): Promise<DetourUpdateResult> {
+  const { data } = await api.put<DetourUpdateResult>(
     `/api/admin/detours/${detourId}`,
     patch,
   );
@@ -343,32 +226,12 @@ export async function updateDetour(
 export async function deleteDetour(
   detourId: string,
   baseVersion: number,
-): Promise<{ detour_id: string; direction_version: number }> {
-  const { data } = await api.delete<{
-    detour_id: string;
-    direction_version: number;
-  }>(`/api/admin/detours/${detourId}?base_version=${baseVersion}`);
+): Promise<DetourDeleteResult> {
+  const { data } = await api.delete<DetourDeleteResult>(
+    `/api/admin/detours/${detourId}?base_version=${baseVersion}`,
+  );
   return data;
 }
-
-/** A restriction's writable fields. `from`/`to` are base-polyline indices. */
-export interface SaveRestrictionPayload {
-  /** The Direction Version this write is based on (M2d). */
-  base_version?: number;
-  from_coord_index: number;
-  to_coord_index: number;
-  kind: RestrictionKind;
-  note?: string | null;
-}
-
-export type UpdateRestrictionPayload = Partial<SaveRestrictionPayload> & {
-  is_active?: boolean;
-};
-
-/** A restriction plus the Direction Version its write produced. */
-export type RestrictionSaveResult = Restriction & {
-  direction_version?: number;
-};
 
 export async function listRestrictions(
   directionId: string,
@@ -404,15 +267,9 @@ export async function updateRestriction(
 export async function deactivateRestriction(
   restrictionId: string,
   baseVersion: number,
-): Promise<{
-  restriction_id: string;
-  is_active: boolean;
-  direction_version: number;
-}> {
-  const { data } = await api.delete<{
-    restriction_id: string;
-    is_active: boolean;
-    direction_version: number;
-  }>(`/api/admin/restrictions/${restrictionId}?base_version=${baseVersion}`);
+): Promise<RestrictionDeleteResult> {
+  const { data } = await api.delete<RestrictionDeleteResult>(
+    `/api/admin/restrictions/${restrictionId}?base_version=${baseVersion}`,
+  );
   return data;
 }

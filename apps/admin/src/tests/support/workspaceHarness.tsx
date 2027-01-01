@@ -1,4 +1,4 @@
-﻿/* eslint-disable react-refresh/only-export-components -- test utility, not app code */
+/* eslint-disable react-refresh/only-export-components -- test utility, not app code */
 import { useEffect } from "react";
 import type { ReactNode } from "react";
 import { render, type RenderResult } from "@testing-library/react";
@@ -329,6 +329,8 @@ export function routeDetailFixture(version = 3): RouteDetail {
         created_by: attribution,
         updated_by: attribution,
         stops: [],
+        detours: [],
+        restrictions: [],
       },
     ],
   };
