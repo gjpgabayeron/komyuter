@@ -84,6 +84,24 @@ const updateRouteRequestSchema = updateRouteSchema
   .omit({ route_id: true })
   .extend({ base_version: z.number().int().min(1) });
 
+const baseVersionBodySchema = z.object({
+  base_version: z.number().int().min(1),
+});
+
+/** Versioned detour/restriction writes always carry a required base_version. */
+export const detourCreateRequestSchema = createDetourSchema.extend(
+  baseVersionBodySchema.shape,
+);
+export const detourUpdateRequestSchema = updateDetourSchema.extend(
+  baseVersionBodySchema.shape,
+);
+export const restrictionCreateRequestSchema = createRestrictionSchema.extend(
+  baseVersionBodySchema.shape,
+);
+export const restrictionUpdateRequestSchema = updateRestrictionSchema.extend(
+  baseVersionBodySchema.shape,
+);
+
 // Routes
 
 export const listRoutesOperation = defineOperation({
@@ -270,7 +288,7 @@ export const createDetourOperation = defineOperation({
   id: "createDetour",
   method: "POST",
   path: "/api/admin/directions/:directionId/detours",
-  request: { params: directionParamsSchema, body: createDetourSchema },
+  request: { params: directionParamsSchema, body: detourCreateRequestSchema },
   response: detourSaveResultSchema,
   successStatus: 201,
 });
@@ -279,7 +297,7 @@ export const updateDetourOperation = defineOperation({
   id: "updateDetour",
   method: "PUT",
   path: "/api/admin/detours/:detourId",
-  request: { params: detourParamsSchema, body: updateDetourSchema },
+  request: { params: detourParamsSchema, body: detourUpdateRequestSchema },
   response: detourUpdateResultSchema,
   successStatus: 200,
 });
@@ -308,7 +326,10 @@ export const createRestrictionOperation = defineOperation({
   id: "createRestriction",
   method: "POST",
   path: "/api/admin/directions/:directionId/restrictions",
-  request: { params: directionParamsSchema, body: createRestrictionSchema },
+  request: {
+    params: directionParamsSchema,
+    body: restrictionCreateRequestSchema,
+  },
   response: restrictionSaveResultSchema,
   successStatus: 201,
 });
@@ -317,7 +338,10 @@ export const updateRestrictionOperation = defineOperation({
   id: "updateRestriction",
   method: "PUT",
   path: "/api/admin/restrictions/:restrictionId",
-  request: { params: restrictionParamsSchema, body: updateRestrictionSchema },
+  request: {
+    params: restrictionParamsSchema,
+    body: restrictionUpdateRequestSchema,
+  },
   response: restrictionSaveResultSchema,
   successStatus: 200,
 });
