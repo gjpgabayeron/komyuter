@@ -19,6 +19,8 @@ import {
   type Polyline,
   type Restriction,
   type RestrictionScope,
+  type RouteMeta,
+  type StopLink,
 } from "../document/types";
 import { acceptsResult, serializeSession } from "./effects";
 import {
@@ -45,6 +47,8 @@ import {
   type RestrictionDraft,
   type SaveOutcome,
   type Selection,
+  type SnapStatus,
+  type StopPatch,
   type SessionEffect,
   type SessionIntent,
   type SessionState,
@@ -1734,6 +1738,250 @@ function deleteDetour(session: EditingSession, id: EntityId): ReduceResult {
     focused,
   });
 }
+// ---------------------------------------------------------------------------
+// Plotting intents (Phase 4, T118): the base chain, the road path, the route
+// metadata and the snap status are intents on the same session document.
+// ---------------------------------------------------------------------------
+
+function withStops(
+  document: DirectionDocument,
+  stops: readonly StopLink[],
+): DirectionDocument {
+  return { ...document, stops };
+}
+
+function addStop(
+  session: EditingSession,
+  stop: StopLink,
+  at: number,
+): ReduceResult {
+  if (
+    session.working.stops.some((candidate) =>
+      sameEntityId(candidate.id, stop.id),
+    )
+  ) {
+    return openUnchanged(session);
+  }
+  const changed = pushChange(
+    session,
+    withStops(session.working, [...session.working.stops, stop]),
+    { label: "Add stop", at },
+  );
+  return openResult(changed.session, changed.effects);
+}
+
+function insertStopAfter(
+  session: EditingSession,
+  afterId: EntityId | null,
+  stop: StopLink,
+  at: number,
+): ReduceResult {
+  const stops = session.working.stops;
+  let index = 0;
+  if (afterId !== null) {
+    const found = stops.findIndex((candidate) =>
+      sameEntityId(candidate.id, afterId),
+    );
+    if (found === -1) return openUnchanged(session);
+    index = found + 1;
+  }
+  if (stops.some((candidate) => sameEntityId(candidate.id, stop.id))) {
+    return openUnchanged(session);
+  }
+  const next = [...stops.slice(0, index), stop, ...stops.slice(index)];
+  const changed = pushChange(session, withStops(session.working, next), {
+    label: "Add stop",
+    at,
+  });
+  return openResult(changed.session, changed.effects);
+}
+
+function updateStop(
+  session: EditingSession,
+  id: EntityId,
+  patch: StopPatch,
+  at: number,
+): ReduceResult {
+  const index = session.working.stops.findIndex((candidate) =>
+    sameEntityId(candidate.id, id),
+  );
+  if (index === -1) return openUnchanged(session);
+  const stop = session.working.stops[index];
+  const nextStop: StopLink = {
+    ...stop,
+    ...(patch.name !== undefined ? { name: patch.name } : {}),
+    ...(patch.type !== undefined ? { type: patch.type } : {}),
+    ...(patch.isGuaranteedService !== undefined
+      ? { isGuaranteedService: patch.isGuaranteedService }
+      : {}),
+    ...(patch.arMarkerEnabled !== undefined
+      ? { arMarkerEnabled: patch.arMarkerEnabled }
+      : {}),
+    ...(patch.landmarkHint !== undefined
+      ? { landmarkHint: patch.landmarkHint }
+      : {}),
+    ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+    ...(patch.isActive !== undefined ? { isActive: patch.isActive } : {}),
+  };
+  const textField =
+    patch.name !== undefined
+      ? "name"
+      : patch.landmarkHint !== undefined
+        ? "landmarkHint"
+        : patch.notes !== undefined
+          ? "notes"
+          : undefined;
+  const coalesceKey = textField
+    ? `stop:${entityIdKey(id)}:${textField}`
+    : undefined;
+  const stops = session.working.stops.map((candidate, i) =>
+    i === index ? nextStop : candidate,
+  );
+  const changed = pushChange(session, withStops(session.working, stops), {
+    label: "Stop details",
+    at,
+    coalesceKey,
+  });
+  return openResult(changed.session, changed.effects);
+}
+
+function moveStop(
+  session: EditingSession,
+  id: EntityId,
+  location: LonLat,
+  at: number,
+): ReduceResult {
+  const stops = session.working.stops;
+  if (!stops.some((candidate) => sameEntityId(candidate.id, id))) {
+    return openUnchanged(session);
+  }
+  const next = stops.map((candidate) =>
+    sameEntityId(candidate.id, id) ? { ...candidate, location } : candidate,
+  );
+  const changed = pushChange(session, withStops(session.working, next), {
+    label: "Move stop",
+    at,
+    coalesceKey: `stop:${entityIdKey(id)}:move`,
+  });
+  return openResult(changed.session, changed.effects);
+}
+
+function reorderStop(
+  session: EditingSession,
+  from: number,
+  to: number,
+  at: number,
+): ReduceResult {
+  const stops = session.working.stops;
+  if (
+    !Number.isInteger(from) ||
+    !Number.isInteger(to) ||
+    from < 0 ||
+    from >= stops.length ||
+    to < 0 ||
+    to > stops.length ||
+    from === to
+  ) {
+    return openUnchanged(session);
+  }
+  const next = stops.slice();
+  const [moved] = next.splice(from, 1);
+  // The old `reorderStop` inserted BEFORE the target row; an upward move
+  // therefore shifts the destination index by one.
+  const target = to > from ? to - 1 : to;
+  next.splice(target, 0, moved);
+  const changed = pushChange(session, withStops(session.working, next), {
+    label: "Reorder stops",
+    at,
+  });
+  return openResult(changed.session, changed.effects);
+}
+
+function removeStop(
+  session: EditingSession,
+  id: EntityId,
+  at: number,
+): ReduceResult {
+  const stops = session.working.stops;
+  if (!stops.some((candidate) => sameEntityId(candidate.id, id))) {
+    return openUnchanged(session);
+  }
+  const selection: Selection =
+    session.selection.kind === "stop" && sameEntityId(session.selection.id, id)
+      ? NONE_SELECTION
+      : session.selection;
+  const focused =
+    session.focused &&
+    session.focused.kind === "stop" &&
+    sameEntityId(session.focused.id, id)
+      ? null
+      : session.focused;
+  const changed = pushChange(
+    { ...session, focused },
+    withStops(
+      session.working,
+      stops.filter((candidate) => !sameEntityId(candidate.id, id)),
+    ),
+    { label: "Remove stop", at, selection },
+  );
+  return openResult(changed.session, changed.effects);
+}
+
+function setPolyline(
+  session: EditingSession,
+  polyline: Polyline,
+  at: number,
+): ReduceResult {
+  const current = session.working.polyline.coordinates;
+  if (
+    current.length === polyline.coordinates.length &&
+    current.every(
+      (point, index) =>
+        point[0] === polyline.coordinates[index][0] &&
+        point[1] === polyline.coordinates[index][1],
+    )
+  ) {
+    return openUnchanged(session);
+  }
+  const changed = pushChange(
+    session,
+    { ...session.working, polyline },
+    { label: "Route path", at, coalesceKey: "route:polyline" },
+  );
+  return openResult(changed.session, changed.effects);
+}
+
+function setRouteMeta(
+  session: EditingSession,
+  patch: Partial<RouteMeta>,
+  at: number,
+): ReduceResult {
+  const meta = { ...session.working.meta, ...patch };
+  const keys = Object.keys(patch) as (keyof RouteMeta)[];
+  if (keys.every((key) => session.working.meta[key] === meta[key])) {
+    return openUnchanged(session);
+  }
+  const field = keys[0];
+  const changed = pushChange(
+    session,
+    { ...session.working, meta },
+    {
+      label: "Route details",
+      at,
+      coalesceKey: field ? `meta:${field}` : undefined,
+    },
+  );
+  return openResult(changed.session, changed.effects);
+}
+
+function setSnapState(
+  session: EditingSession,
+  status: SnapStatus,
+): ReduceResult {
+  if (session.snap.status === status) return openUnchanged(session);
+  return openResult({ ...session, snap: { status } });
+}
+
 export function reduce(
   state: SessionState,
   intent: SessionIntent,
@@ -1891,6 +2139,24 @@ function dispatch(state: SessionState, intent: SessionIntent): ReduceResult {
       return openResult({ ...session, lastError: intent.message });
     case "DeleteDetour":
       return deleteDetour(session, intent.id);
+    case "AddStop":
+      return addStop(session, intent.stop, intent.at);
+    case "InsertStopAfter":
+      return insertStopAfter(session, intent.afterId, intent.stop, intent.at);
+    case "UpdateStop":
+      return updateStop(session, intent.id, intent.patch, intent.at);
+    case "MoveStop":
+      return moveStop(session, intent.id, intent.location, intent.at);
+    case "ReorderStop":
+      return reorderStop(session, intent.from, intent.to, intent.at);
+    case "RemoveStop":
+      return removeStop(session, intent.id, intent.at);
+    case "SetPolyline":
+      return setPolyline(session, intent.polyline, intent.at);
+    case "SetRouteMeta":
+      return setRouteMeta(session, intent.patch, intent.at);
+    case "SetSnapState":
+      return setSnapState(session, intent.status);
     case "Undo":
       return stepHistory(session, -1);
     case "Redo":

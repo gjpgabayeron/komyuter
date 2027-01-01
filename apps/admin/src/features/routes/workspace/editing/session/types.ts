@@ -9,6 +9,8 @@ import type {
   Polyline,
   Restriction,
   RestrictionScope,
+  RouteMeta,
+  StopLink,
 } from "../document/types";
 
 /**
@@ -213,6 +215,17 @@ export type SaveOutcome =
   | { readonly status: "failed"; readonly reason: string }
   | { readonly status: "conflict"; readonly conflictVersion: number };
 
+/** A patch to one base stop (the plotting editor's stop fields). */
+export interface StopPatch {
+  readonly name?: string;
+  readonly type?: StopLink["type"];
+  readonly isGuaranteedService?: boolean;
+  readonly arMarkerEnabled?: boolean;
+  readonly landmarkHint?: string | null;
+  readonly notes?: string | null;
+  readonly isActive?: boolean;
+}
+
 export interface DetourStopPatch {
   readonly name?: string;
   readonly type?: DetourStop["type"];
@@ -367,6 +380,43 @@ export type SessionIntent =
       readonly id: EntityId;
       readonly at: number;
     }
+  | { readonly type: "AddStop"; readonly stop: StopLink; readonly at: number }
+  | {
+      readonly type: "InsertStopAfter";
+      readonly afterId: EntityId | null;
+      readonly stop: StopLink;
+      readonly at: number;
+    }
+  | {
+      readonly type: "UpdateStop";
+      readonly id: EntityId;
+      readonly patch: StopPatch;
+      readonly at: number;
+    }
+  | {
+      readonly type: "MoveStop";
+      readonly id: EntityId;
+      readonly location: LonLat;
+      readonly at: number;
+    }
+  | {
+      readonly type: "ReorderStop";
+      readonly from: number;
+      readonly to: number;
+      readonly at: number;
+    }
+  | { readonly type: "RemoveStop"; readonly id: EntityId; readonly at: number }
+  | {
+      readonly type: "SetPolyline";
+      readonly polyline: Polyline;
+      readonly at: number;
+    }
+  | {
+      readonly type: "SetRouteMeta";
+      readonly patch: Partial<RouteMeta>;
+      readonly at: number;
+    }
+  | { readonly type: "SetSnapState"; readonly status: SnapStatus }
   | { readonly type: "Undo" }
   | { readonly type: "Redo" }
   | {

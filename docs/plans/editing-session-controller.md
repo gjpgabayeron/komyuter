@@ -413,6 +413,15 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
   `auth-hardening`, `workspaceHarness` and `routeSceneAdapter` rewritten onto the session.
   Admin suite: 103 files / 971 tests passed (exit 0); `tsc --noEmit` exit 0; eslint 0
   errors (1 pre-existing react-refresh warning); prettier clean. T118 next.
+- 2027-01-01: Phase 4 T118 in progress - the plotting intents landed on the editing
+  session: `session/types.ts` gained `StopPatch`, `AddStop`, `InsertStopAfter`,
+  `UpdateStop`, `MoveStop`, `ReorderStop`, `RemoveStop`, `SetPolyline`, `SetRouteMeta`
+  and `SetSnapState`; `reduce.ts` implements them as history entries (text and drag
+  coalesced per field, the old `reorderStop` insert-before semantics, snap status
+  transient); `editing/plottingEditor.ts` exposes the view and commands;
+  `tests/editing-plotting.test.ts` (6 tests). Still on `plottingStore`: the UI and the
+  drag pipeline (T119). Admin suite: 104 files / 977 tests passed; tsc 0; eslint 0
+  errors; prettier clean.
 
 ## Handoff prompt (paste to the next agent)
 

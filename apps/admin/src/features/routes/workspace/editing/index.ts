@@ -12,3 +12,4 @@ export * from "./restrictionEditor";
 export * from "./detourLoop";
 export * from "./detourEditor";
 export * from "./detourValidation";
+export * from "./plottingEditor";
