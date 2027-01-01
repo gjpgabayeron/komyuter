@@ -159,3 +159,189 @@ and plan documents stay as the record). The branch is not merged to `dev` withou
 - 2027-01-01 verification: `corepack pnpm --filter admin test` 97 files / 925 tests passed
   (exit 0); `corepack pnpm --filter admin exec tsc --noEmit` exit 0; eslint on changed files
   0 errors (1 pre-existing react-refresh warning). Branch not merged to `dev`.
+
+---
+
+# From-scratch redesign (strangler) — appended 2027-01-01
+
+The two parts above are the **interim** delivery: they closed the audit findings and gave the
+map renderers one layer lifecycle, but the four stores still own editing state, two histories
+remain, and the map is still drawn by React components. This section is the redesign that
+replaces them one feature at a time. The decision is recorded in
+`docs/adr/0039-editing-session-and-document-model.md`.
+
+## Objective
+
+Give the admin one editing session over one direction document, written only by a pure
+reducer, with one history, derived dirty, effects that carry session ownership, a save that is
+the difference between base and working, and a map drawn by one non-React render controller
+from committed and preview sources. Keep the wire contract, the shared geometry rules, the
+save order and the admin's visible behaviour; migrate one feature at a time and delete the old
+store only at parity.
+
+## Scope and non-scope
+
+- In scope: the new core under `apps/admin/src/features/routes/workspace/editing/`
+  (`document/`, `session/`, `scene/`), its tests, the migration of the restriction, detour and
+  plotting editors onto it, the map render controller and layer stack, and the deletion of the
+  old stores, session controller and layer components at the end of each phase.
+- Non-scope: wire contract changes, shared geometry rules, save order (detour → restriction →
+  direction → metadata), overview fade and the conflict comparison dialog, live
+  collaboration, an offline outbox, and symbol-layer stops (current dataset is 6 routes / 12
+  directions / 194 stops; HTML markers stay).
+
+## Approach summary
+
+Strangler: phases 0–1 change nothing visible (pure modules and a render controller running
+alongside the existing layer components behind a per-source flag); phases 2–4 move one editor
+at a time (restriction → detour → plotting) onto the session reducer with the old store alive
+until parity tests pass, then delete it; phase 5 removes the old controller and adds an
+import-boundary check. The patch (`diffDocuments`) is the save seam; a batch `PATCH` endpoint
+is allowed by backend policy but comes after phase 4 and is optional.
+
+## Phases and tasks
+
+### Phase 0: Pure foundations (no visible change)
+
+Entry criteria: ADR-0039 accepted.
+
+Exit criteria: `editing/document`, `editing/session` and `editing/scene` exist as pure modules
+with node tests; nothing in the UI imports them yet; the existing 97-file suite is unchanged
+and green.
+
+- [x] T101 Document model types — `editing/document/types.ts` (`Polyline`, `EntityId`,
+      `StopLink`, `Detour`, `DetourStop`, `Restriction`, `RouteMeta`, `DirectionDocument`,
+      `DocumentPatch`)
+- [x] T102 `polylineIndex(polyline)` — cumulative metres and bbox, memoized by object identity
+      — `editing/document/polylineIndex.ts`
+- [x] T103 `documentFingerprint(document)` — canonical, version-independent content hash —
+      `editing/document/fingerprint.ts`
+- [x] T104 `diffDocuments(base, working)` — creates/updates/deletes per entity kind plus
+      direction and meta changes — `editing/document/diff.ts`
+- [x] T105 `EditingSession` state types and `reduce(state, intent)` for the restrictions
+      editor (open/close, begin/cancel/commit transaction, range/kind/note/active, undo/redo,
+      Escape, save result with epoch) — `editing/session/{types,reduce}.ts`
+- [x] T106 Effect shape, epoch stamping and stale-result check — `editing/session/effects.ts`
+- [x] T107 Layer stack declaration (`kind` committed/preview, source, priority) and
+      `Scene`/`SceneInput`/`buildScene` types — `editing/scene/{layerStack,scene}.ts`
+- [x] T108 Node tests for the document model — `apps/admin/src/tests/editing-document.test.ts`
+- [x] T109 Node tests for the reducer, effects and scene — `apps/admin/src/tests/editing-session-core.test.ts`
+- [x] T110 Verify admin suite and `tsc`; record progress here
+
+### Phase 1: Rendering foundation
+
+Entry criteria: Phase 0 green.
+
+Exit criteria: `MapRenderController` draws from `buildScene`; an adapter feeds it from the
+current stores; route lines, restriction bands and detour lines are drawn by the controller
+behind a per-source flag with parity on the fake map; old layer components and the adapter
+are deleted at the end of the phase.
+
+- [ ] T111 `MapRenderController` (scene diff, one rAF flush, style-epoch manager) —
+      `editing/scene/controller.ts`
+- [ ] T112 Scene adapter from the current stores + parity tests against `mapLayers.test.ts`
+- [ ] T113 Migrate route lines → restriction bands → detour lines; remove `RouteLines`,
+      `DetourLayer` layer lifecycle, `RestrictionLayer` layer lifecycle and the old `useLayerGroup`
+      path for them
+
+### Phase 2: Session for the restriction editor
+
+Entry criteria: Phase 1 green; restriction parity tests written.
+
+Exit criteria: the restriction editor reads session selectors and dispatches intents; discard
+prompt is a UI over transaction rollback; `restrictionStore` is deleted; undo inside
+restrictions works.
+
+- [ ] T114 Restriction editor adapter (store ↔ session intents) and parity tests
+- [ ] T115 Migrate `RestrictionLayer` markers/click, `RestrictionPanel`, `RestrictionList`,
+      `RouteWorkspace` mode toggle; delete `restrictionStore` and `useRestrictionDraftPersistence`
+      as a separate store
+
+### Phase 3: Session for the detour editor
+
+Entry criteria: Phase 2 green.
+
+Exit criteria: detour editing is a transaction on the same document and history; loop rebuild
+and snapping are effects with epoch ownership; draft persistence uses session serialization;
+`detourStore` and `detourPreviewStore` are deleted.
+
+- [ ] T116 Detour transaction intents (anchors, waypoints, label/instructions, swap, delete)
+      and loop/snap effects
+- [ ] T117 Migrate `DetourLayer`, `RouteMap` detour markers, `DetourGroup`, `RouteHeader`
+      branch switcher, `useDetourSave`; delete the two detour stores
+
+### Phase 4: Session for plotting and route editing
+
+Entry criteria: Phase 3 green.
+
+Exit criteria: stops, polyline, snap and route meta are intents on the session; snap preview
+is a preview source; SaveCycle consumes `diffDocuments(base, working)`; `plottingStore` is
+deleted; drafts persist `{ documentId, baseVersion, baseFingerprint, working, selection }`.
+
+- [ ] T118 Plotting intents (stops, chain, polyline, meta, snap) + drag pipeline
+- [ ] T119 Migrate `RouteMap`, `PropertiesPanel`, `PlotActionBar`, `RouteWorkspaceProvider`
+      save adapter to the patch; delete `plottingStore` and the old `session/` controller
+- [ ] T120 Optional: batch `PATCH` direction endpoint behind the patch seam (shared contract,
+      server handler, ADR-0020 amendment, integration tests)
+
+### Phase 5: Cleanup and guardrails
+
+Entry criteria: Phases 2–4 green.
+
+Exit criteria: old stores, controller and layer components are gone; harness tests drive the
+reducer and the render controller; an import-boundary check forbids UI code from importing
+store mutators; docs updated.
+
+- [ ] T121 Delete the remaining old modules and `MAP_LAYER_ORDER`; import-boundary check
+- [ ] T122 Update `docs/ADMIN.md`, `docs/audits/classes.md`; close the audit findings as
+      superseded
+
+## Dependencies and blockers
+
+- ADR-0039 records the decision; this plan tracks the work.
+- No external blocker. Local Postgres is not running in the dev environment (`.env`
+  `DATABASE_URL` points at `localhost:54322`); scale is taken from the seeded production
+  baseline (6 routes / 12 directions / 194 stops) and the thesis ceiling (25 routes), so
+  symbol-layer stops are deferred.
+- Backend changes are permitted, which is what makes T120 possible later.
+
+## Risks
+
+| Risk                                                             | Likelihood | Mitigation                                                                                                                              |
+| ---------------------------------------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Two implementations diverge during migration                     | Medium     | Each phase exits only when the old module is deleted and parity tests pass; the adapter is temporary and deleted with the old component |
+| Reducer discipline erodes (direct store writes)                  | Medium     | Phase 5 import-boundary check; during migration the new modules are imported only by the adapter                                        |
+| Fingerprint rejects a valid draft after a harmless server change | Low        | Fingerprint covers content only, not `version`; base version stays a separate draft field                                               |
+| History memory grows with document size                          | Low        | Immutable documents with structural sharing; cap 50; coalesce drag/text entries                                                         |
+| Render controller breaks style reload or fades                   | Medium     | Style-epoch manager owns re-creation; fades stay paint-only; fake-map parity tests before deleting old components                       |
+| Undo semantics change (survives save) confuse operators          | Low        | Matches standard explicit-save editors and today's in-memory-per-session behaviour; documented in `docs/ADMIN.md`                       |
+
+## Rollout and rollback
+
+No deployment change; admin SPA only, behind the existing wire contract. Rollback is reverting
+the phase's commits; each phase leaves the admin on either the old or the new path, never a
+mix. The branch is not merged to `dev` without approval.
+
+## Verification and definition of done
+
+- Every phase: `corepack pnpm --filter admin test` green, `corepack pnpm --filter admin exec
+tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded here.
+- Phase 0: pure node tests cover `polylineIndex`, `documentFingerprint`, `diffDocuments`,
+  the restriction reducer (transactions, undo/redo, Escape, epoch), effects and the scene
+  types; the existing suite still reports 97 files / 925 tests.
+- Migration phases: parity tests per migrated feature and the old module deleted in the same
+  phase.
+- Done when `docs/ROADMAP.md` "Worth exploring" #5 is satisfied by the session model and the
+  old stores no longer exist.
+
+## Progress
+
+- 2027-01-01: ADR-0039 written; this section appended. Phase 0 started.
+- 2027-01-01: Phase 0 landed (T101–T110) — `apps/admin/src/features/routes/workspace/editing/`
+  with `document/` (types, `polylineIndex`, `documentFingerprint`, `diffDocuments`),
+  `session/` (state types, `reduce` for the restriction editor, selectors, effects with
+  epoch stamping) and `scene/` (`LAYER_STACK`, `buildScene` contract). Two node suites added:
+  `editing-document.test.ts` (11 tests) and `editing-session-core.test.ts` (21 tests). Admin
+  suite: 99 files / 957 tests passed (exit 0); admin `tsc --noEmit` exit 0; eslint on the new
+  files 0 errors; prettier clean. Nothing in the UI imports the new modules yet; the four
+  stores, wire contract and save order are untouched.
