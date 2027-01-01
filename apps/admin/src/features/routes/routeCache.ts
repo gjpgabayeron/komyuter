@@ -23,6 +23,7 @@ import type {
 
 function toDirection(
   result: DirectionSaveResult | DirectionSaveResult["return_direction"],
+  existing?: DirectionEntity,
 ): DirectionEntity {
   return {
     direction_id: result.direction_id,
@@ -38,10 +39,10 @@ function toDirection(
     created_by: result.created_by,
     updated_by: result.updated_by,
     stops: result.stops,
-    // The save payload carries stops only; the detail cache's detour and
-    // restriction lists stay owned by their own queries.
-    detours: [],
-    restrictions: [],
+    // The save payload carries stops only; keep the cached detour and
+    // restriction lists keyed by direction_id instead of fabricating empties.
+    detours: existing?.detours ?? [],
+    restrictions: existing?.restrictions ?? [],
   };
 }
 
@@ -56,9 +57,21 @@ export function patchRouteFromSave(
     routeKeys.detail(routeId),
     (current) => {
       if (!current) return current;
+      const existingById = new Map(
+        current.directions.map((direction) => [
+          direction.direction_id,
+          direction,
+        ]),
+      );
       return {
         ...current,
-        directions: [toDirection(result), toDirection(result.return_direction)],
+        directions: [
+          toDirection(result, existingById.get(result.direction_id)),
+          toDirection(
+            result.return_direction,
+            existingById.get(result.return_direction.direction_id),
+          ),
+        ],
       };
     },
   );

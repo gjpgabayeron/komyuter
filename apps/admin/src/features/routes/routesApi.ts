@@ -61,10 +61,27 @@ export type CreateRoutePayload = z.infer<typeof createRouteSchema>;
 /** A plotted-save stop input; the id the row already has rides along. */
 export type SaveStopPayload = PlotStopInput;
 
-export type CreateDirectionPayload = z.infer<typeof createDirectionSchema>;
+type PlottedStops = NonNullable<z.infer<typeof createDirectionSchema>["stops"]>;
+type DirectionBasePolyline = z.infer<
+  typeof createDirectionSchema
+>["base_polyline"];
 
-/** A replace carries the Direction Version it was based on (ADR-0020). */
-export type ReplaceDirectionPayload = z.infer<typeof updateDirectionSchema>;
+/**
+ * The admin only speaks the plotted save contract: a payload without `stops`
+ * selects the server's legacy non-plotted branch, whose response omits
+ * `version` and `return_direction` (ADR-0037, issue #127).
+ */
+export type CreateDirectionPayload = z.infer<typeof createDirectionSchema> & {
+  stops: PlottedStops;
+};
+
+/** A plotted replace carries the geometry and Direction Version (ADR-0020);
+ *  omitting stops selects the server's metadata-only response branch. */
+export type ReplaceDirectionPayload = z.infer<typeof updateDirectionSchema> & {
+  base_polyline: DirectionBasePolyline;
+  stops: PlottedStops;
+  base_version: number;
+};
 
 export type { DirectionSaveResult };
 
