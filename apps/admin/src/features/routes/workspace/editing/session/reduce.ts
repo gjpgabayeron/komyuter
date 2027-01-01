@@ -55,7 +55,7 @@ import {
  * The editing session reducer (ADR-0039).
  *
  * `reduce(state, intent)` is pure: it returns the next state plus data
- * effects. Phase 0 covers the restriction editor (existing and new) â€” the
+ * effects. Phase 0 covers the restriction editor (existing and new) — the
  * detour and plotting intents join in phases 3 and 4. The reducer owns every
  * precedence decision (transaction bounds, undo/redo, Escape, save gating,
  * epoch ownership) so no consumer keeps its own chain.
@@ -829,7 +829,7 @@ function saveResult(
  * compare references, and React selectors do not re-render).
  */
 const COMPOSE_OFF_ROUTE =
-  "That point is too far from the route â€” place the split/merge node near it.";
+  "That point is too far from the route — place the split/merge node near it.";
 const SPLIT_ORDER_ERROR = "The split must stay before the merge on the route.";
 const MERGE_ORDER_ERROR = "The merge must stay after the split on the route.";
 const DETOUR_CORRIDOR_METERS = 5000;

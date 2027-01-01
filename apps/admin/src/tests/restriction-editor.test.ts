@@ -54,7 +54,7 @@ function makeDocument(): DirectionDocument {
     routeId: "route-1",
     label: "Base",
     meta: {
-      name: "CPUâ€“Tagbak",
+      name: "CPU–Tagbak",
       shortName: "CPU-Tagbak",
       color: "#1B6DB2",
       isActive: true,

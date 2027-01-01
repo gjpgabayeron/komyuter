@@ -13,7 +13,7 @@ import type {
   SessionState,
 } from "./types";
 
-/** Derived questions about a session â€” never stored as flags. */
+/** Derived questions about a session — never stored as flags. */
 
 export function openSession(state: SessionState): EditingSession | null {
   return state.status === "open" ? state.session : null;

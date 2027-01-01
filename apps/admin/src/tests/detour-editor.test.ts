@@ -57,7 +57,7 @@ function makeDocument(detours: readonly Detour[] = []): DirectionDocument {
     routeId: "route-1",
     label: "Outbound",
     meta: {
-      name: "CPUâ€“Tagbak",
+      name: "CPU–Tagbak",
       shortName: "CPU-Tagbak",
       color: "#1B6DB2",
       isActive: true,
@@ -123,7 +123,7 @@ describe("detour editor over the editing session", () => {
     detourMapClick([122.5, 10.7]);
     const view = detourEditor();
     expect(view?.composeError).toBe(
-      "That point is too far from the route â€” place the split/merge node near it.",
+      "That point is too far from the route — place the split/merge node near it.",
     );
     expect(view?.entry).toBeNull();
     expect(view?.dirty).toBe(false);
