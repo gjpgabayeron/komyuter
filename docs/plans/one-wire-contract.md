@@ -89,7 +89,7 @@ follow-ups).
 
 Exit criteria: ADR-0037 exists and is committed before any code change in this plan.
 
-- [ ] T001 Add ADR-0037 recording the one-wire-contract rule (shared zod schema is the single
+- [x] T001 Add ADR-0037 recording the one-wire-contract rule (shared zod schema is the single
       authority per wire entity; response schemas are type-only, never Fastify response serializers;
       the export contract stays independent; enum lists are owned by shared) — `docs/adr/0037-one-wire-contract.md`
 
@@ -253,3 +253,5 @@ The wire-neutral work describes these truthfully; fixing them is separate work.
   schemas proven by a strict integration contract test, server/admin derivation, shared enum
   authority including drizzle, the two-file shared module layout and naming, ADR-0037 first, and
   the recorded follow-ups.
+- 2027-01-01: T001 done — `docs/adr/0037-one-wire-contract.md` records the one-wire-contract rule
+  and is committed before any code change.
