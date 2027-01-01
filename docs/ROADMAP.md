@@ -384,8 +384,12 @@ is not checked in; these entries are the record.
    per-operation contracts on a dedicated `@komyuter/shared/contracts` subpath with runtime
    response parsing on server and admin in every environment (`docs/adr/0038-operation-contracts.md`),
    proven by `apps/server/tests/integration/wire-contract.test.ts` (contract-driven strict parse of
-   every in-scope admin success payload). Follow-ups: #126 (overview over-fetches full stops) and
-   #127 (non-plotted direction create omits `version`).
+   every in-scope admin success payload). Audits:
+   `docs/audits/2027-01-01-admin-direction-save-cache-state-machine-audit.md` and
+   `docs/audits/2027-01-01-operation-contracts-direction-save-state-machine-audit.md` (both SOUND;
+   the latter's post-audit addendum records the Save Cycle contract-parse and shared geometry
+   cross-system tests). Follow-ups: #126 (overview over-fetches full stops) and #127 (non-plotted
+   direction create omits `version`).
 
 **Worth exploring — recorded after the Strong three.**
 

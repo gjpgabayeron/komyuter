@@ -280,6 +280,9 @@ addendum records the restructure.
   contract type and `parseOperationResponse`, the 30 in-scope admin operation contracts (both
   direction create branches and both direction PUT branches as separate contracts), and the
   ordered `ADMIN_OPERATIONS` table. The root barrel and domain schemas are unchanged.
+- The four versioned detour/restriction operation request contracts extend their shared input
+  schemas with required `base_version`; the shared domain input schemas and server Fastify
+  validation stay unchanged.
 - Every in-scope server handler returns its success payload through
   `parseOperationResponse` in every environment; request validation is unchanged. A contract
   mismatch surfaces as the central error handler's 500.
@@ -289,11 +292,20 @@ addendum records the restructure.
   mismatch is out of scope.
 - `apps/server/tests/integration/wire-contract.test.ts` drives all 30 operations through their
   contract request schemas, strict-parses every response, and asserts the exercised ids equal
-  `ADMIN_OPERATIONS`. `apps/server/tests/unit/enum-drift.test.ts` keeps drizzle `pgEnum` labels
-  equal to the shared enum tuples. Colocated contract tests cover operation/table invariants.
+  `ADMIN_OPERATIONS`. It also proves a schema-valid plotted payload whose polyline does not cover
+  a middle stop is refused by the shared geometry rule with 422 and persists no direction.
+  `apps/server/tests/unit/enum-drift.test.ts` keeps drizzle `pgEnum` labels equal to the shared
+  enum tuples. Colocated contract tests cover operation/table invariants and the required
+  `base_version` on the four versioned detour/restriction request contracts.
+  `apps/admin/src/tests/requestOperation.test.ts` covers the admin contract adapter (path
+  encoding, method/query/body forwarding, strict parse rejection and missing-parameter refusal).
+  Save Cycle tests in `apps/admin/src/tests/save-cycle.test.ts` wire the real `saveDirection`,
+  `replaceDirection` and `updateRoute` adapters and assert create, replace and metadata response
+  parse failures become `refused` / `save-failed` without a cache patch.
 - Wire-neutral: no request/response payload, endpoint split, validation rule or database
   migration changed; #126 and #127 remain open follow-ups. The strict runtime parse retires this
   plan's "type-only in production" and "no runtime validation on the admin side" statements.
-- Verification: shared suite green (6 files / 100 tests), admin suite green (94 files / 877
-  tests), server suite green with compose Postgres (unit + integration, including the
-  contract-driven wire-contract suite), typecheck/lint/format:check clean.
+- Verification: shared suite green (6 files / 102 tests), admin suite green (95 files / 884
+  tests), server suite green with compose Postgres (41 files, 384 passed / 1 skipped; unit +
+  integration, including the contract-driven wire-contract suite), typecheck/lint/format:check
+  clean.

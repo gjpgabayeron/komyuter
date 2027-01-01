@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 date: 2027-01-01
 ---
 
@@ -232,3 +232,11 @@ None.
 - Residual findings: none. The accepted limitations recorded under Cross-machine interactions remain accepted: raw `ZodError` from admin strict parsing maps to Save Cycle's generic `save-failed` after `reportRequestSuccess`; server response-parse failures after a committed write become 500 by ADR-0038 design.
 - Final-state reconstruction: the transition table and Mermaid diagram above remain the current machine. The four versioned detour/restriction operation request schemas now require `base_version` (`packages/shared/src/contracts/admin.ts`), so the admin `OperationBody` payload types and shared request guards agree with the server's `requireBodyBaseVersion` checks. The admin adapter is now covered by `apps/admin/src/tests/requestOperation.test.ts` (4 tests), and the shared contract tests cover the required-version guards (7 tests).
 - Fresh re-audit gate (all three layers re-checked against the final tree at `e844d05`): Structural PASS (no state/transition changes; all transitions remain deterministic and reachable as reconstructed); Semantic/safety PASS (medium finding fixed; versioned write guards now require `base_version` consistently across shared contracts, admin types and server handlers); Verification PASS (low finding fixed; targeted tests plus full shared/admin/server suites, typechecks, lint and formatting green). Overall result: **SOUND** within the audited scope.
+
+## Post-audit verification addendum — cross-system gaps (2027-01-01)
+
+After the audit closed at SOUND, cross-system verification tests were added without production code changes (commits `4f7f225`, `dd02ef9`):
+
+- **Save Cycle ↔ operation contracts.** `apps/admin/src/tests/save-cycle.test.ts` now wires the controller's dependencies to the real admin adapters (`saveDirection`, `replaceDirection`, `updateRoute`) with a mocked axios adapter returning malformed `{ success: true, data: {} }` envelopes. Create, replace and metadata saves map the thrown `ZodError` to `refused` / `save-failed`, apply no cache patch and leave the base versions unchanged. The same file asserts the Save Cycle's plotted direction payload satisfies `directionCreatePlottedRequestSchema` and `directionReplacePlottedRequestSchema` with `base_version`.
+- **Shared geometry ↔ operation contracts.** `apps/server/tests/integration/wire-contract.test.ts` proves that a structurally schema-valid plotted payload (`directionCreatePlottedRequestSchema.safeParse` succeeds) whose polyline does not cover a middle stop is refused by the server's shared geometry rule (`validatePlottedPayload` / `checkPathGeometry`) with 422 `VALIDATION_ERROR`, and persists no direction. The geometry rule remains a server-side semantic guard behind the contract, not part of the request schema.
+- Verification after the follow-up: shared 6 files / 102 tests passed; admin 95 files / 884 tests passed; server 41 files, 384 passed / 1 skipped (385); shared/admin/server `tsc --noEmit` exit 0; eslint and `format:check` clean. The audit rollup remains **SOUND** within the audited scope; controller/provider semantics and accepted limitations are unchanged.

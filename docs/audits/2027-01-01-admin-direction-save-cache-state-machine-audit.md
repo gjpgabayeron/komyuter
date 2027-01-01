@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 date: 2027-01-01
 ---
 
@@ -390,3 +390,14 @@ stateDiagram-v2
   inference; no runtime negative test was possible without inventing an unsupported admin
   call path. A compile-time guard test is recommended in the fix if the test setup includes
   it.
+
+## Post-audit note — operation-contracts restructure (2027-01-01)
+
+The admin route API and server direction handlers were subsequently restructured into operation
+contracts on the dedicated `@komyuter/shared/contracts` subpath (ADR-0038; commits
+`df30f4c..5e16b13`, with the required-version fix `e844d05`). Line references in this record
+describe its `7633ec3` baseline and remain as historical evidence; the current machine is covered
+by `docs/audits/2027-01-01-operation-contracts-direction-save-state-machine-audit.md` (SOUND) and
+its post-audit cross-system verification addendum. The Cycle 1 fixes remain in place (admin
+exposes only the plotted save/replace contract; cached detours and restrictions survive a save;
+the overview test carries full `Stop` fixtures).
