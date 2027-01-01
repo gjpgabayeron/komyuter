@@ -400,7 +400,9 @@ is not checked in; these entries are the record.
 5. **One editing-session controller for the four stores** (in-process). "Which editor is live" spans
    the plotting, detour, detour-preview and restriction stores, with the header, page and provider
    each writing them directly. Deepening: one module owns opening, closing, Esc order and undo/redo
-   routing.
+   routing. **In progress** — ADR-0039 replaces this with one editing session over one direction
+   document; `docs/plans/editing-session-controller.md` is the plan and progress record (restriction
+   editor, render controller and detour editor core landed; plotting and the detour UI remain).
 6. **One child-write save protocol** (in-process). Detour and restriction saves each carry their own
    outcome, ownership check and conflict mapping, and the Save Cycle repeats re-base and warning
    union for both. Deepening: one protocol, two thin adapters, one outcome shape (ADR-0020 §M2d).

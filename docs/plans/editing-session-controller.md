@@ -387,5 +387,23 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
   prettier clean. T117 (UI migration and deletion of `detourStore` / `detourPreviewStore`)
   not started.
 
-- 2027-01-01: Phase 3 T116 landed - detour editing is now a transaction on the editing session core: `editing/session` gained `DetourDraft` / `DetourAnchor` / `DetourLoopState` / `DetourRefusal` preview state, history entries carrying `preview` (so undo/redo works inside the detour editor and draft picking), `Transaction.startPreview`, and the detour intents (begin, map click, swap, anchor moves, stop add/update/move/remove/select, label and instructions, active, loop built with epoch + key check, commit, cancel, delete). New `editing/detourLoop.ts` runs the `buildDetourLoop` effect (snapPreview or straight-line fallback with `upstream_error`, epoch-stamped result) and `editing/detourEditor.ts` exposes the editor view and commands. New `tests/detour-editor.test.ts` (12 tests). Admin suite: 102 files / 992 tests passed (exit 0); tsc exit 0; eslint 0 errors; prettier clean. T117 (UI migration and deletion of `detourStore` / `detourPreviewStore`) remains.
 - 2027-01-01: Phase 3 T117 in progress - added `editing/detourValidation.ts` (`validateDetourDraft` with the old `validateSave` messages and payload) and `tests/detour-validation.test.ts` (6 tests); admin suite green. The UI migration (DetourGroup, DetourStopGroup, useDetourSave, RouteMap detour markers, RouteHeader branch switcher, provider, draft persistence) and the deletion of `detourStore` / `detourPreviewStore` are next.
+
+## Handoff prompt (paste to the next agent)
+
+```text
+Continue the editing-session migration on branch feat/editing-session-controller (do not merge to dev without approval).
+
+Read first, in this order:
+1. AGENTS.md — the "Editing is mid-migration (strangler)" bullet.
+2. docs/adr/0039-editing-session-and-document-model.md — the decision.
+3. docs/plans/editing-session-controller.md — the plan, the task list (T101–T122) and the progress log; the "From-scratch redesign (strangler)" section is the phase map.
+
+Current state: Phase 0–2 are done; Phase 3 T116 is done and T117 is partly done (detourValidation.ts + tests only). The editing core is apps/admin/src/features/routes/workspace/editing/: document/ (DirectionDocument, fingerprint, diff, fromWire, polylineIndex), session/ (types, reduce, selectors, effects), sessionStore.ts, restrictionEditor.ts, detourEditor.ts, detourLoop.ts, detourValidation.ts, scene/ (layerStack, layerSpecs, scene, controller, adapter). restrictionStore.ts is deleted. detourStore.ts and detourPreviewStore.ts still exist and the detour UI still runs on them; plotting still runs on plottingStore.ts and the interim features/routes/workspace/session/ controller routes the remaining stores.
+
+Your task: finish T117 — migrate the detour UI and persistence onto detourEditor / detourLoop / validateDetourDraft (DetourGroup, DetourStopGroup, RouteMap detour markers and click routing, RouteHeader branch switcher, useDetourSave, RouteWorkspaceProvider, MapSceneHost, PlotActionBar, RouteWorkspace, PropertiesPanel, RouteList, RestrictionLayer's detour reads, workspace/session/{snapshot,hooks,commands}), move detour draft persistence to session serialization, delete detourStore.ts and detourPreviewStore.ts, and rewrite the detour test files (detour-store, detourDraftClear, detourSaveOwnership, detourPreview, detour-describe, attribution-detour, geometry-parity, versioning, navigationGuards, workspaceHarness, auth-hardening, editing-session). Then Phase 4 (plotting on the session; the save plan from diffDocuments(base, working); drafts persist SerializedSession), then Phase 5 (delete the interim controller and the old stores, add the import-boundary check, close the audit findings as superseded). T120 (optional batch PATCH endpoint) is allowed — backend changes are permitted.
+
+Gates for every step: corepack pnpm --filter admin exec tsc --noEmit exit 0; corepack pnpm --filter admin test green (103 files / 998 tests at the handoff); corepack pnpm exec eslint <changed files> 0 errors; corepack pnpm format:check clean; update the plan checkboxes and Progress log; commit conventional messages on the branch; do not merge to dev without approval.
+
+Watch out for: parity with the old store semantics preserved in reduce.ts and detourValidation.ts (5 km corridor, order/degenerate refusals, coalesced text edits, loop keys + epoch ownership); the saved-detour line branch that never rendered (Phase 1 quirk noted in the plan); resetRestrictionEditor(clearSaving) parity; MapRenderController + adapter.ts are the only map layer path for route/detour/restriction lines (RouteOverviewLayer and ConflictCompare still use useDrawWhenReady).
+```

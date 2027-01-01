@@ -69,7 +69,7 @@ A directed service of a route — the "To City Proper" or "To Calaparan" journey
 _Avoid_: Forward, reverse, inbound, outbound (as model entities)
 
 **Draft**:
-The client-only, unsaved working state of a plotted path on the Route Plotting Page — placed stops, the applied polyline, and undo/redo history. Held in localStorage per Account with a 24-hour time-to-live, never sent to the server, and offered for restore when that Account returns. A Draft remembers the Direction Version it was loaded from; that is the base a Save Conflict is resolved against.
+The client-only, unsaved working copy of a Direction on the Route Plotting Page — placed stops, the applied polyline and route metadata. Undo/redo history belongs to the Editing Session and is not persisted. Held in localStorage per Account with a 24-hour time-to-live, never sent to the server, and offered for restore when that Account returns. A Draft remembers the Direction Version it was loaded from; that is the base a Save Conflict is resolved against.
 _Avoid_: Working copy, pending route
 
 **Save Conflict**:
@@ -260,3 +260,29 @@ _Avoid_: Selected stop (when meaning its role in insertion), insertion point, dr
 **Visible Map Region**:
 The part of the map not covered by plates, in the current layout variant. Camera fits and the search's in-view test both measure against it, so nothing is framed or answered underneath a plate.
 _Avoid_: Free map, viewport (that is the window), safe area
+
+### Editing (ADR-0039)
+
+**Editing Session**:
+The in-memory editing state of the one open Direction — the working Direction Document, the base it started from, one undo/redo history, the armed tool, focus, selection, preview and save state. Written only through its reducer; lost on close or reload. "Which editor is live" is read from it, not re-derived by each screen.
+_Avoid_: store, editor state, workspace state
+
+**Direction Document**:
+The immutable value an Editing Session works on: route metadata, base polyline, the ordered stop chain, detours and restrictions, with stable entity ids (`server` or `local`). Derived geometry (polyline index, detour loop, restriction range) is memoized by identity, never stored on the value.
+_Avoid_: route object, model, DTO
+
+**Editing Transaction**:
+An open sub-editor (a detour or a restriction) on the same Direction Document and the same history as everything else. Cancel rolls back to the transaction's start, commit keeps the edits; the discard prompt is the UI over that rollback.
+_Avoid_: sub-store, child editor, mode
+
+**Preview**:
+Editing state that is not a document entity yet — a new restriction range, a detour being composed, a connecting line, a snap candidate. It never enters the document or the history until it is committed.
+_Avoid_: draft (that is the stored Draft), overlay
+
+**Document Patch**:
+The difference between the base and the working Direction Document — creates, updates and deletes per entity kind plus direction and metadata changes — that a Save executes.
+_Avoid_: diff, changeset, delta
+
+**Editing Core**:
+The module `apps/admin/src/features/routes/workspace/editing/` that owns the Direction Document model, the Editing Session reducer, the scene contract and the map render controller (ADR-0039). Features migrate onto it one at a time; the plan in `docs/plans/editing-session-controller.md` is the progress record.
+_Avoid_: new store, session module (that name is the interim controller)
