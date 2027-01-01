@@ -234,13 +234,13 @@ Entry criteria: Phase 0 green.
 
 Exit criteria: `MapRenderController` draws from `buildScene`; an adapter feeds it from the
 current stores; route lines, restriction bands and detour lines are drawn by the controller
-behind a per-source flag with parity on the fake map; old layer components and the adapter
-are deleted at the end of the phase.
+with parity on the fake map; the old layer components are deleted. The temporary scene adapter
+stays until Phase 4 replaces its inputs with the editing session (it bridges the old stores).
 
-- [ ] T111 `MapRenderController` (scene diff, one rAF flush, style-epoch manager) —
+- [x] T111 `MapRenderController` (scene diff, one rAF flush, style-epoch manager) —
       `editing/scene/controller.ts`
-- [ ] T112 Scene adapter from the current stores + parity tests against `mapLayers.test.ts`
-- [ ] T113 Migrate route lines → restriction bands → detour lines; remove `RouteLines`,
+- [x] T112 Scene adapter from the current stores + parity tests against `mapLayers.test.ts`
+- [x] T113 Migrate route lines → restriction bands → detour lines; remove `RouteLines`,
       `DetourLayer` layer lifecycle, `RestrictionLayer` layer lifecycle and the old `useLayerGroup`
       path for them
 
@@ -345,3 +345,16 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
   suite: 99 files / 957 tests passed (exit 0); admin `tsc --noEmit` exit 0; eslint on the new
   files 0 errors; prettier clean. Nothing in the UI imports the new modules yet; the four
   stores, wire contract and save order are untouched.
+- 2027-01-01: Phase 1 landed (T111–T113) — `editing/scene/` gained `layerSpecs.ts` (the
+  declared stack with its MapLibre specs), `controller.ts` (`MapRenderController`: declared
+  sources/layers, style-epoch re-creation, reference-revision dirty check, one flush per
+  frame, draft-line fade-in/crossfade-out outside the ensure cycle, dispose cleanup, injectable
+  scheduler/fades) and `adapter.ts` (`buildRouteScene`, the temporary bridge from the current
+  store/query fields). `MapSceneHost` hosts the controller inside `RouteMap`; `RouteLines.tsx`
+  and `DetourLayer.tsx` are deleted (the detour-line click handler moved into the host), and
+  `RestrictionLayer` keeps only its endpoint markers and click target. Two node suites added:
+  `mapRenderController.test.ts` (9 tests, fake map) and `routeSceneAdapter.test.ts` (9 tests).
+  Known quirk preserved: the old `DetourLayer` was mounted only while the editor was open, so
+  its saved-detour branch never rendered; the adapter emits only the live draft loop exactly
+  as before and Phase 3 owns the fix. Admin suite: 101 files / 975 tests passed (exit 0);
+  `tsc --noEmit` exit 0; eslint 0 errors; prettier clean.

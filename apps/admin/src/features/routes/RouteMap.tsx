@@ -22,7 +22,7 @@ import {
   PoiPin,
   PoiPopup,
   RouteFitter,
-  RouteLines,
+  MapSceneHost,
   SelectionPanner,
 } from "./map";
 import type { CameraPadding } from "./workspace/geometry";
@@ -416,11 +416,10 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
         )}
         <BasemapController />
         <PerspectiveController />
-        <RouteLines
+        <MapSceneHost
           draft={layers.routes ? polyline : null}
           connecting={layers.routes && !detourSplit ? connectingLine : null}
           color={routeColor ?? DRAFT_LINE}
-          routeId={routeId}
           detourSplit={detourSplit}
         />
         {poi && (

@@ -40,7 +40,7 @@ export function ensureGeoJsonSource(map: MapLibreMap, id: string): boolean {
 export function setSourceData(
   map: MapLibreMap,
   sourceId: string,
-  features: {
+  features: readonly {
     type: "Feature";
     properties: Record<string, unknown>;
     geometry: GeoLineString;

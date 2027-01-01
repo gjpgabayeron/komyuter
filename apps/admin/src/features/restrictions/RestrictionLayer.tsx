@@ -4,32 +4,20 @@ import { Marker, useMap } from "react-map-gl/maplibre";
 import type { MapLayerMouseEvent } from "maplibre-gl";
 import type { GeoLineString, RestrictionKind } from "@komyuter/shared";
 
-import { lineLayerSpec, setSourceData, useLayerGroup } from "@/lib/mapLayers";
 import { usePlottingStore } from "@/lib/plottingStore";
 import {
   useDetoursQuery,
   useDirectionsQuery,
+  useRestrictionsQuery,
 } from "@/features/routes/useRouteQueries";
-import { useRestrictionsQuery } from "@/features/routes/useRouteQueries";
 import { useDetourStore } from "@/features/detours/detourStore";
 import {
   RESTRICTION_KIND_TEXT,
   restrictionColorFor,
 } from "@/features/routes/map/constants";
-import { nearestVertexIndex, restrictionLine } from "./restrictionHelpers";
+import { nearestVertexIndex } from "./restrictionHelpers";
 import { inheritedMainRestrictions } from "./inheritance";
 import { useRestrictionStore } from "./restrictionStore";
-
-interface RestrictionFeature {
-  type: "Feature";
-  properties: {
-    kind: "restriction" | "restriction-draft";
-    restrictionId?: string;
-    selected: boolean;
-    color: string;
-  };
-  geometry: GeoLineString;
-}
 
 interface EndpointMarker {
   key: string;
@@ -50,13 +38,14 @@ const RESTRICTION_LAYER_IDS = [
   "restriction-band-selected",
 ];
 
-const EMPTY: RestrictionFeature[] = [];
-
 /**
- * Draws saved restrictions and the live range being picked over the saved
- * Direction polyline. Restrictions are index ranges of the SAVED base line,
- * not the live draft: a draft edit can re-snap the path, and the indices the
- * server validates against are the ones already stored.
+ * Draws the restriction ENDPOINT MARKERS and the restriction-line click
+ * target over the saved Direction polyline. Restrictions are index ranges of
+ * the SAVED base line, not the live draft: a draft edit can re-snap the path,
+ * and the indices the server validates against are the ones already stored.
+ *
+ * The restriction band/draft lines themselves are drawn by the workspace's
+ * `MapSceneHost` (the editing core's render controller owns the layer stack).
  */
 export const RestrictionLayer = memo(function RestrictionLayer() {
   const map = useMap().current?.getMap();
@@ -104,134 +93,6 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
       (restriction) => restriction.restriction_id === selectedId,
     ) ?? null;
 
-  const savedFeatures: RestrictionFeature[] = direction
-    ? visibleRestrictions
-        .filter(
-          (restriction) =>
-            restriction.is_active || restriction.restriction_id === selectedId,
-        )
-        .map<RestrictionFeature | null>((restriction) => {
-          const line = lineFor(restriction);
-          if (!line) return null;
-          return {
-            type: "Feature",
-            properties: {
-              kind: "restriction",
-              restrictionId: restriction.restriction_id,
-              selected: restriction.restriction_id === selectedId,
-              color: restrictionColorFor(restriction.kind),
-            },
-            geometry: restrictionLine(line, restriction),
-          };
-        })
-        .filter(
-          (feature): feature is RestrictionFeature =>
-            feature !== null && feature.geometry.coordinates.length >= 2,
-        )
-    : EMPTY;
-
-  const draftGeometry =
-    draftLine && fromIndex !== null && toIndex !== null
-      ? restrictionLine(draftLine, {
-          from_coord_index: fromIndex,
-          to_coord_index: toIndex,
-        })
-      : null;
-
-  const draftFeatures: RestrictionFeature[] =
-    draftGeometry && draftGeometry.coordinates.length >= 2
-      ? [
-          {
-            type: "Feature",
-            properties: {
-              kind: "restriction-draft",
-              selected: true,
-              color: restrictionColorFor(kind),
-            },
-            geometry: draftGeometry,
-          },
-        ]
-      : EMPTY;
-
-  useLayerGroup(map, {
-    sources: ["restriction-bands", "restriction-draft-band"],
-    layers: [
-      lineLayerSpec("restriction-band", {
-        source: "restriction-bands",
-        filter: [
-          "all",
-          ["==", "kind", "restriction"],
-          ["==", "selected", false],
-        ],
-        color: ["get", "color"],
-        width: 8,
-        opacity: 1,
-      }),
-      lineLayerSpec("restriction-band-selected", {
-        source: "restriction-bands",
-        filter: [
-          "all",
-          ["==", "kind", "restriction"],
-          ["==", "selected", true],
-        ],
-        color: ["get", "color"],
-        width: 12,
-        opacity: 1,
-      }),
-      lineLayerSpec("restriction-line", {
-        source: "restriction-bands",
-        filter: ["==", "kind", "restriction"],
-        color: ["to-color", "#FFFFFF"],
-        width: 4,
-        opacity: 1,
-      }),
-      lineLayerSpec("restriction-draft-band", {
-        source: "restriction-draft-band",
-        filter: ["==", "kind", "restriction-draft"],
-        color: ["get", "color"],
-        width: 10,
-        opacity: 1,
-      }),
-      lineLayerSpec("restriction-draft-line", {
-        source: "restriction-draft-band",
-        filter: ["==", "kind", "restriction-draft"],
-        color: ["to-color", "#FFFFFF"],
-        width: 5,
-        opacity: 1,
-      }),
-    ],
-    deps: [
-      routeId,
-      directionId,
-      direction,
-      restrictions,
-      selectedId,
-      fromIndex,
-      toIndex,
-      kind,
-      detour,
-    ],
-    signature: () =>
-      JSON.stringify({
-        saved: savedFeatures.map((feature) => [
-          feature.properties.selected,
-          feature.properties.color,
-          feature.properties.restrictionId,
-          feature.geometry.coordinates,
-        ]),
-        draft: draftFeatures[0]
-          ? [
-              draftFeatures[0].properties.color,
-              draftFeatures[0].geometry.coordinates,
-            ]
-          : [],
-      }),
-    apply: (currentMap) => {
-      setSourceData(currentMap, "restriction-bands", savedFeatures);
-      setSourceData(currentMap, "restriction-draft-band", draftFeatures);
-    },
-  });
-
   useEffect(() => {
     if (!map) return;
     const onClick = (event: MapLayerMouseEvent) => {
@@ -262,7 +123,7 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
     restrictionId: string | undefined,
     role: "start" | "end",
     index: number,
-    kind: RestrictionKind,
+    markerKind: RestrictionKind,
     selected: boolean,
     line: GeoLineString,
     editable: boolean,
@@ -275,8 +136,8 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
       role,
       restrictionId,
       coordinate,
-      color: restrictionColorFor(kind),
-      textColor: RESTRICTION_KIND_TEXT[kind],
+      color: restrictionColorFor(markerKind),
+      textColor: RESTRICTION_KIND_TEXT[markerKind],
       selected,
       line,
       editable,

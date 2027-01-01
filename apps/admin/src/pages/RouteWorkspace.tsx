@@ -16,7 +16,6 @@ import { PlotActionBar } from "@/features/routes/PlotActionBar";
 import { ReadOnlyPlate } from "@/features/routes/ReadOnlyPlate";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
 import { useDetourStore } from "@/features/detours/detourStore";
-import { DetourLayer } from "@/features/detours/DetourLayer";
 import { RestrictionLayer } from "@/features/restrictions/RestrictionLayer";
 import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
 import { useRestrictionDraftPersistence } from "@/features/restrictions/useRestrictionDraftPersistence";
@@ -258,7 +257,6 @@ function RouteWorkspaceInner() {
               {(uiState === "overview" || uiState === "focus") && (
                 <RouteOverviewLayer padding={FOCUS_LAYOUT.padding} />
               )}
-              {detourOpen && <DetourLayer />}
               <RestrictionLayer />
             </RouteMap>
           </main>

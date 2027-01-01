@@ -1,4 +1,4 @@
-import type { CoordinatePair } from "@komyuter/shared";
+import type { GeoLineString } from "@komyuter/shared";
 import type { EditingSession } from "../session/types";
 import { COMMITTED_SOURCES, PREVIEW_SOURCES } from "./layerStack";
 
@@ -10,18 +10,14 @@ import { COMMITTED_SOURCES, PREVIEW_SOURCES } from "./layerStack";
  * declared source. Each source reports a `revision` — the object references
  * that produced its features — and the controller redraws a source only when
  * one of those references changed. That replaces the per-component
- * `JSON.stringify` coordinate signature. Phase 0 declares the contract and
- * the revisions; Phase 1 fills the feature builders.
+ * `JSON.stringify` coordinate signature.
  */
 export type SourceId = string;
 
 export interface SceneFeature {
   readonly type: "Feature";
   readonly properties: Readonly<Record<string, unknown>>;
-  readonly geometry: {
-    readonly type: "LineString";
-    readonly coordinates: readonly CoordinatePair[];
-  };
+  readonly geometry: GeoLineString;
 }
 
 export interface SceneSource {
@@ -30,9 +26,16 @@ export interface SceneSource {
   readonly features: readonly SceneFeature[];
 }
 
+/** Context the controller needs that is not feature geometry. */
+export interface SceneContext {
+  /** The open route; the draft-line fade-in re-arms per route. */
+  readonly routeId: string | null;
+}
+
 export interface Scene {
   readonly committed: Readonly<Record<SourceId, SceneSource>>;
   readonly preview: Readonly<Record<SourceId, SceneSource>>;
+  readonly context: SceneContext;
 }
 
 /** Operator view state — never in history, drafts or saves. */
@@ -54,7 +57,11 @@ export interface SceneInput {
   readonly view: ViewState;
 }
 
-export const EMPTY_SCENE: Scene = { committed: {}, preview: {} };
+export const EMPTY_SCENE: Scene = {
+  committed: {},
+  preview: {},
+  context: { routeId: null },
+};
 
 function revisionForSource(
   source: SourceId,
@@ -99,5 +106,9 @@ export function buildScene(input: SceneInput): Scene {
       features: [],
     };
   }
-  return { committed, preview };
+  return {
+    committed,
+    preview,
+    context: { routeId: session?.working.routeId ?? null },
+  };
 }
