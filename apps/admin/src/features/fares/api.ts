@@ -1,59 +1,58 @@
-import type { z } from "zod";
 import {
-  createFareConfigSchema,
-  updateFareConfigSchema,
-} from "@komyuter/shared";
-import type {
-  FareConfigDeleteResult,
-  FareConfigListItem,
-  FareConfiguration,
-} from "@komyuter/shared";
-import { api } from "@/lib/api";
+  createFareConfigOperation,
+  deactivateFareConfigOperation,
+  listFareConfigsOperation,
+  updateFareConfigOperation,
+  type OperationBody,
+  type OperationResponse,
+} from "@komyuter/shared/contracts";
+import { requestOperation } from "@/lib/contracts";
 
-export type CreateFareConfigPayload = z.infer<typeof createFareConfigSchema>;
-export type UpdateFareConfigPayload = z.infer<typeof updateFareConfigSchema>;
+export type CreateFareConfigPayload = OperationBody<
+  typeof createFareConfigOperation
+>;
+export type UpdateFareConfigPayload = OperationBody<
+  typeof updateFareConfigOperation
+>;
 
 /** List-item shape returned by `GET /api/admin/fare-configs`. */
-export type { FareConfigListItem };
+export type FareConfigListItem = OperationResponse<
+  typeof listFareConfigsOperation
+>[number];
 
 /** Detail shape returned by create/update endpoints (no reference count). */
-export type FareConfigDetail = FareConfiguration;
+export type FareConfigDetail = OperationResponse<
+  typeof createFareConfigOperation
+>;
 
-export type DeactivateFareConfigResult = FareConfigDeleteResult;
+export type DeactivateFareConfigResult = OperationResponse<
+  typeof deactivateFareConfigOperation
+>;
 
 export async function listFareConfigs(): Promise<FareConfigListItem[]> {
-  const { data } = await api.get<FareConfigListItem[]>(
-    "/api/admin/fare-configs",
-  );
-  return data;
+  return requestOperation(listFareConfigsOperation);
 }
 
 export async function createFareConfig(
   payload: CreateFareConfigPayload,
 ): Promise<FareConfigDetail> {
-  const { data } = await api.post<FareConfigDetail>(
-    "/api/admin/fare-configs",
-    payload,
-  );
-  return data;
+  return requestOperation(createFareConfigOperation, { body: payload });
 }
 
 export async function updateFareConfig(
   fareConfigId: string,
   patch: UpdateFareConfigPayload,
 ): Promise<FareConfigDetail> {
-  const { data } = await api.put<FareConfigDetail>(
-    `/api/admin/fare-configs/${fareConfigId}`,
-    patch,
-  );
-  return data;
+  return requestOperation(updateFareConfigOperation, {
+    params: { fareConfigId },
+    body: patch,
+  });
 }
 
 export async function deactivateFareConfig(
   fareConfigId: string,
-): Promise<FareConfigDeleteResult> {
-  const { data } = await api.delete<FareConfigDeleteResult>(
-    `/api/admin/fare-configs/${fareConfigId}`,
-  );
-  return data;
+): Promise<DeactivateFareConfigResult> {
+  return requestOperation(deactivateFareConfigOperation, {
+    params: { fareConfigId },
+  });
 }

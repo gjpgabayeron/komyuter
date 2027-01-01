@@ -1,179 +1,181 @@
-import type { z } from "zod";
+import type { CoordinatePair, SnappedPath } from "@komyuter/shared";
 import {
-  createDetourSchema,
-  createDirectionSchema,
-  createRestrictionSchema,
-  createRouteSchema,
-  updateDetourSchema,
-  updateDirectionSchema,
-  updateRestrictionSchema,
-} from "@komyuter/shared";
-import type {
-  CoordinatePair,
-  Detour,
-  DetourDeleteResult,
-  DetourSaveResult,
-  DetourStop,
-  DetourStopInput,
-  DetourUpdateResult,
-  DirectionDetail,
-  DirectionSaveResult,
-  DirectionSummary,
-  OverviewRouteEntity,
-  PlotStopInput,
-  Restriction,
-  RestrictionDeleteResult,
-  RestrictionSaveResult as SharedRestrictionSaveResult,
-  Route,
-  RouteDeleteResult,
-  RouteDetail,
-  RouteSummary,
-  SnappedPath,
-  Stop,
-  StopDeleteResult,
-} from "@komyuter/shared";
+  createDetourOperation,
+  createDirectionPlottedOperation,
+  createRestrictionOperation,
+  createRouteOperation,
+  deactivateRestrictionOperation,
+  deleteDetourOperation,
+  deleteRouteOperation,
+  deleteStopOperation,
+  getDirectionOperation,
+  getRouteOperation,
+  getRouteOverviewOperation,
+  listDetoursOperation,
+  listDirectionStopsOperation,
+  listDirectionsOperation,
+  listRestrictionsOperation,
+  listRoutesOperation,
+  replaceDirectionPlottedOperation,
+  updateDetourOperation,
+  updateRestrictionOperation,
+  updateRouteOperation,
+  type OperationBody,
+  type OperationResponse,
+} from "@komyuter/shared/contracts";
 import { api } from "@/lib/api";
+import { requestOperation } from "@/lib/contracts";
 
-// Wire types are inferred from the shared schemas (ADR-0037); these aliases
+// Wire types are derived from the operation contracts (ADR-0038); these aliases
 // keep the admin's existing import names and stay type-only.
 
 /** GET /api/admin/routes row and POST /api/admin/routes result. */
-export type { RouteSummary };
+export type RouteSummary = OperationResponse<
+  typeof listRoutesOperation
+>[number];
 
 /** PUT /api/admin/routes/:routeId result (no `direction_count` on the wire). */
-export type { Route };
+export type Route = OperationResponse<typeof updateRouteOperation>;
 
 /** GET /api/admin/routes/:routeId row. */
-export type { RouteDetail };
+export type RouteDetail = OperationResponse<typeof getRouteOperation>;
 
-export type RouteDeletePayload = RouteDeleteResult;
+export type RouteDeletePayload = OperationResponse<typeof deleteRouteOperation>;
 
 /** Wire Stop entity. */
-export type StopEntity = Stop;
-export type StopDeletePayload = StopDeleteResult;
+export type StopEntity = OperationResponse<
+  typeof listDirectionStopsOperation
+>[number];
+export type StopDeletePayload = OperationResponse<typeof deleteStopOperation>;
 
 /** Full Direction embedded in RouteDetail (stops, detours, restrictions). */
-export type DirectionEntity = DirectionDetail;
-export type { DirectionSummary };
+export type DirectionEntity = OperationResponse<typeof getDirectionOperation>;
+export type DirectionSummary = OperationResponse<
+  typeof listDirectionsOperation
+>[number];
 
-export type CreateRoutePayload = z.infer<typeof createRouteSchema>;
+export type CreateRoutePayload = OperationBody<typeof createRouteOperation>;
 
 /** A plotted-save stop input; the id the row already has rides along. */
-export type SaveStopPayload = PlotStopInput;
-
-type PlottedStops = NonNullable<z.infer<typeof createDirectionSchema>["stops"]>;
-type DirectionBasePolyline = z.infer<
-  typeof createDirectionSchema
->["base_polyline"];
+export type SaveStopPayload = OperationBody<
+  typeof createDirectionPlottedOperation
+>["stops"][number];
 
 /**
  * The admin only speaks the plotted save contract: a payload without `stops`
  * selects the server's legacy non-plotted branch, whose response omits
  * `version` and `return_direction` (ADR-0037, issue #127).
  */
-export type CreateDirectionPayload = z.infer<typeof createDirectionSchema> & {
-  stops: PlottedStops;
-};
+export type CreateDirectionPayload = OperationBody<
+  typeof createDirectionPlottedOperation
+>;
 
 /** A plotted replace carries the geometry and Direction Version (ADR-0020);
  *  omitting stops selects the server's metadata-only response branch. */
-export type ReplaceDirectionPayload = z.infer<typeof updateDirectionSchema> & {
-  base_polyline: DirectionBasePolyline;
-  stops: PlottedStops;
-  base_version: number;
-};
+export type ReplaceDirectionPayload = OperationBody<
+  typeof replaceDirectionPlottedOperation
+>;
 
-export type { DirectionSaveResult };
+export type DirectionSaveResult = OperationResponse<
+  typeof replaceDirectionPlottedOperation
+>;
 
 /** A stop owned by a detour (never part of the base chain). */
-export type DetourStopEntity = DetourStop;
+export type DetourEntity = OperationResponse<
+  typeof listDetoursOperation
+>[number];
+export type DetourStopEntity = DetourEntity["detour_stops"][number];
 
 /** A detour-stop authoring input (order comes from the array position). */
-export type { DetourStopInput };
+export type DetourStopInput = NonNullable<
+  OperationBody<typeof createDetourOperation>["detour_stops"]
+>[number];
 
-export type DetourEntity = Detour;
-
-export type SaveDetourPayload = z.infer<typeof createDetourSchema>;
-
-export type UpdateDetourPayload = z.infer<typeof updateDetourSchema>;
+export type SaveDetourPayload = OperationBody<typeof createDetourOperation>;
+export type UpdateDetourPayload = OperationBody<typeof updateDetourOperation>;
 
 /** A restriction's writable fields. `from`/`to` are base-polyline indices. */
-export type SaveRestrictionPayload = z.infer<typeof createRestrictionSchema>;
-
-export type UpdateRestrictionPayload = z.infer<typeof updateRestrictionSchema>;
+export type SaveRestrictionPayload = OperationBody<
+  typeof createRestrictionOperation
+>;
+export type UpdateRestrictionPayload = OperationBody<
+  typeof updateRestrictionOperation
+>;
 
 /** A restriction plus the Direction Version its write produced. */
-export type RestrictionSaveResult = SharedRestrictionSaveResult;
+export type RestrictionSaveResult = OperationResponse<
+  typeof createRestrictionOperation
+>;
+export type RestrictionDeactivateResult = OperationResponse<
+  typeof deactivateRestrictionOperation
+>;
 
-export type RestrictionDeactivateResult = RestrictionDeleteResult;
-
-export type { DetourSaveResult, DetourUpdateResult, DetourDeleteResult };
+export type DetourSaveResult = OperationResponse<typeof createDetourOperation>;
+export type DetourUpdateResult = OperationResponse<
+  typeof updateDetourOperation
+>;
+export type DetourDeleteResult = OperationResponse<
+  typeof deleteDetourOperation
+>;
 
 export async function listRoutes(): Promise<RouteSummary[]> {
-  const { data } = await api.get<RouteSummary[]>("/api/admin/routes");
-  return data;
+  return requestOperation(listRoutesOperation);
 }
 
 /** GET /api/admin/routes/overview — every route's base/return polylines +
  *  stops in ONE request (perf audit: replaces the N+1 overview fetches). */
-export async function listOverview(): Promise<OverviewRouteEntity[]> {
-  const { data } = await api.get<OverviewRouteEntity[]>(
-    "/api/admin/routes/overview",
-  );
-  return data;
+export async function listOverview(): Promise<
+  OperationResponse<typeof getRouteOverviewOperation>
+> {
+  return requestOperation(getRouteOverviewOperation);
 }
 
 export async function createRoute(
   payload: CreateRoutePayload,
 ): Promise<RouteSummary> {
-  const { data } = await api.post<RouteSummary>("/api/admin/routes", payload);
-  return data;
+  return requestOperation(createRouteOperation, { body: payload });
 }
 
 /** Hard-deletes a route (and its plotted directions + stops via cascade). */
 export async function deleteRoute(
   routeId: string,
   baseVersion: number,
-): Promise<RouteDeleteResult> {
-  const { data } = await api.delete<RouteDeleteResult>(
-    `/api/admin/routes/${routeId}?base_version=${baseVersion}`,
-  );
-  return data;
+): Promise<RouteDeletePayload> {
+  return requestOperation(deleteRouteOperation, {
+    params: { routeId },
+    query: { base_version: baseVersion },
+  });
 }
 
 /** Updates route metadata (name, short name, colour, status, fare config). */
 export async function updateRoute(
   routeId: string,
-  patch: Partial<
-    Pick<
-      CreateRoutePayload,
-      "name" | "short_name" | "color" | "fare_config_id"
-    > & { is_active?: boolean }
-  > & { base_version: number },
+  patch: Omit<OperationBody<typeof updateRouteOperation>, "base_version"> & {
+    base_version: number;
+  },
 ): Promise<Route> {
-  const { data } = await api.put<Route>(`/api/admin/routes/${routeId}`, patch);
-  return data;
+  return requestOperation(updateRouteOperation, {
+    params: { routeId },
+    body: patch,
+  });
 }
 
 export async function getRoute(routeId: string): Promise<RouteDetail> {
-  const { data } = await api.get<RouteDetail>(`/api/admin/routes/${routeId}`);
-  return data;
+  return requestOperation(getRouteOperation, { params: { routeId } });
 }
 
 export async function listDirections(
   routeId: string,
 ): Promise<DirectionSummary[]> {
-  const { data } = await api.get<DirectionSummary[]>(
-    `/api/admin/routes/${routeId}/directions`,
-  );
-  return data;
+  return requestOperation(listDirectionsOperation, { params: { routeId } });
 }
 
-export async function getDirectionStops(directionId: string): Promise<Stop[]> {
-  const { data } = await api.get<Stop[]>(
-    `/api/admin/directions/${directionId}/stops`,
-  );
-  return data;
+export async function getDirectionStops(
+  directionId: string,
+): Promise<StopEntity[]> {
+  return requestOperation(listDirectionStopsOperation, {
+    params: { directionId },
+  });
 }
 
 /** Atomic create: base direction + stops + derived return in one transaction. */
@@ -181,11 +183,10 @@ export async function saveDirection(
   routeId: string,
   payload: CreateDirectionPayload,
 ): Promise<DirectionSaveResult> {
-  const { data } = await api.post<DirectionSaveResult>(
-    `/api/admin/routes/${routeId}/directions`,
-    payload,
-  );
-  return data;
+  return requestOperation(createDirectionPlottedOperation, {
+    params: { routeId },
+    body: payload,
+  });
 }
 
 /** Atomic replace: replaces the direction + re-derives its return. */
@@ -193,11 +194,10 @@ export async function replaceDirection(
   directionId: string,
   payload: ReplaceDirectionPayload,
 ): Promise<DirectionSaveResult> {
-  const { data } = await api.put<DirectionSaveResult>(
-    `/api/admin/directions/${directionId}`,
-    payload,
-  );
-  return data;
+  return requestOperation(replaceDirectionPlottedOperation, {
+    params: { directionId },
+    body: payload,
+  });
 }
 
 /** Road-following preview via the admin Mapbox proxy ([lng,lat] order). */
@@ -211,82 +211,76 @@ export async function snapPreview(
   return data;
 }
 
-export async function listDetours(directionId: string): Promise<Detour[]> {
-  const { data } = await api.get<Detour[]>(
-    `/api/admin/directions/${directionId}/detours`,
-  );
-  return data;
+export async function listDetours(
+  directionId: string,
+): Promise<DetourEntity[]> {
+  return requestOperation(listDetoursOperation, { params: { directionId } });
 }
 
 export async function createDetour(
   directionId: string,
   payload: SaveDetourPayload,
 ): Promise<DetourSaveResult> {
-  const { data } = await api.post<DetourSaveResult>(
-    `/api/admin/directions/${directionId}/detours`,
-    payload,
-  );
-  return data;
+  return requestOperation(createDetourOperation, {
+    params: { directionId },
+    body: payload,
+  });
 }
 
 export async function updateDetour(
   detourId: string,
   patch: UpdateDetourPayload,
 ): Promise<DetourUpdateResult> {
-  const { data } = await api.put<DetourUpdateResult>(
-    `/api/admin/detours/${detourId}`,
-    patch,
-  );
-  return data;
+  return requestOperation(updateDetourOperation, {
+    params: { detourId },
+    body: patch,
+  });
 }
 
 export async function deleteDetour(
   detourId: string,
   baseVersion: number,
 ): Promise<DetourDeleteResult> {
-  const { data } = await api.delete<DetourDeleteResult>(
-    `/api/admin/detours/${detourId}?base_version=${baseVersion}`,
-  );
-  return data;
+  return requestOperation(deleteDetourOperation, {
+    params: { detourId },
+    query: { base_version: baseVersion },
+  });
 }
 
 export async function listRestrictions(
   directionId: string,
-): Promise<Restriction[]> {
-  const { data } = await api.get<Restriction[]>(
-    `/api/admin/directions/${directionId}/restrictions`,
-  );
-  return data;
+): Promise<OperationResponse<typeof listRestrictionsOperation>> {
+  return requestOperation(listRestrictionsOperation, {
+    params: { directionId },
+  });
 }
 
 export async function createRestriction(
   directionId: string,
   payload: SaveRestrictionPayload,
 ): Promise<RestrictionSaveResult> {
-  const { data } = await api.post<RestrictionSaveResult>(
-    `/api/admin/directions/${directionId}/restrictions`,
-    payload,
-  );
-  return data;
+  return requestOperation(createRestrictionOperation, {
+    params: { directionId },
+    body: payload,
+  });
 }
 
 export async function updateRestriction(
   restrictionId: string,
   patch: UpdateRestrictionPayload,
 ): Promise<RestrictionSaveResult> {
-  const { data } = await api.put<RestrictionSaveResult>(
-    `/api/admin/restrictions/${restrictionId}`,
-    patch,
-  );
-  return data;
+  return requestOperation(updateRestrictionOperation, {
+    params: { restrictionId },
+    body: patch,
+  });
 }
 
 export async function deactivateRestriction(
   restrictionId: string,
   baseVersion: number,
-): Promise<RestrictionDeleteResult> {
-  const { data } = await api.delete<RestrictionDeleteResult>(
-    `/api/admin/restrictions/${restrictionId}?base_version=${baseVersion}`,
-  );
-  return data;
+): Promise<RestrictionDeactivateResult> {
+  return requestOperation(deactivateRestrictionOperation, {
+    params: { restrictionId },
+    query: { base_version: baseVersion },
+  });
 }
