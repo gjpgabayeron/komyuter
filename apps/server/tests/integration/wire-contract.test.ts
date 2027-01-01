@@ -1,30 +1,41 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import type { FastifyInstance } from "fastify";
 import {
-  detourDeleteResultSchema,
-  detourSaveResultSchema,
-  detourSchema,
-  detourUpdateResultSchema,
-  directionCreateResultSchema,
-  directionDeleteResultSchema,
-  directionDetailSchema,
-  directionSaveResultSchema,
-  directionSummarySchema,
-  directionUpdateResultSchema,
-  fareConfigDeleteResultSchema,
-  fareConfigListItemSchema,
-  fareConfigurationSchema,
-  overviewRoutesSchema,
-  restrictionDeleteResultSchema,
-  restrictionSaveResultSchema,
-  restrictionSchema,
-  routeDeleteResultSchema,
-  routeDetailSchema,
-  routeSchema,
-  routeSummarySchema,
-  stopDeleteResultSchema,
-  stopSchema,
-} from "@komyuter/shared";
+  ADMIN_OPERATIONS,
+  createDirectionLegacyOperation,
+  createDirectionPlottedOperation,
+  createDetourOperation,
+  createFareConfigOperation,
+  createRestrictionOperation,
+  createRouteOperation,
+  createStopOperation,
+  deactivateFareConfigOperation,
+  deactivateRestrictionOperation,
+  deleteDetourOperation,
+  deleteDirectionOperation,
+  deleteRouteOperation,
+  deleteStopOperation,
+  getDirectionOperation,
+  getFareConfigOperation,
+  getRouteOperation,
+  getRouteOverviewOperation,
+  listDetoursOperation,
+  listDirectionStopsOperation,
+  listDirectionsOperation,
+  listFareConfigsOperation,
+  listRestrictionsOperation,
+  listRoutesOperation,
+  parseOperationResponse,
+  replaceDirectionPlottedOperation,
+  updateDetourOperation,
+  updateDirectionMetadataOperation,
+  updateFareConfigOperation,
+  updateRestrictionOperation,
+  updateRouteOperation,
+  updateStopOperation,
+  type OperationContract,
+  type OperationResponse,
+} from "@komyuter/shared/contracts";
 import { buildTestApp, signInAdmin, uniqueRouteId } from "./helpers";
 
 const A: [number, number] = [122.5, 10.6];
@@ -40,24 +51,10 @@ function point(coordinates: [number, number]) {
   return { type: "Point" as const, coordinates };
 }
 
-function expectStatus(
-  res: LightMyRequestResponse,
-  status: number,
-): LightMyRequestResponse {
-  expect(res.statusCode, res.body).toBe(status);
-  return res;
-}
-
-function parseData<T>(
-  schema: { parse(input: unknown): T },
-  res: LightMyRequestResponse,
-): T {
-  return schema.parse(res.json().data);
-}
-
-describe("Wire contract (ADR-0037)", () => {
+describe("Wire contract (ADR-0037, ADR-0038)", () => {
   let app: FastifyInstance;
   let token = "";
+  const seen = new Set<string>();
 
   beforeAll(async () => {
     app = buildTestApp();
@@ -71,557 +68,338 @@ describe("Wire contract (ADR-0037)", () => {
 
   const auth = () => ({ authorization: `Bearer ${token}` });
 
-  it("strict-parses every in-scope admin success payload against its shared schema", async () => {
+  const call = async <T extends OperationContract>(
+    operation: T,
+    input: {
+      params?: Record<string, unknown>;
+      query?: Record<string, unknown>;
+      body?: unknown;
+    } = {},
+  ): Promise<OperationResponse<T>> => {
+    const params = operation.request.params
+      ? (operation.request.params.parse(input.params ?? {}) as Record<
+          string,
+          unknown
+        >)
+      : {};
+    let url = operation.path.replace(/:([A-Za-z0-9_]+)/g, (_, name: string) => {
+      const value = params[name];
+      if (value === undefined) {
+        throw new Error(`Missing path param ${name} for ${operation.id}`);
+      }
+      return encodeURIComponent(String(value));
+    });
+    const query = operation.request.query
+      ? (operation.request.query.parse(input.query ?? {}) as Record<
+          string,
+          unknown
+        >)
+      : undefined;
+    if (query) {
+      const search = new URLSearchParams();
+      for (const [key, value] of Object.entries(query)) {
+        if (value !== undefined) search.set(key, String(value));
+      }
+      const qs = search.toString();
+      if (qs) url += `?${qs}`;
+    }
+    const body = operation.request.body
+      ? operation.request.body.parse(input.body)
+      : undefined;
+
+    const res = await app.inject({
+      method: operation.method,
+      url,
+      headers: auth(),
+      ...(body !== undefined
+        ? { payload: body as Record<string, unknown> }
+        : {}),
+    });
+    expect(res.statusCode, res.body).toBe(operation.successStatus);
+    const envelope = res.json() as {
+      success: boolean;
+      data?: unknown;
+      error?: unknown;
+    };
+    expect(envelope.success, res.body).toBe(true);
+    seen.add(operation.id);
+    return parseOperationResponse(operation, envelope.data);
+  };
+
+  it("strict-parses every in-scope admin operation through its shared operation contract", async () => {
     // --- Fare configurations ---
-    const fareCreate = expectStatus(
-      await app.inject({
-        method: "POST",
-        url: "/api/admin/fare-configs",
-        headers: auth(),
-        payload: {
-          label: `Wire Fare ${Date.now()}`,
-          base_fare: 13,
-          base_distance_km: 4,
-          rate_per_km: 1.8,
-          student_discount_pct: 20,
-          senior_discount_pct: 20,
-        },
-      }),
-      201,
-    );
-    const fare = parseData(fareConfigurationSchema, fareCreate);
+    const fare = await call(createFareConfigOperation, {
+      body: {
+        label: `Wire Fare ${Date.now()}`,
+        base_fare: 13,
+        base_distance_km: 4,
+        rate_per_km: 1.8,
+        student_discount_pct: 20,
+        senior_discount_pct: 20,
+      },
+    });
     const fareId = fare.fare_config_id;
 
-    const fareList = expectStatus(
-      await app.inject({
-        method: "GET",
-        url: "/api/admin/fare-configs",
-        headers: auth(),
+    const fareItems = await call(listFareConfigsOperation);
+    expect(fareItems.some((item) => item.fare_config_id === fareId)).toBe(true);
+
+    await call(getFareConfigOperation, { params: { fareConfigId: fareId } });
+    await call(updateFareConfigOperation, {
+      params: { fareConfigId: fareId },
+      body: { label: "Wire Fare Updated" },
+    });
+    expect(
+      await call(deactivateFareConfigOperation, {
+        params: { fareConfigId: fareId },
       }),
-      200,
-    );
-    const fareItems = fareList.json().data as unknown[];
-    fareItems.forEach((item) => fareConfigListItemSchema.parse(item));
-    expect(
-      fareItems.some(
-        (item) =>
-          (item as { fare_config_id: string }).fare_config_id === fareId,
-      ),
-    ).toBe(true);
-
-    parseData(
-      fareConfigurationSchema,
-      expectStatus(
-        await app.inject({
-          method: "GET",
-          url: `/api/admin/fare-configs/${fareId}`,
-          headers: auth(),
-        }),
-        200,
-      ),
-    );
-
-    parseData(
-      fareConfigurationSchema,
-      expectStatus(
-        await app.inject({
-          method: "PUT",
-          url: `/api/admin/fare-configs/${fareId}`,
-          headers: auth(),
-          payload: { label: "Wire Fare Updated" },
-        }),
-        200,
-      ),
-    );
-
-    expect(
-      parseData(
-        fareConfigDeleteResultSchema,
-        expectStatus(
-          await app.inject({
-            method: "DELETE",
-            url: `/api/admin/fare-configs/${fareId}`,
-            headers: auth(),
-          }),
-          200,
-        ),
-      ),
     ).toMatchObject({ fare_config_id: fareId, is_active: false });
 
     // --- Routes ---
     const routeId = uniqueRouteId("wire-route");
-    const routeCreate = expectStatus(
-      await app.inject({
-        method: "POST",
-        url: "/api/admin/routes",
-        headers: auth(),
-        payload: { route_id: routeId, name: "Wire Route", short_name: "WR" },
-      }),
-      201,
-    );
-    const createdRoute = parseData(routeSummarySchema, routeCreate);
+    const createdRoute = await call(createRouteOperation, {
+      body: { route_id: routeId, name: "Wire Route", short_name: "WR" },
+    });
     expect(createdRoute.direction_count).toBe(0);
 
-    const routeList = expectStatus(
-      await app.inject({
-        method: "GET",
-        url: "/api/admin/routes",
-        headers: auth(),
-      }),
-      200,
-    );
-    const routeRows = routeList.json().data as unknown[];
-    routeRows.forEach((row) => routeSummarySchema.parse(row));
-    expect(
-      routeRows.some(
-        (row) => (row as { route_id: string }).route_id === routeId,
-      ),
-    ).toBe(true);
+    const routeRows = await call(listRoutesOperation);
+    expect(routeRows.some((row) => row.route_id === routeId)).toBe(true);
 
-    const routeUpdate = expectStatus(
-      await app.inject({
-        method: "PUT",
-        url: `/api/admin/routes/${routeId}`,
-        headers: auth(),
-        payload: {
-          name: "Wire Route Updated",
-          base_version: createdRoute.version,
-        },
-      }),
-      200,
-    );
-    const updatedRoute = parseData(routeSchema, routeUpdate);
+    const updatedRoute = await call(updateRouteOperation, {
+      params: { routeId },
+      body: { name: "Wire Route Updated", base_version: createdRoute.version },
+    });
     expect("direction_count" in updatedRoute).toBe(false);
 
     // --- Non-plotted (legacy) direction create + list + delete ---
     const legacyRouteId = uniqueRouteId("wire-legacy");
-    parseData(
-      routeSummarySchema,
-      expectStatus(
-        await app.inject({
-          method: "POST",
-          url: "/api/admin/routes",
-          headers: auth(),
-          payload: {
-            route_id: legacyRouteId,
-            name: "Wire Legacy Route",
-            short_name: "WL",
-          },
-        }),
-        201,
-      ),
-    );
+    await call(createRouteOperation, {
+      body: {
+        route_id: legacyRouteId,
+        name: "Wire Legacy Route",
+        short_name: "WL",
+      },
+    });
 
-    const legacyCreate = expectStatus(
-      await app.inject({
-        method: "POST",
-        url: `/api/admin/routes/${legacyRouteId}/directions`,
-        headers: auth(),
-        payload: { label: "Legacy Outbound", base_polyline: LINE },
-      }),
-      201,
-    );
-    const legacyDirection = parseData(
-      directionCreateResultSchema,
-      legacyCreate,
-    );
+    const legacyDirection = await call(createDirectionLegacyOperation, {
+      params: { routeId: legacyRouteId },
+      body: { label: "Legacy Outbound", base_polyline: LINE },
+    });
     expect("version" in legacyDirection).toBe(false);
 
-    const legacyList = expectStatus(
-      await app.inject({
-        method: "GET",
-        url: `/api/admin/routes/${legacyRouteId}/directions`,
-        headers: auth(),
-      }),
-      200,
-    );
-    const legacySummaries = (legacyList.json().data as unknown[]).map((row) =>
-      directionSummarySchema.parse(row),
-    );
+    const legacySummaries = await call(listDirectionsOperation, {
+      params: { routeId: legacyRouteId },
+    });
     const legacySummary = legacySummaries.find(
       (row) => row.direction_id === legacyDirection.direction_id,
     );
     expect(legacySummary).toBeTruthy();
 
     // --- Stops ---
-    const stopCreate = expectStatus(
-      await app.inject({
-        method: "POST",
-        url: `/api/admin/directions/${legacyDirection.direction_id}/stops`,
-        headers: auth(),
-        payload: {
-          name: "Legacy Stop",
-          type: "waiting_area",
-          location: point(A),
-          stop_order: 1,
-        },
-      }),
-      201,
-    );
-    const createdStop = parseData(stopSchema, stopCreate);
+    const createdStop = await call(createStopOperation, {
+      params: { directionId: legacyDirection.direction_id },
+      body: {
+        name: "Legacy Stop",
+        type: "waiting_area",
+        location: point(A),
+        stop_order: 1,
+      },
+    });
 
-    const stopList = expectStatus(
-      await app.inject({
-        method: "GET",
-        url: `/api/admin/directions/${legacyDirection.direction_id}/stops`,
-        headers: auth(),
-      }),
-      200,
-    );
-    const stops = (stopList.json().data as unknown[]).map((row) =>
-      stopSchema.parse(row),
-    );
+    const stops = await call(listDirectionStopsOperation, {
+      params: { directionId: legacyDirection.direction_id },
+    });
     expect(stops.some((row) => row.stop_id === createdStop.stop_id)).toBe(true);
 
-    parseData(
-      stopSchema,
-      expectStatus(
-        await app.inject({
-          method: "PUT",
-          url: `/api/admin/stops/${createdStop.stop_id}`,
-          headers: auth(),
-          payload: { name: "Legacy Stop Edited" },
-        }),
-        200,
-      ),
-    );
+    await call(updateStopOperation, {
+      params: { stopId: createdStop.stop_id },
+      body: { name: "Legacy Stop Edited" },
+    });
 
     expect(
-      parseData(
-        stopDeleteResultSchema,
-        expectStatus(
-          await app.inject({
-            method: "DELETE",
-            url: `/api/admin/stops/${createdStop.stop_id}`,
-            headers: auth(),
-          }),
-          200,
-        ),
-      ),
+      await call(deleteStopOperation, {
+        params: { stopId: createdStop.stop_id },
+      }),
     ).toMatchObject({ stop_id: createdStop.stop_id, is_active: false });
 
     expect(
-      parseData(
-        directionDeleteResultSchema,
-        expectStatus(
-          await app.inject({
-            method: "DELETE",
-            url: `/api/admin/directions/${legacyDirection.direction_id}?base_version=${legacySummary!.version}`,
-            headers: auth(),
-          }),
-          200,
-        ),
-      ),
+      await call(deleteDirectionOperation, {
+        params: { directionId: legacyDirection.direction_id },
+        query: { base_version: legacySummary!.version },
+      }),
     ).toMatchObject({
       direction_id: legacyDirection.direction_id,
       is_active: false,
     });
 
     expect(
-      parseData(
-        routeDeleteResultSchema,
-        expectStatus(
-          await app.inject({
-            method: "DELETE",
-            url: `/api/admin/routes/${legacyRouteId}?base_version=1`,
-            headers: auth(),
-          }),
-          200,
-        ),
-      ),
+      await call(deleteRouteOperation, {
+        params: { routeId: legacyRouteId },
+        query: { base_version: 1 },
+      }),
     ).toEqual({ route_id: legacyRouteId });
 
     // --- Plotted direction save (create + replace + metadata update) ---
-    const saveDirection = expectStatus(
-      await app.inject({
-        method: "POST",
-        url: `/api/admin/routes/${routeId}/directions`,
-        headers: auth(),
-        payload: {
-          label: "Outbound",
-          base_polyline: LINE,
-          stops: [
-            {
-              name: "Start",
-              type: "terminal",
-              location: point(A),
-              stop_order: 1,
-            },
-            {
-              name: "End",
-              type: "major_stop",
-              location: point(B),
-              stop_order: 2,
-            },
-          ],
-        },
-      }),
-      201,
-    );
-    const saved = parseData(directionSaveResultSchema, saveDirection);
+    const saved = await call(createDirectionPlottedOperation, {
+      params: { routeId },
+      body: {
+        label: "Outbound",
+        base_polyline: LINE,
+        stops: [
+          {
+            name: "Start",
+            type: "terminal",
+            location: point(A),
+            stop_order: 1,
+          },
+          {
+            name: "End",
+            type: "major_stop",
+            location: point(B),
+            stop_order: 2,
+          },
+        ],
+      },
+    });
     const baseDirectionId = saved.direction_id;
 
-    const overview = expectStatus(
-      await app.inject({
-        method: "GET",
-        url: "/api/admin/routes/overview",
-        headers: auth(),
-      }),
-      200,
-    );
-    const overviewRows = overviewRoutesSchema.parse(overview.json().data);
+    const overviewRows = await call(getRouteOverviewOperation);
     const overviewRoute = overviewRows.find((row) => row.route_id === routeId);
     expect(overviewRoute).toBeTruthy();
     expect(overviewRoute!.stops).toHaveLength(2);
 
-    const detail = parseData(
-      routeDetailSchema,
-      expectStatus(
-        await app.inject({
-          method: "GET",
-          url: `/api/admin/routes/${routeId}`,
-          headers: auth(),
-        }),
-        200,
-      ),
-    );
+    const detail = await call(getRouteOperation, { params: { routeId } });
     expect(detail.directions).toHaveLength(2);
     expect(detail.directions[0].stops).toHaveLength(2);
     expect(detail.directions[0].detours).toEqual([]);
     expect(detail.directions[0].restrictions).toEqual([]);
 
-    const directionsList = expectStatus(
-      await app.inject({
-        method: "GET",
-        url: `/api/admin/routes/${routeId}/directions`,
-        headers: auth(),
-      }),
-      200,
-    );
-    const summaries = (directionsList.json().data as unknown[]).map((row) =>
-      directionSummarySchema.parse(row),
-    );
+    const summaries = await call(listDirectionsOperation, {
+      params: { routeId },
+    });
     expect(summaries).toHaveLength(2);
 
-    const directionDetail = parseData(
-      directionDetailSchema,
-      expectStatus(
-        await app.inject({
-          method: "GET",
-          url: `/api/admin/directions/${baseDirectionId}`,
-          headers: auth(),
-        }),
-        200,
-      ),
-    );
+    const directionDetail = await call(getDirectionOperation, {
+      params: { directionId: baseDirectionId },
+    });
     expect(directionDetail.stops).toHaveLength(2);
 
-    const metaUpdate = parseData(
-      directionUpdateResultSchema,
-      expectStatus(
-        await app.inject({
-          method: "PUT",
-          url: `/api/admin/directions/${baseDirectionId}`,
-          headers: auth(),
-          payload: {
-            label: "Outbound Updated",
-            base_version: saved.version,
-          },
-        }),
-        200,
-      ),
-    );
+    const metaUpdate = await call(updateDirectionMetadataOperation, {
+      params: { directionId: baseDirectionId },
+      body: { label: "Outbound Updated", base_version: saved.version },
+    });
+    expect(metaUpdate).not.toBeNull();
 
-    const replace = parseData(
-      directionSaveResultSchema,
-      expectStatus(
-        await app.inject({
-          method: "PUT",
-          url: `/api/admin/directions/${baseDirectionId}`,
-          headers: auth(),
-          payload: {
-            label: "Outbound Updated",
-            base_polyline: LINE,
-            base_version: metaUpdate.version,
-            stops: directionDetail.stops.map((stop) => ({
-              stop_id: stop.stop_id,
-              name: stop.name,
-              type: stop.type,
-              location: stop.location,
-            })),
-          },
-        }),
-        200,
-      ),
-    );
+    const replace = await call(replaceDirectionPlottedOperation, {
+      params: { directionId: baseDirectionId },
+      body: {
+        label: "Outbound Updated",
+        base_polyline: LINE,
+        base_version: metaUpdate!.version,
+        stops: directionDetail.stops.map((stop) => ({
+          stop_id: stop.stop_id,
+          name: stop.name,
+          type: stop.type,
+          location: stop.location,
+        })),
+      },
+    });
 
     // --- Detours ---
-    const detourCreate = expectStatus(
-      await app.inject({
-        method: "POST",
-        url: `/api/admin/directions/${baseDirectionId}/detours`,
-        headers: auth(),
-        payload: {
-          label: "Bypass",
-          entry: point(A),
-          exit: point(B),
-          detour_polyline: {
-            type: "LineString",
-            coordinates: [A, [122.505, 10.605], B],
-          },
-          additional_distance_meters: 400,
-          commuter_instruction: "Take the bypass",
-          detour_stops: [
-            {
-              name: "Bypass Stop",
-              location: point([122.505, 10.605]),
-              type: "waiting_area",
-            },
-          ],
-          base_version: replace.version,
+    const detourSaved = await call(createDetourOperation, {
+      params: { directionId: baseDirectionId },
+      body: {
+        label: "Bypass",
+        entry: point(A),
+        exit: point(B),
+        detour_polyline: {
+          type: "LineString",
+          coordinates: [A, [122.505, 10.605], B],
         },
-      }),
-      201,
-    );
-    const detourSaved = parseData(detourSaveResultSchema, detourCreate);
+        additional_distance_meters: 400,
+        commuter_instruction: "Take the bypass",
+        detour_stops: [
+          {
+            name: "Bypass Stop",
+            location: point([122.505, 10.605]),
+            type: "waiting_area",
+          },
+        ],
+        base_version: replace.version,
+      },
+    });
 
-    const detourList = expectStatus(
-      await app.inject({
-        method: "GET",
-        url: `/api/admin/directions/${baseDirectionId}/detours`,
-        headers: auth(),
-      }),
-      200,
-    );
-    const detours = (detourList.json().data as unknown[]).map((row) =>
-      detourSchema.parse(row),
-    );
+    const detours = await call(listDetoursOperation, {
+      params: { directionId: baseDirectionId },
+    });
     expect(
       detours.find((row) => row.detour_id === detourSaved.detour_id)
         ?.detour_stops,
     ).toHaveLength(1);
 
-    const detourUpdate = parseData(
-      detourUpdateResultSchema,
-      expectStatus(
-        await app.inject({
-          method: "PUT",
-          url: `/api/admin/detours/${detourSaved.detour_id}`,
-          headers: auth(),
-          payload: {
-            label: "Bypass Updated",
-            base_version: detourSaved.direction_version,
-          },
-        }),
-        200,
-      ),
-    );
+    const detourUpdate = await call(updateDetourOperation, {
+      params: { detourId: detourSaved.detour_id },
+      body: {
+        label: "Bypass Updated",
+        base_version: detourSaved.direction_version,
+      },
+    });
 
-    const detourDelete = parseData(
-      detourDeleteResultSchema,
-      expectStatus(
-        await app.inject({
-          method: "DELETE",
-          url: `/api/admin/detours/${detourSaved.detour_id}?base_version=${detourUpdate.direction_version}`,
-          headers: auth(),
-        }),
-        200,
-      ),
-    );
+    const detourDelete = await call(deleteDetourOperation, {
+      params: { detourId: detourSaved.detour_id },
+      query: { base_version: detourUpdate.direction_version },
+    });
 
     // --- Restrictions ---
-    const restrictionCreate = expectStatus(
-      await app.inject({
-        method: "POST",
-        url: `/api/admin/directions/${baseDirectionId}/restrictions`,
-        headers: auth(),
-        payload: {
-          from_coord_index: 0,
-          to_coord_index: 1,
-          kind: "no_loading",
-          note: "No loading here",
-          base_version: detourDelete.direction_version,
-        },
-      }),
-      201,
-    );
-    const restrictionSaved = parseData(
-      restrictionSaveResultSchema,
-      restrictionCreate,
-    );
+    const restrictionSaved = await call(createRestrictionOperation, {
+      params: { directionId: baseDirectionId },
+      body: {
+        from_coord_index: 0,
+        to_coord_index: 1,
+        kind: "no_loading",
+        note: "No loading here",
+        base_version: detourDelete.direction_version,
+      },
+    });
 
-    const restrictionList = expectStatus(
-      await app.inject({
-        method: "GET",
-        url: `/api/admin/directions/${baseDirectionId}/restrictions`,
-        headers: auth(),
-      }),
-      200,
-    );
-    const restrictions = (restrictionList.json().data as unknown[]).map((row) =>
-      restrictionSchema.parse(row),
-    );
+    const restrictions = await call(listRestrictionsOperation, {
+      params: { directionId: baseDirectionId },
+    });
     expect(
       restrictions.some(
         (row) => row.restriction_id === restrictionSaved.restriction_id,
       ),
     ).toBe(true);
 
-    const restrictionUpdate = parseData(
-      restrictionSaveResultSchema,
-      expectStatus(
-        await app.inject({
-          method: "PUT",
-          url: `/api/admin/restrictions/${restrictionSaved.restriction_id}`,
-          headers: auth(),
-          payload: {
-            note: "Updated note",
-            base_version: restrictionSaved.direction_version,
-          },
-        }),
-        200,
-      ),
-    );
+    const restrictionUpdate = await call(updateRestrictionOperation, {
+      params: { restrictionId: restrictionSaved.restriction_id },
+      body: {
+        note: "Updated note",
+        base_version: restrictionSaved.direction_version,
+      },
+    });
 
-    const restrictionDelete = parseData(
-      restrictionDeleteResultSchema,
-      expectStatus(
-        await app.inject({
-          method: "DELETE",
-          url: `/api/admin/restrictions/${restrictionSaved.restriction_id}?base_version=${restrictionUpdate.direction_version}`,
-          headers: auth(),
-        }),
-        200,
-      ),
-    );
+    const restrictionDelete = await call(deactivateRestrictionOperation, {
+      params: { restrictionId: restrictionSaved.restriction_id },
+      query: { base_version: restrictionUpdate.direction_version },
+    });
 
     // --- Direction + route delete ---
     expect(
-      parseData(
-        directionDeleteResultSchema,
-        expectStatus(
-          await app.inject({
-            method: "DELETE",
-            url: `/api/admin/directions/${baseDirectionId}?base_version=${restrictionDelete.direction_version}`,
-            headers: auth(),
-          }),
-          200,
-        ),
-      ),
+      await call(deleteDirectionOperation, {
+        params: { directionId: baseDirectionId },
+        query: { base_version: restrictionDelete.direction_version },
+      }),
     ).toMatchObject({ direction_id: baseDirectionId, is_active: false });
 
     expect(
-      parseData(
-        routeDeleteResultSchema,
-        expectStatus(
-          await app.inject({
-            method: "DELETE",
-            url: `/api/admin/routes/${routeId}?base_version=${updatedRoute.version}`,
-            headers: auth(),
-          }),
-          200,
-        ),
-      ),
+      await call(deleteRouteOperation, {
+        params: { routeId },
+        query: { base_version: updatedRoute.version },
+      }),
     ).toEqual({ route_id: routeId });
+
+    expect([...seen].sort()).toEqual(
+      ADMIN_OPERATIONS.map((operation) => operation.id).sort(),
+    );
   });
 });

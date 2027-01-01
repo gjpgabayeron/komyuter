@@ -14,6 +14,16 @@ import type {
   DirectionUpdateResult,
   GeoLineString,
 } from "@komyuter/shared";
+import {
+  createDirectionLegacyOperation,
+  createDirectionPlottedOperation,
+  deleteDirectionOperation,
+  getDirectionOperation,
+  listDirectionsOperation,
+  parseOperationResponse,
+  replaceDirectionPlottedOperation,
+  updateDirectionMetadataOperation,
+} from "@komyuter/shared/contracts";
 import type { AppDeps, AppInstance } from "./app";
 import {
   directions as directionsTable,
@@ -602,7 +612,10 @@ export async function registerDirections(
     );
 
     const data: DirectionSummary[] = directions.filter((d) => d !== null);
-    return { success: true, data };
+    return {
+      success: true,
+      data: parseOperationResponse(listDirectionsOperation, data),
+    };
   });
 
   app.post(
@@ -667,7 +680,10 @@ export async function registerDirections(
           return_direction: toDirectionPayload(returnFull!),
           restriction_warnings: restrictionWarnings,
         };
-        return reply.code(201).send({ success: true, data });
+        return reply.code(201).send({
+          success: true,
+          data: parseOperationResponse(createDirectionPlottedOperation, data),
+        });
       }
 
       const directionId = uuidId("dir");
@@ -713,7 +729,10 @@ export async function registerDirections(
         updated_by: attribution(inserted.updated_by),
         stops: [],
       };
-      return reply.code(201).send({ success: true, data });
+      return reply.code(201).send({
+        success: true,
+        data: parseOperationResponse(createDirectionLegacyOperation, data),
+      });
     },
   );
 
@@ -728,7 +747,10 @@ export async function registerDirections(
       throw notFound(`Direction ${directionId} not found`);
     }
     const data: DirectionDetail = direction;
-    return { success: true, data };
+    return {
+      success: true,
+      data: parseOperationResponse(getDirectionOperation, data),
+    };
   });
 
   app.put(
@@ -804,7 +826,10 @@ export async function registerDirections(
           return_direction: toDirectionPayload(returnFull!),
           restriction_warnings: restrictionWarnings,
         };
-        return { success: true, data };
+        return {
+          success: true,
+          data: parseOperationResponse(replaceDirectionPlottedOperation, data),
+        };
       }
 
       // Geometry writes are command-only: a base polyline is only accepted
@@ -861,7 +886,10 @@ export async function registerDirections(
       const data: DirectionUpdateResult | null = updated
         ? { ...updated, restriction_warnings: restrictionWarnings }
         : updated;
-      return { success: true, data };
+      return {
+        success: true,
+        data: parseOperationResponse(updateDirectionMetadataOperation, data),
+      };
     },
   );
 
@@ -902,7 +930,10 @@ export async function registerDirections(
         direction_id: updated.direction_id,
         is_active: updated.is_active,
       };
-      return { success: true, data };
+      return {
+        success: true,
+        data: parseOperationResponse(deleteDirectionOperation, data),
+      };
     },
   );
 }

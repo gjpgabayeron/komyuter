@@ -8,6 +8,13 @@ import type {
   RestrictionDeleteResult,
   RestrictionSaveResult,
 } from "@komyuter/shared";
+import {
+  createRestrictionOperation,
+  deactivateRestrictionOperation,
+  listRestrictionsOperation,
+  parseOperationResponse,
+  updateRestrictionOperation,
+} from "@komyuter/shared/contracts";
 import type { AppDeps, AppInstance } from "./app";
 import {
   directions as directionsTable,
@@ -57,7 +64,10 @@ export async function registerRestrictions(
       directionId,
       await loadAttributionResolver(auth),
     );
-    return { success: true, data };
+    return {
+      success: true,
+      data: parseOperationResponse(listRestrictionsOperation, data),
+    };
   });
 
   app.post(
@@ -137,7 +147,10 @@ export async function registerRestrictions(
         updated_by: attribution(inserted.updated_by),
         direction_version: directionVersion,
       };
-      return reply.code(201).send({ success: true, data });
+      return reply.code(201).send({
+        success: true,
+        data: parseOperationResponse(createRestrictionOperation, data),
+      });
     },
   );
 
@@ -223,7 +236,10 @@ export async function registerRestrictions(
         ...updated!,
         direction_version: directionVersion,
       };
-      return { success: true, data };
+      return {
+        success: true,
+        data: parseOperationResponse(updateRestrictionOperation, data),
+      };
     },
   );
 
@@ -264,7 +280,10 @@ export async function registerRestrictions(
         is_active: false,
         direction_version: directionVersion,
       };
-      return { success: true, data };
+      return {
+        success: true,
+        data: parseOperationResponse(deactivateRestrictionOperation, data),
+      };
     },
   );
 }

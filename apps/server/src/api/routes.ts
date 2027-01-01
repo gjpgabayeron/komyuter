@@ -7,6 +7,15 @@ import type {
   RouteDetail,
   RouteSummary,
 } from "@komyuter/shared";
+import {
+  createRouteOperation,
+  deleteRouteOperation,
+  getRouteOperation,
+  getRouteOverviewOperation,
+  listRoutesOperation,
+  parseOperationResponse,
+  updateRouteOperation,
+} from "@komyuter/shared/contracts";
 import type { AppDeps, AppInstance } from "./app";
 import {
   routes as routesTable,
@@ -102,7 +111,10 @@ export async function registerRoutes(
       created_at: iso(row.created_at),
       updated_at: iso(row.updated_at),
     }));
-    return { success: true, data };
+    return {
+      success: true,
+      data: parseOperationResponse(listRoutesOperation, data),
+    };
   });
 
   app.post(
@@ -167,7 +179,10 @@ export async function registerRoutes(
         updated_by: attribution(inserted.updated_by),
         direction_count: 0,
       };
-      return reply.code(201).send({ success: true, data });
+      return reply.code(201).send({
+        success: true,
+        data: parseOperationResponse(createRouteOperation, data),
+      });
     },
   );
 
@@ -217,7 +232,10 @@ export async function registerRoutes(
       }),
     );
 
-    return { success: true, data };
+    return {
+      success: true,
+      data: parseOperationResponse(getRouteOverviewOperation, data),
+    };
   });
 
   app.get("/routes/:routeId", async (request) => {
@@ -279,7 +297,10 @@ export async function registerRoutes(
       updated_by: attribution(row.updated_by),
       directions: directions.filter((d) => d !== null),
     };
-    return { success: true, data };
+    return {
+      success: true,
+      data: parseOperationResponse(getRouteOperation, data),
+    };
   });
 
   app.put(
@@ -388,7 +409,10 @@ export async function registerRoutes(
         created_by: attribution(updated.created_by),
         updated_by: attribution(updated.updated_by),
       };
-      return { success: true, data };
+      return {
+        success: true,
+        data: parseOperationResponse(updateRouteOperation, data),
+      };
     },
   );
 
@@ -425,7 +449,10 @@ export async function registerRoutes(
       );
 
       const data: RouteDeleteResult = { route_id: deleted.route_id };
-      return { success: true, data };
+      return {
+        success: true,
+        data: parseOperationResponse(deleteRouteOperation, data),
+      };
     },
   );
 }

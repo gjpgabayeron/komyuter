@@ -8,6 +8,13 @@ import type {
   DetourUpdateResult,
   GeoLineString,
 } from "@komyuter/shared";
+import {
+  createDetourOperation,
+  deleteDetourOperation,
+  listDetoursOperation,
+  parseOperationResponse,
+  updateDetourOperation,
+} from "@komyuter/shared/contracts";
 import type { AppDeps, AppInstance } from "./app";
 import {
   directions as directionsTable,
@@ -171,7 +178,10 @@ export async function registerDetours(
       directionId,
       await loadAttributionResolver(auth),
     );
-    return { success: true, data };
+    return {
+      success: true,
+      data: parseOperationResponse(listDetoursOperation, data),
+    };
   });
 
   app.post(
@@ -270,7 +280,10 @@ export async function registerDetours(
         detour_stops: stopsByDetour.get(detourId) ?? [],
         direction_version: directionVersion,
       };
-      return reply.code(201).send({ success: true, data });
+      return reply.code(201).send({
+        success: true,
+        data: parseOperationResponse(createDetourOperation, data),
+      });
     },
   );
 
@@ -420,7 +433,10 @@ export async function registerDetours(
         direction_version: directionVersion,
         restriction_warnings: restrictionWarnings,
       };
-      return { success: true, data };
+      return {
+        success: true,
+        data: parseOperationResponse(updateDetourOperation, data),
+      };
     },
   );
 
@@ -459,7 +475,10 @@ export async function registerDetours(
         detour_id: detourId,
         direction_version: directionVersion,
       };
-      return { success: true, data };
+      return {
+        success: true,
+        data: parseOperationResponse(deleteDetourOperation, data),
+      };
     },
   );
 }

@@ -1,6 +1,13 @@
 import { eq, max } from "drizzle-orm";
 import { createStopSchema, updateStopSchema } from "@komyuter/shared";
 import type { GeoPoint, Stop, StopDeleteResult } from "@komyuter/shared";
+import {
+  createStopOperation,
+  deleteStopOperation,
+  listDirectionStopsOperation,
+  parseOperationResponse,
+  updateStopOperation,
+} from "@komyuter/shared/contracts";
 import type { AppDeps, AppInstance } from "./app";
 import {
   directions as directionsTable,
@@ -45,7 +52,10 @@ export async function registerStops(
       directionId,
       await loadAttributionResolver(auth),
     );
-    return { success: true, data };
+    return {
+      success: true,
+      data: parseOperationResponse(listDirectionStopsOperation, data),
+    };
   });
 
   app.post(
@@ -114,7 +124,10 @@ export async function registerStops(
         created_by: attribution(inserted.created_by),
         updated_by: attribution(inserted.updated_by),
       };
-      return reply.code(201).send({ success: true, data });
+      return reply.code(201).send({
+        success: true,
+        data: parseOperationResponse(createStopOperation, data),
+      });
     },
   );
 
@@ -186,7 +199,10 @@ export async function registerStops(
         created_by: attribution(updated.created_by),
         updated_by: attribution(updated.updated_by),
       };
-      return { success: true, data };
+      return {
+        success: true,
+        data: parseOperationResponse(updateStopOperation, data),
+      };
     },
   );
 
@@ -219,7 +235,10 @@ export async function registerStops(
         stop_id: updated.stop_id,
         is_active: updated.is_active,
       };
-      return { success: true, data };
+      return {
+        success: true,
+        data: parseOperationResponse(deleteStopOperation, data),
+      };
     },
   );
 }
