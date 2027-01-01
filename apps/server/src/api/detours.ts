@@ -1,6 +1,13 @@
 import { and, eq } from "drizzle-orm";
 import { createDetourSchema, updateDetourSchema } from "@komyuter/shared";
-import type { GeoLineString, GeoPoint, StopType } from "@komyuter/shared";
+import type {
+  Detour,
+  DetourDeleteResult,
+  DetourSaveResult,
+  DetourStopInput,
+  DetourUpdateResult,
+  GeoLineString,
+} from "@komyuter/shared";
 import type { AppDeps, AppInstance } from "./app";
 import {
   directions as directionsTable,
@@ -37,16 +44,6 @@ import {
 
 function iso(value: unknown): string {
   return value instanceof Date ? value.toISOString() : String(value);
-}
-
-interface DetourStopInput {
-  detour_stop_id?: string;
-  name: string;
-  location: GeoPoint;
-  type?: StopType;
-  is_guaranteed_service?: boolean;
-  landmark_hint?: string | null;
-  notes?: string | null;
 }
 
 /** Inserts a detour's stop list (ordered by array position), stamped with the
@@ -169,14 +166,12 @@ export async function registerDetours(
     if (!direction) {
       throw notFound(`Direction ${directionId} not found`);
     }
-    return {
-      success: true,
-      data: await loadDetours(
-        db,
-        directionId,
-        await loadAttributionResolver(auth),
-      ),
-    };
+    const data: Detour[] = await loadDetours(
+      db,
+      directionId,
+      await loadAttributionResolver(auth),
+    );
+    return { success: true, data };
   });
 
   app.post(
@@ -257,27 +252,25 @@ export async function registerDetours(
         attribution,
       );
 
-      return reply.code(201).send({
-        success: true,
-        data: {
-          detour_id: inserted.detour_id,
-          direction_id: inserted.direction_id,
-          label: inserted.label,
-          entry: body.entry,
-          exit: body.exit,
-          detour_polyline: body.detour_polyline,
-          additional_distance_meters: inserted.additional_distance_meters,
-          commuter_instruction: inserted.commuter_instruction,
-          driver_instruction: inserted.driver_instruction,
-          is_active: inserted.is_active,
-          created_at: iso(inserted.created_at),
-          updated_at: iso(inserted.updated_at),
-          created_by: attribution(inserted.created_by),
-          updated_by: attribution(inserted.updated_by),
-          detour_stops: stopsByDetour.get(detourId) ?? [],
-          direction_version: directionVersion,
-        },
-      });
+      const data: DetourSaveResult = {
+        detour_id: inserted.detour_id,
+        direction_id: inserted.direction_id,
+        label: inserted.label,
+        entry: body.entry,
+        exit: body.exit,
+        detour_polyline: body.detour_polyline,
+        additional_distance_meters: inserted.additional_distance_meters,
+        commuter_instruction: inserted.commuter_instruction,
+        driver_instruction: inserted.driver_instruction,
+        is_active: inserted.is_active,
+        created_at: iso(inserted.created_at),
+        updated_at: iso(inserted.updated_at),
+        created_by: attribution(inserted.created_by),
+        updated_by: attribution(inserted.updated_by),
+        detour_stops: stopsByDetour.get(detourId) ?? [],
+        direction_version: directionVersion,
+      };
+      return reply.code(201).send({ success: true, data });
     },
   );
 
@@ -422,14 +415,12 @@ export async function registerDetours(
 
       const detours = await loadDetours(db, existing.direction_id, attribution);
       const updated = detours.find((d) => d.detour_id === detourId);
-      return {
-        success: true,
-        data: {
-          ...updated,
-          direction_version: directionVersion,
-          restriction_warnings: restrictionWarnings,
-        },
+      const data: DetourUpdateResult = {
+        ...updated!,
+        direction_version: directionVersion,
+        restriction_warnings: restrictionWarnings,
       };
+      return { success: true, data };
     },
   );
 
@@ -464,10 +455,11 @@ export async function registerDetours(
         return nextVersion;
       });
 
-      return {
-        success: true,
-        data: { detour_id: detourId, direction_version: directionVersion },
+      const data: DetourDeleteResult = {
+        detour_id: detourId,
+        direction_version: directionVersion,
       };
+      return { success: true, data };
     },
   );
 }

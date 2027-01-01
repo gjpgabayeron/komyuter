@@ -131,18 +131,18 @@ Exit criteria: server typecheck and unit suite green; no local duplicate of a sh
 envelope or input schema remains under `apps/server/src`; drizzle enum lists come from shared with
 no migration.
 
-- [ ] T007 Delete the local entity interfaces in `apps/server/src/domain/entities.ts`
+- [x] T007 Delete the local entity interfaces in `apps/server/src/domain/entities.ts`
       (`StopEntity`, `DetourEntity`, `DetourStopEntity`, `RestrictionEntity`, `DirectionEntity`,
       `DirectionSummaryEntity`) in favour of the shared types and type every loader's return
       against them â€” `apps/server/src/domain/entities.ts`
-- [ ] T008 Type every in-scope handler response (routes, directions, stops, detours, restrictions,
+- [x] T008 Type every in-scope handler response (routes, directions, stops, detours, restrictions,
       fare configs) against the shared entity/envelope types, and derive the local input duplicates
       from the shared input schemas (`PlotStopInput`, server `DetourStopInput`) â€”
       `apps/server/src/api/routes.ts`, `apps/server/src/api/directions.ts`,
       `apps/server/src/api/stops.ts`, `apps/server/src/api/detours.ts`,
       `apps/server/src/api/restrictions.ts`, `apps/server/src/api/fare-configs.ts`,
       `apps/server/src/domain/derive.ts`
-- [ ] T009 Feed the drizzle `pgEnum` value lists from the shared enum options (values unchanged, no
+- [x] T009 Feed the drizzle `pgEnum` value lists from the shared enum options (values unchanged, no
       migration) â€” `apps/server/src/db/schema.ts`
 
 ### Phase 4: Admin adoption
@@ -258,3 +258,6 @@ The wire-neutral work describes these truthfully; fixing them is separate work.
 - 2027-01-01: T002–T006 done — shared zod schemas own the read entities and response envelopes
   (strict), enums own their value lists, `detourStopSchema` renamed `detourStopInputSchema`, all
   entity/envelope types inferred, and colocated schema tests added; shared suite 95 tests green.
+- 2027-01-01: T007–T009 done — server entity interfaces deleted in favour of shared inferred types,
+  in-scope handler responses typed against shared entities/envelopes, input duplicates derived from
+  shared schemas, drizzle enums fed from shared value tuples; server typecheck and 205 unit tests green.

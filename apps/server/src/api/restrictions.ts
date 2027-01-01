@@ -3,6 +3,11 @@ import {
   createRestrictionSchema,
   updateRestrictionSchema,
 } from "@komyuter/shared";
+import type {
+  Restriction,
+  RestrictionDeleteResult,
+  RestrictionSaveResult,
+} from "@komyuter/shared";
 import type { AppDeps, AppInstance } from "./app";
 import {
   directions as directionsTable,
@@ -47,14 +52,12 @@ export async function registerRestrictions(
     if (!direction) {
       throw notFound(`Direction ${directionId} not found`);
     }
-    return {
-      success: true,
-      data: await loadRestrictions(
-        db,
-        directionId,
-        await loadAttributionResolver(auth),
-      ),
-    };
+    const data: Restriction[] = await loadRestrictions(
+      db,
+      directionId,
+      await loadAttributionResolver(auth),
+    );
+    return { success: true, data };
   });
 
   app.post(
@@ -119,24 +122,22 @@ export async function registerRestrictions(
 
       const attribution = await loadAttributionResolver(auth);
 
-      return reply.code(201).send({
-        success: true,
-        data: {
-          restriction_id: inserted.restriction_id,
-          direction_id: inserted.direction_id,
-          detour_id: inserted.detour_id,
-          from_coord_index: inserted.from_coord_index,
-          to_coord_index: inserted.to_coord_index,
-          kind: inserted.kind,
-          note: inserted.note,
-          is_active: inserted.is_active,
-          created_at: iso(inserted.created_at),
-          updated_at: iso(inserted.updated_at),
-          created_by: attribution(inserted.created_by),
-          updated_by: attribution(inserted.updated_by),
-          direction_version: directionVersion,
-        },
-      });
+      const data: RestrictionSaveResult = {
+        restriction_id: inserted.restriction_id,
+        direction_id: inserted.direction_id,
+        detour_id: inserted.detour_id,
+        from_coord_index: inserted.from_coord_index,
+        to_coord_index: inserted.to_coord_index,
+        kind: inserted.kind,
+        note: inserted.note,
+        is_active: inserted.is_active,
+        created_at: iso(inserted.created_at),
+        updated_at: iso(inserted.updated_at),
+        created_by: attribution(inserted.created_by),
+        updated_by: attribution(inserted.updated_by),
+        direction_version: directionVersion,
+      };
+      return reply.code(201).send({ success: true, data });
     },
   );
 
@@ -218,10 +219,11 @@ export async function registerRestrictions(
       const updated = restrictions.find(
         (r) => r.restriction_id === restrictionId,
       );
-      return {
-        success: true,
-        data: { ...updated, direction_version: directionVersion },
+      const data: RestrictionSaveResult = {
+        ...updated!,
+        direction_version: directionVersion,
       };
+      return { success: true, data };
     },
   );
 
@@ -257,14 +259,12 @@ export async function registerRestrictions(
         return nextVersion;
       });
 
-      return {
-        success: true,
-        data: {
-          restriction_id: restrictionId,
-          is_active: false,
-          direction_version: directionVersion,
-        },
+      const data: RestrictionDeleteResult = {
+        restriction_id: restrictionId,
+        is_active: false,
+        direction_version: directionVersion,
       };
+      return { success: true, data };
     },
   );
 }

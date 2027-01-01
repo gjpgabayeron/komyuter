@@ -1,5 +1,12 @@
 import { and, asc, count, desc, eq, sql } from "drizzle-orm";
 import { createRouteSchema, updateRouteSchema } from "@komyuter/shared";
+import type {
+  OverviewRouteEntity,
+  Route,
+  RouteDeleteResult,
+  RouteDetail,
+  RouteSummary,
+} from "@komyuter/shared";
 import type { AppDeps, AppInstance } from "./app";
 import {
   routes as routesTable,
@@ -87,17 +94,15 @@ export async function registerRoutes(
     // One identity listing per request, mapped over the rows (ADR-0025 §5).
     const attribution = await loadAttributionResolver(auth);
 
-    return {
-      success: true,
-      data: rows.map((row) => ({
-        ...row,
-        created_by: attribution(row.created_by),
-        updated_by: attribution(row.updated_by),
-        direction_count: countByRoute.get(row.route_id) ?? 0,
-        created_at: iso(row.created_at),
-        updated_at: iso(row.updated_at),
-      })),
-    };
+    const data: RouteSummary[] = rows.map((row) => ({
+      ...row,
+      created_by: attribution(row.created_by),
+      updated_by: attribution(row.updated_by),
+      direction_count: countByRoute.get(row.route_id) ?? 0,
+      created_at: iso(row.created_at),
+      updated_at: iso(row.updated_at),
+    }));
+    return { success: true, data };
   });
 
   app.post(
@@ -148,23 +153,21 @@ export async function registerRoutes(
 
       const attribution = await loadAttributionResolver(auth);
 
-      return reply.code(201).send({
-        success: true,
-        data: {
-          route_id: inserted.route_id,
-          name: inserted.name,
-          short_name: inserted.short_name,
-          color: inserted.color,
-          is_active: inserted.is_active,
-          fare_config_id: inserted.fare_config_id,
-          version: inserted.version,
-          created_at: iso(inserted.created_at),
-          updated_at: iso(inserted.updated_at),
-          created_by: attribution(inserted.created_by),
-          updated_by: attribution(inserted.updated_by),
-          direction_count: 0,
-        },
-      });
+      const data: RouteSummary = {
+        route_id: inserted.route_id,
+        name: inserted.name,
+        short_name: inserted.short_name,
+        color: inserted.color,
+        is_active: inserted.is_active,
+        fare_config_id: inserted.fare_config_id,
+        version: inserted.version,
+        created_at: iso(inserted.created_at),
+        updated_at: iso(inserted.updated_at),
+        created_by: attribution(inserted.created_by),
+        updated_by: attribution(inserted.updated_by),
+        direction_count: 0,
+      };
+      return reply.code(201).send({ success: true, data });
     },
   );
 
@@ -186,7 +189,7 @@ export async function registerRoutes(
 
     const attribution = await loadAttributionResolver(auth);
 
-    const data = await Promise.all(
+    const data: OverviewRouteEntity[] = await Promise.all(
       rows.map(async (route) => {
         const directionIds = await db
           .select({ direction_id: directionsTable.direction_id })
@@ -262,23 +265,21 @@ export async function registerRoutes(
       ),
     );
 
-    return {
-      success: true,
-      data: {
-        route_id: row.route_id,
-        name: row.name,
-        short_name: row.short_name,
-        color: row.color,
-        is_active: row.is_active,
-        fare_config_id: row.fare_config_id,
-        version: row.version,
-        created_at: iso(row.created_at),
-        updated_at: iso(row.updated_at),
-        created_by: attribution(row.created_by),
-        updated_by: attribution(row.updated_by),
-        directions: directions.filter((d) => d !== null),
-      },
+    const data: RouteDetail = {
+      route_id: row.route_id,
+      name: row.name,
+      short_name: row.short_name,
+      color: row.color,
+      is_active: row.is_active,
+      fare_config_id: row.fare_config_id,
+      version: row.version,
+      created_at: iso(row.created_at),
+      updated_at: iso(row.updated_at),
+      created_by: attribution(row.created_by),
+      updated_by: attribution(row.updated_by),
+      directions: directions.filter((d) => d !== null),
     };
+    return { success: true, data };
   });
 
   app.put(
@@ -374,22 +375,20 @@ export async function registerRoutes(
 
       const attribution = await loadAttributionResolver(auth);
 
-      return {
-        success: true,
-        data: {
-          route_id: updated.route_id,
-          name: updated.name,
-          short_name: updated.short_name,
-          color: updated.color,
-          is_active: updated.is_active,
-          fare_config_id: updated.fare_config_id,
-          version: updated.version,
-          created_at: iso(updated.created_at),
-          updated_at: iso(updated.updated_at),
-          created_by: attribution(updated.created_by),
-          updated_by: attribution(updated.updated_by),
-        },
+      const data: Route = {
+        route_id: updated.route_id,
+        name: updated.name,
+        short_name: updated.short_name,
+        color: updated.color,
+        is_active: updated.is_active,
+        fare_config_id: updated.fare_config_id,
+        version: updated.version,
+        created_at: iso(updated.created_at),
+        updated_at: iso(updated.updated_at),
+        created_by: attribution(updated.created_by),
+        updated_by: attribution(updated.updated_by),
       };
+      return { success: true, data };
     },
   );
 
@@ -425,10 +424,8 @@ export async function registerRoutes(
         `Route ${routeId} not found`,
       );
 
-      return {
-        success: true,
-        data: { route_id: deleted.route_id },
-      };
+      const data: RouteDeleteResult = { route_id: deleted.route_id };
+      return { success: true, data };
     },
   );
 }

@@ -1,5 +1,6 @@
 import { eq, max } from "drizzle-orm";
 import { createStopSchema, updateStopSchema } from "@komyuter/shared";
+import type { GeoPoint, Stop, StopDeleteResult } from "@komyuter/shared";
 import type { AppDeps, AppInstance } from "./app";
 import {
   directions as directionsTable,
@@ -39,14 +40,12 @@ export async function registerStops(
       throw notFound(`Direction ${directionId} not found`);
     }
 
-    return {
-      success: true,
-      data: await loadStops(
-        db,
-        directionId,
-        await loadAttributionResolver(auth),
-      ),
-    };
+    const data: Stop[] = await loadStops(
+      db,
+      directionId,
+      await loadAttributionResolver(auth),
+    );
+    return { success: true, data };
   });
 
   app.post(
@@ -98,26 +97,24 @@ export async function registerStops(
 
       const attribution = await loadAttributionResolver(auth);
 
-      return reply.code(201).send({
-        success: true,
-        data: {
-          stop_id: inserted.stop_id,
-          direction_id: inserted.direction_id,
-          name: inserted.name,
-          stop_order: inserted.stop_order,
-          type: inserted.type,
-          location: body.location,
-          is_guaranteed_service: inserted.is_guaranteed_service,
-          ar_marker_enabled: inserted.ar_marker_enabled,
-          landmark_hint: inserted.landmark_hint,
-          notes: inserted.notes,
-          is_active: inserted.is_active,
-          created_at: iso(inserted.created_at),
-          updated_at: iso(inserted.updated_at),
-          created_by: attribution(inserted.created_by),
-          updated_by: attribution(inserted.updated_by),
-        },
-      });
+      const data: Stop = {
+        stop_id: inserted.stop_id,
+        direction_id: inserted.direction_id,
+        name: inserted.name,
+        stop_order: inserted.stop_order,
+        type: inserted.type,
+        location: body.location,
+        is_guaranteed_service: inserted.is_guaranteed_service,
+        ar_marker_enabled: inserted.ar_marker_enabled,
+        landmark_hint: inserted.landmark_hint,
+        notes: inserted.notes,
+        is_active: inserted.is_active,
+        created_at: iso(inserted.created_at),
+        updated_at: iso(inserted.updated_at),
+        created_by: attribution(inserted.created_by),
+        updated_by: attribution(inserted.updated_by),
+      };
+      return reply.code(201).send({ success: true, data });
     },
   );
 
@@ -172,26 +169,24 @@ export async function registerStops(
 
       const attribution = await loadAttributionResolver(auth);
 
-      return {
-        success: true,
-        data: {
-          stop_id: updated.stop_id,
-          direction_id: updated.direction_id,
-          name: updated.name,
-          stop_order: updated.stop_order,
-          type: updated.type,
-          location: readBack?.location,
-          is_guaranteed_service: updated.is_guaranteed_service,
-          ar_marker_enabled: updated.ar_marker_enabled,
-          landmark_hint: updated.landmark_hint,
-          notes: updated.notes,
-          is_active: updated.is_active,
-          created_at: iso(updated.created_at),
-          updated_at: iso(updated.updated_at),
-          created_by: attribution(updated.created_by),
-          updated_by: attribution(updated.updated_by),
-        },
+      const data: Stop = {
+        stop_id: updated.stop_id,
+        direction_id: updated.direction_id,
+        name: updated.name,
+        stop_order: updated.stop_order,
+        type: updated.type,
+        location: readBack?.location as unknown as GeoPoint,
+        is_guaranteed_service: updated.is_guaranteed_service,
+        ar_marker_enabled: updated.ar_marker_enabled,
+        landmark_hint: updated.landmark_hint,
+        notes: updated.notes,
+        is_active: updated.is_active,
+        created_at: iso(updated.created_at),
+        updated_at: iso(updated.updated_at),
+        created_by: attribution(updated.created_by),
+        updated_by: attribution(updated.updated_by),
       };
+      return { success: true, data };
     },
   );
 
@@ -220,10 +215,11 @@ export async function registerStops(
         .where(eq(stopsTable.stop_id, stopId))
         .returning();
 
-      return {
-        success: true,
-        data: { stop_id: updated.stop_id, is_active: updated.is_active },
+      const data: StopDeleteResult = {
+        stop_id: updated.stop_id,
+        is_active: updated.is_active,
       };
+      return { success: true, data };
     },
   );
 }

@@ -6,17 +6,23 @@ import {
 } from "../schemas/domain";
 import type * as domainSchemas from "../schemas/domain";
 
+function enumTuple<T extends string>(schema: {
+  options: readonly T[];
+}): readonly [T, ...T[]] {
+  return schema.options as unknown as readonly [T, ...T[]];
+}
+
 /** The enum value lists are owned by the shared zod enums (ADR-0037): the
  *  runtime tuples derive from the enum options and the TS unions infer. */
-export const STOP_TYPE_VALUES = stopTypeSchema.options;
+export const STOP_TYPE_VALUES = enumTuple(stopTypeSchema);
 export type StopType = z.infer<typeof stopTypeSchema>;
 
 /** Which direction of the pair a row is: the admin-plotted base or the
  *  auto-derived return (ADR-0011). */
-export const DIRECTION_KIND_VALUES = directionKindSchema.options;
+export const DIRECTION_KIND_VALUES = enumTuple(directionKindSchema);
 export type DirectionKind = z.infer<typeof directionKindSchema>;
 
-export const RESTRICTION_KIND_VALUES = restrictionKindSchema.options;
+export const RESTRICTION_KIND_VALUES = enumTuple(restrictionKindSchema);
 export type RestrictionKind = z.infer<typeof restrictionKindSchema>;
 
 /**
@@ -103,4 +109,10 @@ export type FareConfigListItem = z.infer<
 >;
 export type FareConfigDeleteResult = z.infer<
   typeof domainSchemas.fareConfigDeleteResultSchema
+>;
+
+// Wire input types inferred from the shared request schemas.
+export type PlotStopInput = z.infer<typeof domainSchemas.plotStopSchema>;
+export type DetourStopInput = z.infer<
+  typeof domainSchemas.detourStopInputSchema
 >;
