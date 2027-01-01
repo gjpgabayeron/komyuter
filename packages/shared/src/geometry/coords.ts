@@ -1,8 +1,5 @@
 import type { CoordinatePair, GeoLineString } from "../types/geometry";
-
-/** Client-side snap tolerance for detour entry/exit — mirrors the server's
- *  DETOUR_ON_LINE_TOLERANCE_METERS (30 m). */
-export const DEFAULT_DETOUR_SNAP_TOLERANCE_METERS = 30;
+import { DETOUR_ON_LINE_TOLERANCE_METERS } from "./tolerances";
 
 /** A point projected onto a polyline segment (FR-010/FR-018 snap result). */
 export interface ProjectedPoint {
@@ -70,6 +67,25 @@ export function distanceToSegment(
 }
 
 /**
+ * Shortest haversine distance in meters from a point to a polyline (the
+ * minimum over its segments). A line with fewer than two coordinates has no
+ * segments and reports Infinity.
+ */
+export function distanceToPolylineMeters(
+  point: CoordinatePair,
+  line: readonly CoordinatePair[],
+): number {
+  let min = Number.POSITIVE_INFINITY;
+  for (let index = 1; index < line.length; index++) {
+    min = Math.min(
+      min,
+      distanceToSegment(point, line[index - 1], line[index]).distanceMeters,
+    );
+  }
+  return min;
+}
+
+/**
  * Projection of a point onto a polyline using haversine point-to-segment math.
  * Returns the snapped coordinate, the leading vertex index of the snapped
  * segment, and the true distance in meters — or null when every segment is
@@ -78,7 +94,7 @@ export function distanceToSegment(
 export function projectPointOnPolyline(
   point: CoordinatePair,
   line: readonly CoordinatePair[],
-  maxDistanceMeters = DEFAULT_DETOUR_SNAP_TOLERANCE_METERS,
+  maxDistanceMeters = DETOUR_ON_LINE_TOLERANCE_METERS,
 ): ProjectedPoint | null {
   let best: {
     coordinate: CoordinatePair;

@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
+import { checkPathEndpoints, checkPathGeometry } from "@komyuter/shared";
 import {
   buildDerivedReturn,
-  coordinatesDistanceMeters,
+  checkPlotPathEndpoints,
   deriveReturnLabel,
   normalizeStopOrder,
-  pathEndpointsOnStops,
   reverseCoordinates,
   type PlotStopInput,
 } from "../../src/domain/derive";
+
+const R = 6_371_000;
+/** A point due north of `base` at `meters` distance (meridian haversine). */
+function offsetNorth(base: CoordinatePair, meters: number): CoordinatePair {
+  return [base[0], base[1] + (meters * 180) / (Math.PI * R)];
+}
 
 const A: CoordinatePair = [122.5, 10.6];
 const B: CoordinatePair = [122.52, 10.62];
@@ -34,25 +40,6 @@ describe("reverseCoordinates", () => {
     expect(result).toEqual([C, B, A]);
     expect(input).toEqual([A, B, C]);
     expect(result).not.toBe(input);
-  });
-});
-
-describe("coordinatesDistanceMeters", () => {
-  it("is 0 for identical points", () => {
-    expect(coordinatesDistanceMeters(A, A)).toBe(0);
-  });
-
-  it("approximates a 0.001° latitude step (~111 m)", () => {
-    const d = coordinatesDistanceMeters([122.5, 10.6], [122.5, 10.601]);
-    expect(d).toBeGreaterThan(100);
-    expect(d).toBeLessThan(130);
-  });
-
-  it("is symmetric", () => {
-    expect(coordinatesDistanceMeters(A, B)).toBeCloseTo(
-      coordinatesDistanceMeters(B, A),
-      6,
-    );
   });
 });
 
@@ -119,22 +106,57 @@ describe("buildDerivedReturn", () => {
     expect(derived.polyline.coordinates).toEqual([A, C, B, A]);
     expect(derived.label).toBe("To A");
   });
+
+  it("keeps the unrotated stop order when rotation would violate the endpoint rule", () => {
+    // A valid base in the 100-150 m band: end is 102 m from A (closed by the
+    // 150 m loop-close rule) and 20 m from the last stop C (122 m from A).
+    // Rotating would put A first while the reversed polyline starts at `end`
+    // (>100 m from A), so the derived return must keep the reversed order.
+    const c122 = offsetNorth(A, 122);
+    const end = offsetNorth(A, 102);
+    const derived = buildDerivedReturn({
+      label: "Band",
+      polyline: { type: "LineString", coordinates: [A, end] },
+      stops: [stop("A", A, 1), stop("C", c122, 2)],
+    });
+    expect(derived.stops.map((s) => s.name)).toEqual(["C", "A"]);
+    expect(derived.polyline.coordinates).toEqual([end, A]);
+    expect(
+      checkPathEndpoints(
+        derived.polyline,
+        derived.stops.map((s) => s.location.coordinates),
+      ),
+    ).toEqual({ ok: true });
+  });
+
+  it("does not treat a base ending past 150 m as closed", () => {
+    const pastClose = offsetNorth(A, 151);
+    const derived = buildDerivedReturn({
+      label: "Loop",
+      polyline: {
+        type: "LineString",
+        coordinates: [A, B, C, pastClose],
+      },
+      stops: [stop("A", A, 1), stop("B", B, 2), stop("C", C, 3)],
+    });
+    expect(derived.stops.map((s) => s.name)).toEqual(["C", "B", "A"]);
+  });
 });
 
-describe("pathEndpointsOnStops", () => {
+describe("checkPlotPathEndpoints", () => {
   it("accepts a path whose ends match the first and last stops", () => {
     const polyline: GeoLineString = {
       type: "LineString",
       coordinates: [A, B, C],
     };
     expect(
-      pathEndpointsOnStops(polyline, [stop("A", A), stop("B", C)]),
+      checkPlotPathEndpoints(polyline, [stop("A", A), stop("B", C)]),
     ).toEqual({ ok: true });
   });
 
   it("accepts a loop ending on the start stop (FR-004)", () => {
     const loop: GeoLineString = { type: "LineString", coordinates: [A, B, A] };
-    expect(pathEndpointsOnStops(loop, [stop("A", A), stop("B", B)])).toEqual({
+    expect(checkPlotPathEndpoints(loop, [stop("A", A), stop("B", B)])).toEqual({
       ok: true,
     });
   });
@@ -144,11 +166,14 @@ describe("pathEndpointsOnStops", () => {
       type: "LineString",
       coordinates: [[122.6, 10.7], B, C],
     };
-    const result = pathEndpointsOnStops(polyline, [stop("A", A), stop("B", C)]);
+    const result = checkPlotPathEndpoints(polyline, [
+      stop("A", A),
+      stop("B", C),
+    ]);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.reason).toBe("start_mismatch");
-      expect(result.distanceMeters).toBeGreaterThan(1000);
+      expect(result.issue.code).toBe("PATH_START_MISMATCH");
+      expect(result.issue.distanceMeters).toBeGreaterThan(1000);
     }
   });
 
@@ -157,16 +182,22 @@ describe("pathEndpointsOnStops", () => {
       type: "LineString",
       coordinates: [A, B, [122.6, 10.7]],
     };
-    const result = pathEndpointsOnStops(polyline, [stop("A", A), stop("B", C)]);
+    const result = checkPlotPathEndpoints(polyline, [
+      stop("A", A),
+      stop("B", C),
+    ]);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.reason).toBe("end_mismatch");
+      expect(result.issue.code).toBe("PATH_END_MISMATCH");
     }
   });
 
-  it("rejects fewer than 2 stops", () => {
+  it("rejects fewer than 2 stops as insufficient stops", () => {
     const polyline: GeoLineString = { type: "LineString", coordinates: [A, B] };
-    expect(pathEndpointsOnStops(polyline, [stop("Only", A)]).ok).toBe(false);
+    expect(checkPlotPathEndpoints(polyline, [stop("Only", A)])).toMatchObject({
+      ok: false,
+      issue: { code: "PATH_INSUFFICIENT_STOPS" },
+    });
   });
 });
 
@@ -174,5 +205,44 @@ describe("normalizeStopOrder", () => {
   it("renumbers stops 1..n in array order", () => {
     const result = normalizeStopOrder([stop("X", A, 9), stop("Y", C, 3)]);
     expect(result.map((s) => s.stop_order)).toEqual([1, 2]);
+  });
+});
+
+describe("derived return validity property", () => {
+  it("produces a return that satisfies the shared path rules for every valid base in a deterministic corpus", () => {
+    const stopDistances = [0, 50, 99, 100, 101, 120, 149, 150, 151, 200];
+    const endOffsets = [0, 50, 100, 120, 149, 150, 200, 250];
+    let validBases = 0;
+
+    for (const stopDistance of stopDistances) {
+      for (const endOffset of endOffsets) {
+        const baseStops = [
+          stop("A", A),
+          stop("B", offsetNorth(A, stopDistance)),
+        ];
+        const basePolyline: GeoLineString = {
+          type: "LineString",
+          coordinates: [A, offsetNorth(A, endOffset)],
+        };
+        const stopLocations = baseStops.map((s) => s.location.coordinates);
+        if (!checkPathGeometry(basePolyline, stopLocations).ok) continue;
+        validBases += 1;
+
+        const derived = buildDerivedReturn({
+          label: "Base",
+          polyline: basePolyline,
+          stops: baseStops,
+        });
+        expect(derived.stops).toHaveLength(2);
+        expect(
+          checkPathGeometry(
+            derived.polyline,
+            derived.stops.map((s) => s.location.coordinates),
+          ).ok,
+        ).toBe(true);
+      }
+    }
+
+    expect(validBases).toBeGreaterThan(0);
   });
 });

@@ -16,8 +16,7 @@ import {
 import { notFound, validationError } from "./errors";
 import { uuidId } from "../domain/ids";
 import {
-  assertDetourLoopEndpoints,
-  assertPointOnLine,
+  assertDetourGeometry,
   findStaleRestrictionWarnings,
   loadBasePolyline,
 } from "../domain/validation";
@@ -204,9 +203,12 @@ export async function registerDetours(
       }
 
       const basePolyline = await loadBasePolyline(db, directionId);
-      assertPointOnLine(body.entry, basePolyline);
-      assertPointOnLine(body.exit, basePolyline);
-      assertDetourLoopEndpoints(body.detour_polyline, body.entry, body.exit);
+      assertDetourGeometry(
+        basePolyline,
+        body.detour_polyline,
+        body.entry,
+        body.exit,
+      );
       await assertDetourLabelAvailable(db, directionId, body.label);
 
       const detourId = uuidId("detour");
@@ -308,9 +310,6 @@ export async function registerDetours(
         body.exit !== undefined
       ) {
         const basePolyline = await loadBasePolyline(db, existing.direction_id);
-        if (body.entry !== undefined)
-          assertPointOnLine(body.entry, basePolyline);
-        if (body.exit !== undefined) assertPointOnLine(body.exit, basePolyline);
 
         // FR-023: revalidate the loop against the CURRENT entry/exit even when
         // only one of the three geometry fields is being replaced, so a partial
@@ -321,7 +320,8 @@ export async function registerDetours(
         if (!current) {
           throw validationError(`Detour ${detourId} not found`);
         }
-        assertDetourLoopEndpoints(
+        assertDetourGeometry(
+          basePolyline,
           body.detour_polyline ?? current.detour_polyline,
           body.entry ?? current.entry,
           body.exit ?? current.exit,

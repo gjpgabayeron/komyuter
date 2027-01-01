@@ -1,5 +1,5 @@
+import { coordsDistanceMeters } from "@komyuter/shared";
 import type { CoordinatePair } from "@komyuter/shared";
-import { coordsDistanceMeters } from "./coords";
 
 /**
  * Direction-aware overlap detection for the route overview (Pasted #34 model).

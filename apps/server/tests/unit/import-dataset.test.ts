@@ -241,6 +241,48 @@ describe("import dataset — payload validation", () => {
     }
   });
 
+  it("refuses a direction whose geometry fails the shared path rules", () => {
+    const payload = fixturePayload() as ExportDataset;
+    payload.routes[0].directions[0].base_polyline = {
+      type: "LineString",
+      coordinates: [
+        [123, 11],
+        [123.1, 11.1],
+      ],
+    };
+    try {
+      validateImportPayload(payload);
+      expect.fail("expected invalid-geometry refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DatasetImportRefusal);
+      const refusal = error as DatasetImportRefusal;
+      expect(refusal.reason).toBe("invalid-geometry");
+      expect(refusal.message).toContain("routes[0].directions[0]");
+      expect(refusal.message).toContain("PATH_START_MISMATCH");
+    }
+  });
+
+  it("refuses a detour whose geometry fails the shared detour rules", () => {
+    const payload = fixturePayload() as ExportDataset;
+    payload.routes[0].directions[0].detours[0].detour_polyline = {
+      type: "LineString",
+      coordinates: [
+        [122.6, 10.7],
+        [122.7, 10.8],
+      ],
+    };
+    try {
+      validateImportPayload(payload);
+      expect.fail("expected invalid-geometry refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DatasetImportRefusal);
+      const refusal = error as DatasetImportRefusal;
+      expect(refusal.reason).toBe("invalid-geometry");
+      expect(refusal.message).toContain("detours[0]");
+      expect(refusal.message).toContain("DETOUR_");
+    }
+  });
+
   it("refuses a detour id that collides with a direction id", () => {
     const payload = fixturePayload() as ExportDataset;
     payload.routes[0].directions[0].detours[0].detour_id = "dir-return";

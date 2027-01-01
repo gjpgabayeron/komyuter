@@ -20,9 +20,8 @@ import {
 import {
   LOOP_CLOSE_TOLERANCE_METERS,
   coordsDistanceMeters,
-  inferDetourFlanks,
-  polylineClosesOn,
-} from "./coords";
+} from "@komyuter/shared";
+import { inferDetourFlanks, polylineClosesOn } from "./coords";
 import type { DraftDraft } from "./draft";
 import {
   capHistory,

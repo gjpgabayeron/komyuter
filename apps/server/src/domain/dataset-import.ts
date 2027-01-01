@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
+  checkDetourGeometry,
+  checkPathGeometry,
   EXPORT_SCHEMA_VERSION,
   exportDatasetSchema,
   type ExportDataset,
@@ -52,6 +54,7 @@ export type DatasetImportRefusalReason =
   | "invalid-arguments"
   | "invalid-payload"
   | "dangling-reference"
+  | "invalid-geometry"
   | "missing-owner"
   | "inactive-owner"
   | "target-not-empty";
@@ -149,7 +152,56 @@ export function validateImportPayload(payload: unknown): ExportDataset {
     );
   }
 
+  const geometryProblems = geometryCheck(parsed.data);
+  if (geometryProblems.length > 0) {
+    throw new DatasetImportRefusal(
+      "invalid-geometry",
+      `The export's geometry is invalid: ${geometryProblems.join("; ")}`,
+    );
+  }
+
   return parsed.data;
+}
+
+/**
+ * Validate imported geometry with the shared rules. A direction with stops must
+ * satisfy the endpoint and coverage rules; a legacy direction with no stops is
+ * left as-is. Every detour must satisfy the same anchors-and-loop rule the
+ * live detour write API enforces.
+ */
+function geometryCheck(dataset: ExportDataset): string[] {
+  const problems: string[] = [];
+  dataset.routes.forEach((route, routeIndex) => {
+    route.directions.forEach((direction, directionIndex) => {
+      const path = `routes[${routeIndex}].directions[${directionIndex}] (${direction.direction_id})`;
+      const orderedStops = [...direction.stops].sort(
+        (a, b) => a.stop_order - b.stop_order,
+      );
+      if (orderedStops.length > 0) {
+        const pathCheck = checkPathGeometry(
+          direction.base_polyline,
+          orderedStops.map((stop) => stop.location.coordinates),
+        );
+        if (!pathCheck.ok) {
+          problems.push(`${path}: ${pathCheck.issue.code}`);
+        }
+      }
+      direction.detours.forEach((detour, detourIndex) => {
+        const detourCheck = checkDetourGeometry({
+          basePolyline: direction.base_polyline,
+          loop: detour.detour_polyline,
+          entry: detour.entry.coordinates,
+          exit: detour.exit.coordinates,
+        });
+        if (!detourCheck.ok) {
+          problems.push(
+            `${path}.detours[${detourIndex}] (${detour.detour_id}): ${detourCheck.issue.code}`,
+          );
+        }
+      });
+    });
+  });
+  return problems.slice(0, 5);
 }
 
 /**

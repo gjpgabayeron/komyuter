@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { coordsDistanceMeters } from "@komyuter/shared";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
 import {
-  coordsDistanceMeters,
   coordinatesEqual,
   divergingSegments,
   formatDistance,
@@ -10,13 +10,17 @@ import {
   parseCoordinatePair,
   pathCoversStops,
   pathEndsOnStops,
-  polylineDistanceMeters,
+  polylineClosesOn,
   polylineSegmentLength,
-  projectPointOnPolyline,
   replacedArcLengthMeters,
   resolveConnectingLine,
   straightLineThrough,
 } from "@/lib/coords";
+
+const EARTH_RADIUS_METERS = 6_371_000;
+function offsetNorth(base: CoordinatePair, meters: number): CoordinatePair {
+  return [base[0], base[1] + (meters * 180) / (Math.PI * EARTH_RADIUS_METERS)];
+}
 
 describe("parseCoordinatePair", () => {
   it("parses a lng,lat pair", () => {
@@ -69,19 +73,7 @@ describe("nearestCoordIndex", () => {
   });
 });
 
-describe("coordsDistanceMeters", () => {
-  it("is 0 for identical points", () => {
-    expect(coordsDistanceMeters([122.5, 10.6], [122.5, 10.6])).toBe(0);
-  });
-
-  it("approximates a 0.001° latitude step (~111 m)", () => {
-    const d = coordsDistanceMeters([122.5, 10.6], [122.5, 10.601]);
-    expect(d).toBeGreaterThan(100);
-    expect(d).toBeLessThan(130);
-  });
-});
-
-describe("pathEndsOnStops", () => {
+describe("pathEndsOnStops (admin wrapper over the shared rule)", () => {
   const A: CoordinatePair = [122.5, 10.6];
   const B: CoordinatePair = [122.52, 10.62];
   const line: GeoLineString = { type: "LineString", coordinates: [A, B] };
@@ -148,32 +140,6 @@ describe("straightLineThrough", () => {
   it("returns null for fewer than 2 points", () => {
     expect(straightLineThrough([[122.5, 10.6]])).toBeNull();
     expect(straightLineThrough([])).toBeNull();
-  });
-});
-
-describe("polylineDistanceMeters", () => {
-  it("sums consecutive haversine segment lengths", () => {
-    const line: GeoLineString = {
-      type: "LineString",
-      coordinates: [
-        [122.5, 10.6],
-        [122.5, 10.601],
-        [122.5, 10.602],
-      ],
-    };
-    // Two ~111 m latitude steps.
-    const total = polylineDistanceMeters(line);
-    expect(total).toBeGreaterThan(200);
-    expect(total).toBeLessThan(260);
-  });
-
-  it("is 0 for a degenerate line", () => {
-    expect(
-      polylineDistanceMeters({
-        type: "LineString",
-        coordinates: [[122.5, 10.6]],
-      }),
-    ).toBe(0);
   });
 });
 
@@ -412,61 +378,6 @@ describe("resolveConnectingLine chain-line override (map reflects a rewire)", ()
   });
 });
 
-describe("projectPointOnPolyline (detour snap)", () => {
-  const line: CoordinatePair[] = [
-    [122.5, 10.6],
-    [122.51, 10.61],
-    [122.52, 10.62],
-  ];
-
-  it("snaps a click near the line to the nearest segment", () => {
-    // Midpoint of segment 0, nudged ~10 m perpendicular to the line.
-    const a = line[0];
-    const b = line[1];
-    const mid: CoordinatePair = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const len = Math.hypot(dx, dy);
-    const click: CoordinatePair = [
-      mid[0] - (dy / len) * 0.00009,
-      mid[1] + (dx / len) * 0.00009,
-    ];
-    const result = projectPointOnPolyline(click, line);
-    expect(result).not.toBeNull();
-    expect(result!.index).toBe(0);
-    expect(result!.distanceMeters).toBeGreaterThan(0);
-    expect(result!.distanceMeters).toBeLessThan(30);
-    expect(result!.coordinate[0]).toBeGreaterThan(122.5);
-    expect(result!.coordinate[0]).toBeLessThan(122.51);
-    expect(result!.coordinate[0]).toBeCloseTo(mid[0], 2);
-  });
-
-  it("returns null for a click far from the polyline", () => {
-    expect(projectPointOnPolyline([122.9, 10.9], line)).toBeNull();
-  });
-
-  it("returns distance 0 for an exact vertex hit and reports the vertex index", () => {
-    const result = projectPointOnPolyline([122.51, 10.61], line);
-    expect(result!.distanceMeters).toBe(0);
-    // A vertex-exact snap belongs to the segment STARTING at that vertex so
-    // the replaced base arc begins exactly there (no off-by-one over-count).
-    expect(result!.index).toBe(1);
-  });
-
-  it("reports the leading vertex index of the snapped segment", () => {
-    // Exact midpoint of segment 1; strictly nearest to it (segment 0 clamps).
-    const result = projectPointOnPolyline([122.515, 10.615], line);
-    expect(result).not.toBeNull();
-    expect(result!.index).toBe(1);
-    expect(result!.distanceMeters).toBe(0);
-  });
-
-  it("snaps when the click is within the custom max distance", () => {
-    const result = projectPointOnPolyline([122.51, 10.615], line, 600);
-    expect(result).not.toBeNull();
-  });
-});
-
 describe("polylineSegmentLength (detour replaced distance)", () => {
   // ~111 m per 0.001° of latitude.
   const line: GeoLineString = {
@@ -609,6 +520,60 @@ describe("inferDetourFlanks (quick-mode detour authoring)", () => {
     expect(
       inferDetourFlanks(base, chainStops.slice(0, 1), [122.505, 10.605]),
     ).toEqual({ ok: false, reason: "no_stops" });
+  });
+});
+
+describe("loop-close boundary uses one inclusive 150 m rule", () => {
+  const first: CoordinatePair = [122.5, 10.6];
+
+  it("treats a near-150 m base as a loop and a past-150 m base as a chain", () => {
+    const loopStops = [
+      { stop_id: "A", name: "A", location: first },
+      { stop_id: "B", name: "B", location: offsetNorth(first, 100) },
+      { stop_id: "C", name: "C", location: offsetNorth(first, 149) },
+    ];
+    const loopBase: GeoLineString = {
+      type: "LineString",
+      coordinates: loopStops.map((s) => s.location),
+    };
+    const loopResult = inferDetourFlanks(
+      loopBase,
+      loopStops,
+      offsetNorth(first, 149),
+    );
+    expect(loopResult.ok).toBe(true);
+    if (loopResult.ok) {
+      expect(loopResult.viaStop?.stop_id).toBe("C");
+      expect(loopResult.before.stop_id).toBe("B");
+      expect(loopResult.after.stop_id).toBe("A");
+    }
+
+    const chainStops = [
+      { stop_id: "A", name: "A", location: first },
+      { stop_id: "B", name: "B", location: offsetNorth(first, 100) },
+      { stop_id: "C", name: "C", location: offsetNorth(first, 151) },
+    ];
+    const chainBase: GeoLineString = {
+      type: "LineString",
+      coordinates: chainStops.map((s) => s.location),
+    };
+    const chainResult = inferDetourFlanks(
+      chainBase,
+      chainStops,
+      offsetNorth(first, 151),
+    );
+    expect(chainResult).toEqual({ ok: false, reason: "after_last" });
+  });
+
+  it("polylineClosesOn accepts the exact tolerance boundary inclusively", () => {
+    const line: GeoLineString = {
+      type: "LineString",
+      coordinates: [first, offsetNorth(first, 80), offsetNorth(first, 149.9)],
+    };
+    const last = line.coordinates[line.coordinates.length - 1];
+    const measured = coordsDistanceMeters(last, first);
+    expect(polylineClosesOn(line, first, measured)).toBe(true);
+    expect(polylineClosesOn(line, first, measured * (1 - 1e-9))).toBe(false);
   });
 });
 

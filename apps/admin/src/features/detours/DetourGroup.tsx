@@ -19,7 +19,8 @@ import {
   type DetourDraftSnapshot,
 } from "@/features/detours/detourStore";
 import { useDirectionStopsQuery } from "@/features/routes/useRouteQueries";
-import { coordsDistanceMeters, formatDistance } from "@/lib/coords";
+import { coordsDistanceMeters } from "@komyuter/shared";
+import { formatDistance } from "@/lib/coords";
 import { formatAttributionName } from "@/features/routes/attribution";
 import { DetailRow, DetailSection } from "@/components/shared/DetailList";
 

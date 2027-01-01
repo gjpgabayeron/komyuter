@@ -1,11 +1,15 @@
-import { and, eq, or } from "drizzle-orm";
+﻿import { and, eq, or } from "drizzle-orm";
+import {
+  checkDetourGeometry,
+  checkDetourLoop,
+  DETOUR_ON_LINE_TOLERANCE_METERS,
+  distanceToPolylineMeters,
+} from "@komyuter/shared";
 import type { GeoLineString, GeoPoint } from "@komyuter/shared";
 import type { Db } from "../config/db";
 import { detours, directions, stops } from "../db/schema";
 import { asGeoJSON } from "../db/queries";
 import { conflict, validationError } from "../api/errors";
-
-export const DETOUR_ON_LINE_TOLERANCE_METERS = 30;
 
 export function assertPointOnLine(
   point: GeoPoint,
@@ -13,12 +17,7 @@ export function assertPointOnLine(
   toleranceMeters = DETOUR_ON_LINE_TOLERANCE_METERS,
 ): void {
   const [lng, lat] = point.coordinates;
-  let min = Number.POSITIVE_INFINITY;
-  for (let index = 1; index < line.coordinates.length; index++) {
-    const [ax, ay] = line.coordinates[index - 1];
-    const [bx, by] = line.coordinates[index];
-    min = Math.min(min, distanceToSegment(lng, lat, ax, ay, bx, by));
-  }
+  const min = distanceToPolylineMeters(point.coordinates, line.coordinates);
   if (min > toleranceMeters) {
     throw validationError(
       `Point [${lng}, ${lat}] is not on the base polyline (${min.toFixed(1)}m away)`,
@@ -33,6 +32,8 @@ export function assertPointOnLine(
  * loop[last] onto entry/exit exactly, so this guard catches foreign or
  * hand-crafted payloads and any partial edit that would silently corrupt the
  * distance/fare math (the loop's replaced-arc length is derived from geometry).
+ * The rule itself is the shared `checkDetourLoopEndpoints`; this wrapper only
+ * turns its failure into the API's validation error.
  */
 export function assertDetourLoopEndpoints(
   loop: GeoLineString,
@@ -40,76 +41,65 @@ export function assertDetourLoopEndpoints(
   exit: GeoPoint,
   toleranceMeters = DETOUR_ON_LINE_TOLERANCE_METERS,
 ): void {
-  const start = loop.coordinates[0];
-  const end = loop.coordinates[loop.coordinates.length - 1];
-  const startDistance = haversineMeters(
-    start[0],
-    start[1],
-    entry.coordinates[0],
-    entry.coordinates[1],
+  const result = checkDetourLoop(
+    loop,
+    entry.coordinates,
+    exit.coordinates,
+    toleranceMeters,
   );
-  const endDistance = haversineMeters(
-    end[0],
-    end[1],
-    exit.coordinates[0],
-    exit.coordinates[1],
-  );
-  if (startDistance > toleranceMeters) {
-    throw validationError(
-      `Detour loop start is ${startDistance.toFixed(1)}m from entry`,
-    );
+  if (!result.ok) {
+    throwDetourIssue(result.issue);
   }
-  if (endDistance > toleranceMeters) {
-    throw validationError(
-      `Detour loop end is ${endDistance.toFixed(1)}m from exit`,
-    );
-  }
-  const entryExitDistance = haversineMeters(
-    entry.coordinates[0],
-    entry.coordinates[1],
-    exit.coordinates[0],
-    exit.coordinates[1],
+}
+
+function throwDetourIssue(issue: {
+  code: string;
+  distanceMeters?: number;
+  toleranceMeters?: number;
+}): never {
+  const distance = (issue.distanceMeters ?? Number.POSITIVE_INFINITY).toFixed(
+    1,
   );
-  if (entryExitDistance <= toleranceMeters) {
+  if (issue.code === "DETOUR_START_MISMATCH") {
+    throw validationError(`Detour loop start is ${distance}m from entry`);
+  }
+  if (issue.code === "DETOUR_END_MISMATCH") {
+    throw validationError(`Detour loop end is ${distance}m from exit`);
+  }
+  if (issue.code === "DETOUR_DEGENERATE") {
     throw validationError("Detour entry and exit coincide (degenerate loop)");
   }
+  throw validationError(`Detour geometry is invalid (${issue.code})`);
 }
 
-function distanceToSegment(
-  px: number,
-  py: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-): number {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lengthSq = dx * dx + dy * dy;
-  let t = 0;
-  if (lengthSq > 0) {
-    t = ((px - ax) * dx + (py - ay) * dy) / lengthSq;
-    t = Math.max(0, Math.min(1, t));
+export function assertDetourGeometry(
+  basePolyline: GeoLineString,
+  loop: GeoLineString,
+  entry: GeoPoint,
+  exit: GeoPoint,
+  toleranceMeters = DETOUR_ON_LINE_TOLERANCE_METERS,
+): void {
+  const result = checkDetourGeometry({
+    basePolyline,
+    loop,
+    entry: entry.coordinates,
+    exit: exit.coordinates,
+    toleranceMeters,
+  });
+  if (result.ok) return;
+  const issue = result.issue;
+  const point = issue.code === "DETOUR_EXIT_OFF_BASE" ? exit : entry;
+  if (
+    issue.code === "DETOUR_ENTRY_OFF_BASE" ||
+    issue.code === "DETOUR_EXIT_OFF_BASE"
+  ) {
+    const [lng, lat] = point.coordinates;
+    const distance = issue.distanceMeters ?? Number.POSITIVE_INFINITY;
+    throw validationError(
+      `Point [${lng}, ${lat}] is not on the base polyline (${distance.toFixed(1)}m away)`,
+    );
   }
-  const cx = ax + t * dx;
-  const cy = ay + t * dy;
-  return haversineMeters(px, py, cx, cy);
-}
-
-function haversineMeters(
-  lng1: number,
-  lat1: number,
-  lng2: number,
-  lat2: number,
-): number {
-  const earthRadius = 6371000;
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return 2 * earthRadius * Math.asin(Math.sqrt(a));
+  throwDetourIssue(issue);
 }
 
 export async function assertNotDirectionTerminal(

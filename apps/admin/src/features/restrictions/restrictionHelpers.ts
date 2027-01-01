@@ -5,7 +5,7 @@ import type {
   RestrictionKind,
 } from "@komyuter/shared";
 
-import { projectPointOnPolyline } from "@/lib/coords";
+import { projectPointOnPolyline } from "@komyuter/shared";
 
 export const RESTRICTION_KIND_LABELS: Record<RestrictionKind, string> = {
   no_loading: "No loading",

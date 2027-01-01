@@ -1,5 +1,9 @@
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
-import { createDirectionSchema, updateDirectionSchema } from "@komyuter/shared";
+import {
+  checkPathGeometry,
+  createDirectionSchema,
+  updateDirectionSchema,
+} from "@komyuter/shared";
 import type { GeoLineString } from "@komyuter/shared";
 import type { AppDeps, AppInstance } from "./app";
 import {
@@ -24,7 +28,6 @@ import { findStaleRestrictionWarnings } from "../domain/validation";
 import {
   buildDerivedReturn,
   normalizeStopOrder,
-  pathEndpointsOnStops,
   type PlotBaseInput,
   type PlotStopInput,
 } from "../domain/derive";
@@ -458,6 +461,15 @@ async function persistPlottedPair(
         stop_id: baseStopIds[index],
       })),
     });
+    const derivedGeometry = checkPathGeometry(
+      derived.polyline,
+      derived.stops.map((stop) => stop.location.coordinates),
+    );
+    if (!derivedGeometry.ok) {
+      throw validationError(
+        `Derived return geometry is invalid (${derivedGeometry.issue.code})`,
+      );
+    }
     const returnId = sibling?.direction_id ?? uuidId("dir");
     const returnGeometry = asLineStringFromGeoJSON(
       derived.polyline,
@@ -513,8 +525,9 @@ async function persistPlottedPair(
   });
 }
 
-/** Shared plotted-save validation: ≥2 stops and path ends on the stop pair. */
-function validatePlottedPayload(
+/** Shared plotted-save validation: ≥2 stops, path ends on the stop pair, and
+ *  the path covers every stop (the shared endpoint and coverage rules). */
+export function validatePlottedPayload(
   stops: PlotStopInput[],
   polyline: PlotBaseInput["polyline"],
 ): void {
@@ -523,11 +536,30 @@ function validatePlottedPayload(
       "A plotted direction needs at least 2 stops (a start and an end stop)",
     );
   }
-  const endpoint = pathEndpointsOnStops(polyline, stops);
-  if (!endpoint.ok) {
-    throw validationError(
-      `Plotted path must start and end at the first and last stops (${endpoint.reason} is ${Math.round(endpoint.distanceMeters)}m off)`,
-    );
+  const geometry = checkPathGeometry(
+    polyline,
+    stops.map((stop) => stop.location.coordinates),
+  );
+  if (!geometry.ok) {
+    const issue = geometry.issue;
+    if (
+      issue.code === "PATH_START_MISMATCH" ||
+      issue.code === "PATH_END_MISMATCH"
+    ) {
+      const reason =
+        issue.code === "PATH_START_MISMATCH"
+          ? "start_mismatch"
+          : "end_mismatch";
+      throw validationError(
+        `Plotted path must start and end at the first and last stops (${reason} is ${Math.round(issue.distanceMeters ?? 0)}m off)`,
+      );
+    }
+    if (issue.code === "PATH_STOP_UNCOVERED") {
+      throw validationError(
+        `Plotted path must pass every stop (stop ${(issue.stopIndex ?? 0) + 1} is ${Math.round(issue.distanceMeters ?? 0)}m off)`,
+      );
+    }
+    throw validationError(`Plotted path is invalid (${issue.code})`);
   }
 }
 
@@ -771,41 +803,24 @@ export async function registerDirections(
         };
       }
 
+      // Geometry writes are command-only: a base polyline is only accepted
+      // through the plotted save branch above with its stops. Metadata-only
+      // patches cannot change geometry, including on legacy directions.
+      if (body.base_polyline !== undefined) {
+        throw validationError(
+          "Replacing a plotted direction's base_polyline requires stops",
+        );
+      }
+
       const patch: Record<string, unknown> = {};
       if (body.label !== undefined) patch.label = body.label;
-      if (body.base_polyline !== undefined)
-        patch.base_polyline = asLineStringFromGeoJSON(
-          body.base_polyline,
-        ) as unknown as string;
       if (body.origin_stop_id !== undefined)
         patch.origin_stop_id = body.origin_stop_id;
       if (body.destination_stop_id !== undefined)
         patch.destination_stop_id = body.destination_stop_id;
       if (body.is_active !== undefined) patch.is_active = body.is_active;
 
-      let restrictionWarnings: string[] = [];
-      if (body.base_polyline !== undefined) {
-        const activeRestrictions = await db
-          .select({
-            restriction_id: restrictionsTable.restriction_id,
-            from_coord_index: restrictionsTable.from_coord_index,
-            to_coord_index: restrictionsTable.to_coord_index,
-          })
-          .from(restrictionsTable)
-          .where(
-            and(
-              eq(restrictionsTable.direction_id, directionId),
-              eq(restrictionsTable.is_active, true),
-              isNull(restrictionsTable.detour_id),
-            ),
-          );
-        restrictionWarnings = findStaleRestrictionWarnings(
-          directionId,
-          existing.base_polyline as unknown as GeoLineString,
-          body.base_polyline,
-          activeRestrictions,
-        );
-      }
+      const restrictionWarnings: string[] = [];
 
       await versionedWrite(
         await db

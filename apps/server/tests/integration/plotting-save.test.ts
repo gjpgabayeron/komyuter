@@ -18,6 +18,12 @@ function point(coordinates: [number, number]): GeoPoint {
   return { type: "Point", coordinates };
 }
 
+const EARTH_RADIUS_METERS = 6_371_000;
+/** A point due north of `base` at `meters` distance (meridian haversine). */
+function offsetNorth(base: [number, number], meters: number): [number, number] {
+  return [base[0], base[1] + (meters * 180) / (Math.PI * EARTH_RADIUS_METERS)];
+}
+
 describe("Route plotting atomic save (FR-012/FR-027/FR-028, ADR-0008)", () => {
   let app: FastifyInstance;
   let token = "";
@@ -393,6 +399,96 @@ describe("Route plotting atomic save (FR-012/FR-027/FR-028, ADR-0008)", () => {
     expect(list.json().data).toHaveLength(2);
   });
 
+  it("rejects a PUT base_polyline without stops on a plotted direction (422)", async () => {
+    const routeId = await createRoute("geomnostops");
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/admin/routes/${routeId}/directions`,
+      headers: auth(),
+      payload: {
+        label: "To Port",
+        base_polyline: LONG_POLYLINE,
+        stops: [
+          {
+            name: "City Hall",
+            type: "terminal",
+            location: point(A),
+            stop_order: 1,
+          },
+          {
+            name: "Port",
+            type: "major_stop",
+            location: point(B),
+            stop_order: 2,
+          },
+        ],
+      },
+    });
+    const baseId = created.json().data.direction_id;
+
+    const replaced = await app.inject({
+      method: "PUT",
+      url: `/api/admin/directions/${baseId}`,
+      headers: auth(),
+      payload: {
+        base_version: 1,
+        base_polyline: { type: "LineString", coordinates: [B, C] },
+      },
+    });
+    expect(replaced.statusCode).toBe(422);
+    expect(replaced.json().error.code).toBe("VALIDATION_ERROR");
+    expect(replaced.json().error.message).toContain("requires stops");
+
+    const read = await app.inject({
+      method: "GET",
+      url: `/api/admin/directions/${baseId}`,
+      headers: auth(),
+    });
+    expect(read.json().data.base_polyline.coordinates).toEqual(
+      LONG_POLYLINE.coordinates,
+    );
+    expect(read.json().data.stops).toHaveLength(2);
+  });
+
+  it("derives an unrotated return in the 100-150 m loop-close band", async () => {
+    const routeId = await createRoute("band");
+    const start = A;
+    const endStop = offsetNorth(A, 122);
+    const end = offsetNorth(A, 102);
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/admin/routes/${routeId}/directions`,
+      headers: auth(),
+      payload: {
+        label: "Band",
+        base_polyline: { type: "LineString", coordinates: [start, end] },
+        stops: [
+          {
+            name: "Start",
+            type: "terminal",
+            location: point(start),
+            stop_order: 1,
+          },
+          {
+            name: "End",
+            type: "major_stop",
+            location: point(endStop),
+            stop_order: 2,
+          },
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const ret = res.json().data.return_direction;
+    expect(ret.stops.map((s: { name: string }) => s.name)).toEqual([
+      "End",
+      "Start",
+    ]);
+    expect(ret.base_polyline.coordinates).toHaveLength(2);
+    expect(ret.base_polyline.coordinates[0][1]).toBeCloseTo(end[1], 6);
+    expect(ret.base_polyline.coordinates[1]).toEqual(start);
+  });
+
   it("legacy POST without stops still creates a single direction (no derivation)", async () => {
     const routeId = await createRoute("legacy");
     const res = await app.inject({
@@ -404,6 +500,22 @@ describe("Route plotting atomic save (FR-012/FR-027/FR-028, ADR-0008)", () => {
     expect(res.statusCode).toBe(201);
     expect(res.json().data.return_direction).toBeUndefined();
     expect(res.json().data.stops).toEqual([]);
+    const directionId = res.json().data.direction_id;
+
+    const patched = await app.inject({
+      method: "PUT",
+      url: `/api/admin/directions/${directionId}`,
+      headers: auth(),
+      payload: {
+        base_version: 1,
+        base_polyline: { type: "LineString", coordinates: [B, C] },
+      },
+    });
+    expect(patched.statusCode).toBe(422);
+    expect(patched.json().error.code).toBe("VALIDATION_ERROR");
+    expect(patched.json().error.message).toContain(
+      "Replacing a plotted direction's base_polyline requires stops",
+    );
 
     const list = await listDirections(routeId);
     expect(list.json().data).toHaveLength(1);
@@ -454,6 +566,106 @@ describe("Route plotting atomic save (FR-012/FR-027/FR-028, ADR-0008)", () => {
       "End Stop",
       "Origin Stop",
     ]);
+  });
+
+  it("rejects a save whose path does not cover a middle stop (422, shared coverage rule)", async () => {
+    const routeId = await createRoute("cover");
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/admin/routes/${routeId}/directions`,
+      headers: auth(),
+      payload: {
+        label: "To Port",
+        base_polyline: LONG_POLYLINE,
+        stops: [
+          {
+            name: "City Hall",
+            type: "terminal",
+            location: point(A),
+            stop_order: 1,
+          },
+          {
+            name: "Off-path stop",
+            type: "major_stop",
+            location: point(FAR),
+            stop_order: 2,
+          },
+          {
+            name: "Port",
+            type: "major_stop",
+            location: point(B),
+            stop_order: 3,
+          },
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    expect(res.json().error.message).toContain("must pass every stop");
+
+    const list = await listDirections(routeId);
+    expect(list.json().data).toHaveLength(0);
+  });
+
+  it("rejects a PUT whose path does not cover a stop (422)", async () => {
+    const routeId = await createRoute("coverput");
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/admin/routes/${routeId}/directions`,
+      headers: auth(),
+      payload: {
+        label: "To Port",
+        base_polyline: LONG_POLYLINE,
+        stops: [
+          {
+            name: "City Hall",
+            type: "terminal",
+            location: point(A),
+            stop_order: 1,
+          },
+          {
+            name: "Port",
+            type: "major_stop",
+            location: point(B),
+            stop_order: 2,
+          },
+        ],
+      },
+    });
+    const baseId = created.json().data.direction_id;
+
+    const replaced = await app.inject({
+      method: "PUT",
+      url: `/api/admin/directions/${baseId}`,
+      headers: auth(),
+      payload: {
+        label: "To Port",
+        base_version: 1,
+        base_polyline: LONG_POLYLINE,
+        stops: [
+          {
+            name: "City Hall",
+            type: "terminal",
+            location: point(A),
+            stop_order: 1,
+          },
+          {
+            name: "Off-path stop",
+            type: "major_stop",
+            location: point(FAR),
+            stop_order: 2,
+          },
+          {
+            name: "Port",
+            type: "major_stop",
+            location: point(B),
+            stop_order: 3,
+          },
+        ],
+      },
+    });
+    expect(replaced.statusCode).toBe(422);
+    expect(replaced.json().error.message).toContain("must pass every stop");
   });
 
   it("GET /routes/overview returns every route's base/return polylines + stops in one request", async () => {
