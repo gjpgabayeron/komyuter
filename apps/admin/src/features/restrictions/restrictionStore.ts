@@ -49,7 +49,7 @@ export interface RestrictionEditorState {
   markSaved: (restriction: Restriction) => void;
   reset: () => void;
   /** R3: transitions that ask before discarding a dirty range. */
-  requestExit: () => void;
+  requestExit: (after?: () => void) => void;
   requestEnter: (detourId?: string | null) => void;
   requestStartNew: () => void;
   requestSelect: (restriction: Restriction) => void;
@@ -191,16 +191,20 @@ export const useRestrictionStore = create<RestrictionEditorState>(
 
     reset: () => set({ ...IDLE, editing: false, saving: false }),
 
-    requestExit: () => {
+    requestExit: (after?: () => void) => {
       if (get().saving) return; // RA-18: no draft transition mid-save
       if (get().dirty) {
         set({
           discardPrompt: "exit",
-          pendingAction: () => get().exit(),
+          pendingAction: () => {
+            get().exit();
+            after?.();
+          },
         });
         return;
       }
       get().exit();
+      after?.();
     },
     requestEnter: (detourId = null) => {
       if (get().saving) return; // RA-18

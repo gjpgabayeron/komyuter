@@ -1,7 +1,5 @@
-import { useDetourStore } from "@/features/detours/detourStore";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import { resetEditingSession } from "@/features/routes/workspace/session";
 import { clearOverviewCache } from "@/lib/overviewCache";
-import { usePlottingStore } from "@/lib/plottingStore";
 import { queryClient } from "@/lib/queryClient";
 
 /**
@@ -9,15 +7,13 @@ import { queryClient } from "@/lib/queryClient";
  *
  * The token lives in localStorage and the server session lives with the
  * identity provider, but the SPA also keeps a React Query cache, an overview
- * cache and three zustand stores. Without this a second Account signing in on the same tab can read
- * the first one's Routes, drafts and permissions for the cache's lifetime.
- * Called on sign-out and on access revocation.
+ * cache and the editing-session stores. Without this a second Account signing
+ * in on the same tab can read the first one's Routes, drafts and permissions
+ * for the cache's lifetime. Called on sign-out and on access revocation.
  */
 export function clearClientState(): void {
   void queryClient.cancelQueries();
   queryClient.clear();
   clearOverviewCache();
-  usePlottingStore.getState().reset();
-  useDetourStore.getState().close();
-  useRestrictionStore.getState().reset();
+  resetEditingSession();
 }

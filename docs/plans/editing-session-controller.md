@@ -84,7 +84,7 @@ unmount; stacking order comes from `MAP_LAYER_ORDER`.
 - [x] T003 Migrate `RouteLines.tsx` to the layer group, keeping its fade-in/fade-out state machine
 - [x] T004 Migrate `DetourLayer.tsx` to the layer group; delete the `moveLayer` hack and the bespoke cleanup effect
 - [x] T005 Migrate `RestrictionLayer.tsx` layer lifecycle to the layer group
-- [ ] T006 Add fake-map unit suite `apps/admin/src/tests/mapLayers.test.ts`
+- [x] T006 Add fake-map unit suite `apps/admin/src/tests/mapLayers.test.ts`
 
 ### Phase 2: Editing session controller
 
@@ -94,18 +94,18 @@ Exit criteria: the controller module exists with pure + store-backed tests; no c
 re-derives "which editor is live" or routes undo/redo/Esc on its own; ES-1, ES-2, ES-3, ES-5
 fixed and pinned by tests.
 
-- [ ] T007 Add `session/snapshot.ts` with `SessionSnapshot`, `readSessionSnapshot` and the pure decisions
-- [ ] T008 Add `session/commands.ts` with the store transitions
-- [ ] T009 Add `session/hooks.ts` (`useEditingSession`) and `session/index.ts`
-- [ ] T010 Migrate `RouteWorkspace.tsx`: hotkeys, Esc chain, toolbar undo/redo, save disabled state
-- [ ] T011 Migrate `PlotActionBar.tsx`: undo/redo readiness from the controller, mode buttons through commands
-- [ ] T012 Migrate `RouteMap.tsx`: click routing via `mapClickRoute`, `canDrag` via `activeEditor`, preview CTA via `openDetourEdit`
-- [ ] T013 Migrate `RouteHeader.tsx` `BranchSwitcher` to the controller commands (leaves the restriction editor first)
-- [ ] T014 Migrate `RouteWorkspaceProvider.tsx`: route switch via `closeAllEditors`, `showSave` via `isSessionDirty`
-- [ ] T015 Migrate `clientState.ts` to `resetEditingSession`
-- [ ] T016 Add `apps/admin/src/tests/editing-session.test.ts` (pure routing + store transitions, ES-1 … ES-5, ES-8)
-- [ ] T017 Add the defect class to `docs/audits/classes.md`; update `docs/ADMIN.md` §5.4 if the Esc order text needs it
-- [ ] T018 Record progress and verification in this plan; re-audit the findings closed
+- [x] T007 Add `session/snapshot.ts` with `SessionSnapshot`, `readSessionSnapshot` and the pure decisions
+- [x] T008 Add `session/commands.ts` with the store transitions
+- [x] T009 Add `session/hooks.ts` (`useEditingSession`) and `session/index.ts`
+- [x] T010 Migrate `RouteWorkspace.tsx`: hotkeys, Esc chain, toolbar undo/redo, save disabled state
+- [x] T011 Migrate `PlotActionBar.tsx`: undo/redo readiness from the controller, mode buttons through commands
+- [x] T012 Migrate `RouteMap.tsx`: click routing via `mapClickRoute`, `canDrag` via `activeEditor`, preview CTA via `openDetourEdit`
+- [x] T013 Migrate `RouteHeader.tsx` `BranchSwitcher` to the controller commands (leaves the restriction editor first)
+- [x] T014 Migrate `RouteWorkspaceProvider.tsx`: route switch via `closeAllEditors`, `showSave` via `isSessionDirty`
+- [x] T015 Migrate `clientState.ts` to `resetEditingSession`
+- [x] T016 Add `apps/admin/src/tests/editing-session.test.ts` (pure routing + store transitions, ES-1 … ES-5, ES-8)
+- [x] T017 Add the defect class to `docs/audits/classes.md`; update `docs/ADMIN.md` §5.4 if the Esc order text needs it
+- [x] T018 Record progress and verification in this plan; re-audit the findings closed
 
 ## Dependencies and blockers
 
@@ -147,4 +147,15 @@ and plan documents stay as the record). The branch is not merged to `dev` withou
 - 2027-01-01: Phase 1 code landed (T001–T005): `MAP_LAYER_ORDER`, `applyLayerOrder` and
   `useLayerGroup` in `lib/mapLayers.ts`; `RouteLines`, `DetourLayer` (moveLayer hack and
   bespoke cleanup removed) and `RestrictionLayer` migrated. Admin `tsc --noEmit` exit 0.
-  T006 (fake-map test) and all of Phase 2 (T007–T018) not started — paused on request.
+- 2027-01-01: T006 added (`apps/admin/src/tests/mapLayers.test.ts`, 8 tests, fake MapLibre
+  map). `useDrawWhenReady` gained a missing-layer check in `tick` so a disabled or externally
+  removed layer group re-ensures on the next tick.
+- 2027-01-01: Phase 2 landed (T007–T018): `features/routes/workspace/session/`
+  (`snapshot.ts`, `commands.ts`, `hooks.ts`, `index.ts`); `restrictionStore.requestExit` takes
+  an `after` callback and `detourStore.reset()` added; `RouteWorkspace`, `RouteMap`,
+  `PlotActionBar`, `RouteHeader`, `RouteWorkspaceProvider` and `clientState` migrated;
+  `apps/admin/src/tests/editing-session.test.ts` (33 tests); `docs/ADMIN.md` §5.4 and
+  `docs/audits/classes.md` updated; audit report marked SOUND with the fixes recorded.
+- 2027-01-01 verification: `corepack pnpm --filter admin test` 97 files / 925 tests passed
+  (exit 0); `corepack pnpm --filter admin exec tsc --noEmit` exit 0; eslint on changed files
+  0 errors (1 pre-existing react-refresh warning). Branch not merged to `dev`.

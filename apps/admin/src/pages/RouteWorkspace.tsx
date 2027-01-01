@@ -5,7 +5,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { dialogOwnsKeyboard } from "@/lib/keyboardGate";
-import { clearSelection } from "@/lib/selection";
 import { RouteMap } from "@/features/routes/RouteMap";
 import { MapProvider } from "react-map-gl/maplibre";
 import { RouteList } from "@/features/routes/RouteList";
@@ -37,6 +36,12 @@ import {
   RouteWorkspaceProvider,
   useRouteWorkspace,
 } from "@/features/routes/workspace/RouteWorkspaceProvider";
+import {
+  redoEditing,
+  runEscape,
+  undoEditing,
+  useEditingSession,
+} from "@/features/routes/workspace/session";
 
 /** The focus layout a clicked route is framed into (overview → focus). */
 const FOCUS_LAYOUT = deriveWorkspaceLayout({
@@ -108,11 +113,10 @@ function RouteWorkspaceInner() {
   // and gets a status plate where the plotting tools would be (ticket #47).
   const access = useWorkspaceAccess();
 
-  const detourSaving = useDetourStore((s) => s.saving);
   const detourOpen = useDetourStore((s) => s.open);
   const editDetourId = useDetourStore((s) => s.editDetourId);
   const restrictionEditing = useRestrictionStore((s) => s.editing);
-  const restrictionSaving = useRestrictionStore((s) => s.saving);
+  const session = useEditingSession();
   const routeId = usePlottingStore((s) => s.routeId);
   const directionId = usePlottingStore((s) => s.directionId);
 
@@ -190,19 +194,18 @@ function RouteWorkspaceInner() {
     preventDefault: true,
   });
 
-  // Undo/redo: the detour editor owns the shortcuts while it is open, the
-  // plotting draft otherwise (FR-013/FR-019/FR-020).
+  // Undo/redo: the editing session controller routes the shortcut to the live
+  // editor (detour while open, plotting otherwise; nothing while a restriction
+  // range is being edited or a save is in flight) — FR-013/FR-019/FR-020.
   useHotkeys(
     "mod+z",
     () => {
       // L-17: a dialog owns the keyboard while it is open.
       if (dialogOwnsKeyboard(anyDialogOpen, document)) return;
-      const detour = useDetourStore.getState();
-      if (detour.open) detour.undo();
-      else usePlottingStore.getState().undo();
+      undoEditing();
     },
     {
-      enabled: hasRoute && !saving && access.shortcuts.undo,
+      enabled: hasRoute && access.shortcuts.undo,
       preventDefault: true,
     },
   );
@@ -210,12 +213,10 @@ function RouteWorkspaceInner() {
     "mod+shift+z",
     () => {
       if (dialogOwnsKeyboard(anyDialogOpen, document)) return;
-      const detour = useDetourStore.getState();
-      if (detour.open) detour.redo();
-      else usePlottingStore.getState().redo();
+      redoEditing();
     },
     {
-      enabled: hasRoute && !saving && access.shortcuts.redo,
+      enabled: hasRoute && access.shortcuts.redo,
       preventDefault: true,
     },
   );
@@ -223,44 +224,24 @@ function RouteWorkspaceInner() {
   // Keyboard contract (FR-008): Esc dismisses the focus plate (T6) or leaves
   // the editor back to focus (T5, styled confirm when dirty). Typing inside a
   // form field keeps Esc for its native purpose (blur / close a popover) —
-  // never steps the workspace back.
+  // never steps the workspace back. The order between the editors is the
+  // session controller's (`escapeAction`).
   const focusedRouteId = usePlottingStore((s) => s.focusedRouteId);
   useHotkeys(
     "esc",
     () => {
-      if (childDialogOpen()) {
-        return;
-      }
       const el = document.activeElement;
-      if (
+      const formField =
         el instanceof HTMLInputElement ||
         el instanceof HTMLTextAreaElement ||
-        el instanceof HTMLSelectElement
-      ) {
-        return;
-      }
-      // Esc first leaves the detour editor (draft preserved for the restore
-      // offer); the base-route editor's close flows are untouched.
-      if (useDetourStore.getState().open) {
-        if (usePlottingStore.getState().selection.type === "stop") {
-          usePlottingStore.getState().setSelection(clearSelection);
-          return;
-        }
-        useDetourStore.getState().close();
-        return;
-      }
-      // A live search session closes before the workspace steps back: the
-      // results plate is the surface the admin is looking at (ADR-0024). The
-      // pill's own Esc handles the case where the field still has focus.
-      if (usePlottingStore.getState().searchActive) {
-        usePlottingStore.getState().clearSearchSession();
-        return;
-      }
-      if (hasRoute) {
-        requestCloseEdit();
-      } else if (focusedRouteId !== null) {
-        usePlottingStore.getState().setFocusedRouteId(null);
-      }
+        el instanceof HTMLSelectElement;
+      const kind = runEscape({
+        childDialog: childDialogOpen(),
+        formField,
+        hasRoute,
+        focused: focusedRouteId !== null,
+      });
+      if (kind === "closeRoute") requestCloseEdit();
     },
     { enabled: !anyDialogOpen },
   );
@@ -371,10 +352,7 @@ function RouteWorkspaceInner() {
                     }}
                   >
                     {access.showPlotActionBar ? (
-                      <PlotActionBar
-                        onUndo={() => usePlottingStore.getState().undo()}
-                        onRedo={() => usePlottingStore.getState().redo()}
-                      />
+                      <PlotActionBar />
                     ) : (
                       <ReadOnlyPlate />
                     )}
@@ -382,11 +360,9 @@ function RouteWorkspaceInner() {
                       <Button
                         size="icon"
                         onClick={() => void saveAll()}
-                        disabled={saving || detourSaving || restrictionSaving}
+                        disabled={session.saving}
                         aria-label={
-                          saving || detourSaving || restrictionSaving
-                            ? "Saving changes"
-                            : "Save changes"
+                          session.saving ? "Saving changes" : "Save changes"
                         }
                       >
                         <SaveIcon />

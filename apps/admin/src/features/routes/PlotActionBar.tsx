@@ -17,7 +17,12 @@ import {
 import { usePlottingStore, type BaseMapStyle } from "@/lib/plottingStore";
 import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
 import { useDetourStore } from "@/features/detours/detourStore";
-import { canRedo, canUndo } from "@/lib/plottingHistory";
+import {
+  enterRestrictions,
+  exitRestrictions,
+  startNewRestriction,
+  useEditingSession,
+} from "@/features/routes/workspace/session";
 import { cn } from "@/lib/utils";
 import { Plate } from "@/components/shared/Plate";
 import { STOP_TYPE_LABELS } from "@/features/routes/stopLabels";
@@ -37,11 +42,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-
-interface PlotActionBarProps {
-  onUndo: () => void;
-  onRedo: () => void;
-}
 
 function IconAction({
   label,
@@ -281,7 +281,6 @@ function ToolToggle({ disabled }: { disabled: boolean }) {
   const tool = usePlottingStore((s) => s.tool);
   const setTool = usePlottingStore((s) => s.setTool);
   const restrictionEditing = useRestrictionStore((s) => s.editing);
-  const startNew = useRestrictionStore((s) => s.requestStartNew);
 
   const selectLabel = restrictionEditing
     ? "Select restriction"
@@ -306,7 +305,7 @@ function ToolToggle({ disabled }: { disabled: boolean }) {
         label={addLabel}
         onClick={() => {
           setTool("add");
-          if (restrictionEditing) startNew();
+          if (restrictionEditing) startNewRestriction();
         }}
         disabled={disabled}
         selected={tool === "add"}
@@ -319,8 +318,6 @@ function ToolToggle({ disabled }: { disabled: boolean }) {
 
 function EditorModeToggle() {
   const editing = useRestrictionStore((s) => s.editing);
-  const enter = useRestrictionStore((s) => s.enter);
-  const exit = useRestrictionStore((s) => s.requestExit);
   const saving = usePlottingStore((s) => s.saving);
   const restrictionSaving = useRestrictionStore((s) => s.saving);
   const detourOpen = useDetourStore((s) => s.open);
@@ -349,10 +346,7 @@ function EditorModeToggle() {
               aria-pressed={!editing}
               disabled={modeLocked}
               onClick={() => {
-                if (editing) {
-                  usePlottingStore.getState().setTool("select");
-                  exit();
-                }
+                if (editing) exitRestrictions();
               }}
               className={cn(
                 modeButton,
@@ -377,10 +371,7 @@ function EditorModeToggle() {
               aria-pressed={editing}
               disabled={modeLocked || restrictionBlocked}
               onClick={() => {
-                if (!editing) {
-                  usePlottingStore.getState().setTool("select");
-                  enter(detourOpen ? editDetourId : null);
-                }
+                if (!editing) enterRestrictions();
               }}
               className={cn(
                 modeButton,
@@ -406,14 +397,12 @@ function EditorModeToggle() {
  * the editor mode. Everything locks while a save is in flight; the dedicated
  * Save button (right of the bar) owns persistence.
  */
-export function PlotActionBar({ onUndo, onRedo }: PlotActionBarProps) {
+export function PlotActionBar() {
   const saving = usePlottingStore((s) => s.saving);
-  const history = usePlottingStore((s) => s.history);
-  const restrictionEditing = useRestrictionStore((s) => s.editing);
   const restrictionSaving = useRestrictionStore((s) => s.saving);
-
-  const undoReady = canUndo(history) && !saving && !restrictionEditing;
-  const redoReady = canRedo(history) && !saving && !restrictionEditing;
+  // Undo/redo readiness and target come from the editing session controller,
+  // so the buttons agree with the mod+z / mod+shift+z shortcuts.
+  const session = useEditingSession();
 
   return (
     <TooltipProvider>
@@ -422,10 +411,18 @@ export function PlotActionBar({ onUndo, onRedo }: PlotActionBarProps) {
 
         <ToolbarDivider />
 
-        <IconAction label="Undo" onClick={onUndo} disabled={!undoReady}>
+        <IconAction
+          label="Undo"
+          onClick={session.undo}
+          disabled={!session.canUndo}
+        >
           <Undo2 className="size-3.5" />
         </IconAction>
-        <IconAction label="Redo" onClick={onRedo} disabled={!redoReady}>
+        <IconAction
+          label="Redo"
+          onClick={session.redo}
+          disabled={!session.canRedo}
+        >
           <Redo2 className="size-3.5" />
         </IconAction>
 

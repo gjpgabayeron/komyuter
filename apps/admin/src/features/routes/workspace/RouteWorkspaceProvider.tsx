@@ -32,7 +32,7 @@ import { writesDraft } from "@/lib/capabilities";
 import { useAuth } from "@/features/auth/auth";
 import { useCapabilities } from "@/features/auth/useCapabilities";
 import { useDetourStore } from "@/features/detours/detourStore";
-import { useDetourPreviewStore } from "@/features/detours/detourPreviewStore";
+import { closeAllEditors, isSessionDirty } from "./session";
 import { useDetourSave } from "@/features/detours/useDetourSave";
 import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
 import { useRestrictionSave } from "@/features/restrictions/useRestrictionSave";
@@ -258,11 +258,9 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     const previous = previousRouteRef.current;
     previousRouteRef.current = routeId;
     if (previous === routeId) return;
-    if (useDetourStore.getState().open) useDetourStore.getState().close();
-    // RA-06: a preview pins one saved alternative; it cannot outlive the Route
-    // whose Direction it belongs to.
-    useDetourPreviewStore.getState().hide();
-    useRestrictionStore.getState().exit();
+    // D5 / R3 / RA-06: every editor that targets one Direction closes with it
+    // (the editing session controller owns the transition).
+    closeAllEditors();
     // H3/H4/M1: every conflict artefact and frozen base belongs to the Route
     // that produced it. Carrying any of them across a switch lets Apply merge
     // Route A's work into Route B, or sends A's metadata version to B.
@@ -928,7 +926,14 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   const showSave =
     routeId !== null &&
     canWriteDraft &&
-    (draftDirty || metaDirty || detourTouched || restrictionDirty);
+    isSessionDirty(
+      {
+        draftDirty,
+        detourTouched: Boolean(detourTouched),
+        restrictionDirty: Boolean(restrictionDirty),
+      },
+      metaDirty,
+    );
 
   // The shell header is outside this provider. It requests navigation through
   // this bridge so a dirty draft always meets the same leave confirmation.

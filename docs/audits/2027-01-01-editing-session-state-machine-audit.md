@@ -5,8 +5,9 @@ date: 2027-01-01
 
 # Editing session state machine audit
 
-> **Overall result: CONDITIONAL**
-> Findings: 0 high, 3 medium, 3 low, 1 test — see the findings below.
+> **Overall result: SOUND**
+> Findings: 0 open — 3 medium, 3 low and 1 test found, all closed by the
+> fixes recorded at the end of this report.
 
 ```text
 High   wrong data, wrong authorization, wrong money formula, or data loss or
@@ -202,3 +203,44 @@ implements it today.
 - Commands not run: root `corepack pnpm typecheck` (blocked by the pnpm version guard); admin
   `tsc --noEmit` ran instead.
 - Audit date: 2027-01-01
+
+## Fixes and verification (Mode C)
+
+Implemented on branch `feat/editing-session-controller` per
+`docs/plans/editing-session-controller.md`:
+
+- ES-1 � `PlotActionBar` no longer takes undo/redo callbacks; both the bar
+  buttons and the `mod+z` / `mod+shift+z` hotkeys go through
+  `features/routes/workspace/session`, whose `undoTarget` reads the live
+  editor and whose readiness (`useEditingSession`) follows the same store.
+  Pinned by `apps/admin/src/tests/editing-session.test.ts` ("undo/redo routing
+  across the stores", "toolbar undo readiness follows the live editor").
+- ES-2 � `undoTarget` returns `none` while the restriction editor is active
+  or any of the three stores is saving. Pinned by the same suites.
+- ES-3 � `escapeAction` places the restriction editor after child-dialog and
+  form-field guards and before the detour; `runEscape` calls
+  `restrictionStore.requestExit()` (dirty range raises the discard prompt).
+  Pinned by "Esc in the restriction editor".
+- ES-4 � precedence, map-click routing, Esc order, undo/redo routing, save
+  gating and reset live in one module
+  (`features/routes/workspace/session/{snapshot,commands,hooks,index}.ts`);
+  `RouteWorkspace`, `RouteMap`, `PlotActionBar`, `RouteHeader`,
+  `RouteWorkspaceProvider` and `clientState` call it instead of re-deriving.
+- ES-5 � `openDetourEdit` / `openDetourNew` leave the restriction editor
+  through `leaveRestrictionEditor` (discard prompt when dirty, refused while a
+  restriction save is in flight); the header branch switcher and the preview CTA
+  both use them. Pinned by "branch transitions guard the restriction editor".
+- ES-6 � `detourStore.reset()` clears the view preferences too and
+  `resetEditingSession()` is the single sign-out reset (used by
+  `clearClientState`). Pinned by "clears the detour view preferences on a
+  sign-out reset".
+- ES-7 � `lib/mapLayers.ts` gained `MAP_LAYER_ORDER`, `applyLayerOrder`
+  and `useLayerGroup`; `RouteLines`, `DetourLayer` and `RestrictionLayer`
+  declare their sources/layers through it, the `styledata` `moveLayer` hack
+  and DetourLayer's bespoke cleanup are gone, and every group removes its layers
+  and sources on unmount. Pinned by `apps/admin/src/tests/mapLayers.test.ts`.
+- ES-8 � the new suites (33 + 8 tests) assert the transitions above.
+
+Verification: `corepack pnpm --filter admin test` 97 files / 925 tests passed;
+`corepack pnpm --filter admin exec tsc --noEmit` exit 0; eslint on the changed
+files 0 errors (1 pre-existing react-refresh warning in the provider).

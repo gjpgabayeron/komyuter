@@ -39,6 +39,12 @@ import {
   useDetourPreviewStore,
 } from "@/features/detours/detourPreviewStore";
 import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import {
+  activeEditor,
+  mapClickRoute,
+  openDetourEdit,
+  readSessionSnapshot,
+} from "@/features/routes/workspace/session";
 import { nearestVertexIndex } from "@/features/restrictions/restrictionHelpers";
 import {
   useDetourEditing,
@@ -147,81 +153,62 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
   }, [detourPreview, previewOwned, hideDetourPreview]);
 
   const handleMapClick = (event: { lngLat: { lng: number; lat: number } }) => {
-    // W2: the save owns the draft until it answers; a mid-save click would be
-    // overwritten by the response and silently cleared from the Draft.
-    if (saving) return;
+    // The editing session controller owns where a map click goes (W2 saving
+    // lock, restriction picking, detour placement, base-route tooling).
+    const route = mapClickRoute(readSessionSnapshot());
+    if (route.kind === "ignore") return;
     // A map click closes the popup but keeps the picked marker: the place the
     // search resolved to is still the answer, and a click on the map should not
     // erase it. Only the popup's own dismiss (× / `onClose`) drops the marker.
     setPoiSelection(null);
-    // A restriction range is being picked: the next two map clicks choose
-    // base-polyline vertices, and no other tool may consume them.
-    const restriction = useRestrictionStore.getState();
-    if (restriction.editing) {
-      // Restriction mode reuses the toolbar tool: Select chooses a saved band
-      // (handled by RestrictionLayer), Add starts/re-ranges a range and the
-      // next two map clicks choose its endpoints.
-      // R2: map clicks only ever pick while the store is in `picking`. A
-      // completed range is never silently replaced by a new one; the operator
-      // starts another range explicitly from the panel.
-      if (tool === "add" && restriction.mode === "picking") {
-        if (openDirection) {
-          const detourState = useDetourStore.getState();
-          const liveLoop =
-            detourState.open &&
-            detourState.editDetourId === restriction.detourId &&
-            detourState.loop
-              ? detourState.loop
-              : null;
-          const rangeLine =
-            restriction.detourId === null
-              ? openDirection.base_polyline
-              : (liveLoop ??
-                savedDetours?.find(
-                  (detour) => detour.detour_id === restriction.detourId,
-                )?.detour_polyline ??
-                openDirection.base_polyline);
-          const index = nearestVertexIndex(
-            [event.lngLat.lng, event.lngLat.lat],
-            rangeLine,
-          );
-          if (index !== null) useRestrictionStore.getState().pick(index);
-        }
+    switch (route.kind) {
+      case "pickRestrictionVertex": {
+        if (!openDirection) return;
+        const restriction = useRestrictionStore.getState();
+        const detourState = useDetourStore.getState();
+        const liveLoop =
+          detourState.open &&
+          detourState.editDetourId === restriction.detourId &&
+          detourState.loop
+            ? detourState.loop
+            : null;
+        const rangeLine =
+          route.target === "base"
+            ? openDirection.base_polyline
+            : (liveLoop ??
+              savedDetours?.find(
+                (detour) => detour.detour_id === restriction.detourId,
+              )?.detour_polyline ??
+              openDirection.base_polyline);
+        const index = nearestVertexIndex(
+          [event.lngLat.lng, event.lngLat.lat],
+          rangeLine,
+        );
+        if (index !== null) useRestrictionStore.getState().pick(index);
+        return;
       }
-      return;
-    }
-    // While the detour editor is open the map taps belong to it (entry/exit/
-    // waypoint placement) — the base-route tooling steps aside entirely.
-    // Guard on `open`, not `mode` (a future idle-but-open state must not
-    // leak detour taps into base-route tooling; review follow-up).
-    // While a detour is focused: ONLY the Add tool places nodes/stops; any
-    // other tool click (e.g. Select) focuses BACK to the main route.
-    if (useDetourStore.getState().open) {
-      if (tool === "add") {
+      case "detourClick":
+        // While the detour editor is open the map taps belong to it
+        // (entry/exit/waypoint placement).
         useDetourStore
           .getState()
           .handleMapClick([event.lngLat.lng, event.lngLat.lat]);
-      } else if (tool === "select") {
-        // A stray map tap may clear the selected stop, but it must NEVER
-        // drop the focused alternative: the detour stays open until Back,
-        // Esc, or another branch is chosen.
+        return;
+      case "clearSelection":
+        // Select tool: tapping empty map clears the selection. A stray map tap
+        // must NEVER drop the focused alternative: the detour stays open until
+        // Back, Esc, or another branch is chosen.
         setSelection(clearSelection);
-      }
-      return;
-    }
-    // No plotting controls active with no route (FR-030).
-    if (routeId === null) return;
-    if (tool === "select") {
-      // Select tool: tapping empty map clears the selection.
-      setSelection(clearSelection);
-      return;
-    }
-    // Add tool: exact [lng,lat] placement at the clicked point (FR-022);
-    // placement is never blocked (FR-009); the store handles the connecting
-    // line. Explicitly scoped — a stray non-select tool (e.g. detour without
-    // an open editor) must never insert a base-route stop.
-    if (tool === "add") {
-      addStop([event.lngLat.lng, event.lngLat.lat]);
+        return;
+      case "addStop":
+        // Add tool: exact [lng,lat] placement at the clicked point (FR-022);
+        // placement is never blocked (FR-009); the store handles the
+        // connecting line.
+        addStop([event.lngLat.lng, event.lngLat.lat]);
+        return;
+      case "restrictionNoop":
+      case "none":
+        return;
     }
   };
 
@@ -237,11 +224,9 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
   // Read-only (ticket #47): stops are selection targets, never draggable —
   // a drag is a stop edit, and nothing on this surface may write.
   const canDrag =
-    routeId !== null &&
+    activeEditor({ routeId, detourOpen, restrictionEditing }) === "plotting" &&
     tool === "select" &&
     !readOnly &&
-    !detourOpen &&
-    !restrictionEditing &&
     !saving;
 
   // Keep a visible connecting line between stops (FR-006): the committed
@@ -404,8 +389,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
                   onClick={() => {
                     if (!openDirection) return;
                     hideDetourPreview();
-                    setSelection(clearSelection);
-                    useDetourStore.getState().openEdit(
+                    openDetourEdit(
                       detourPreview.detour,
                       buildDetourTarget(
                         openDirection,

@@ -29,11 +29,15 @@ import { QueryError } from "@/components/shared/QueryError";
 import { cn } from "@/lib/utils";
 import { filterDetours, filterRoutes } from "@/lib/headerSearch";
 import { usePlottingStore } from "@/lib/plottingStore";
-import { clearSelection } from "@/lib/selection";
 import { getWorkspaceBridge } from "@/lib/workspaceBridge";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
 import { buildDetourTarget } from "@/features/detours/target";
 import { useDetourStore } from "@/features/detours/detourStore";
+import {
+  closeDetour,
+  openDetourEdit,
+  openDetourNew,
+} from "@/features/routes/workspace/session";
 import {
   useDeleteDetourMutation,
   useDetoursQuery,
@@ -291,11 +295,10 @@ function BranchSwitcher({
     if (!direction) return;
     switch (action.kind) {
       case "main":
-        useDetourStore.getState().close();
+        closeDetour();
         break;
       case "open":
-        usePlottingStore.getState().setSelection(clearSelection);
-        useDetourStore.getState().openEdit(
+        openDetourEdit(
           action.detour,
           buildDetourTarget(
             direction,
@@ -311,8 +314,7 @@ function BranchSwitcher({
         );
         break;
       case "new":
-        usePlottingStore.getState().setSelection(clearSelection);
-        useDetourStore.getState().openNew(
+        openDetourNew(
           buildDetourTarget(
             direction,
             routeName,
@@ -335,7 +337,7 @@ function BranchSwitcher({
           })
           .then(() => {
             if (editBaseline?.detour_id === action.detour.detour_id) {
-              useDetourStore.getState().close();
+              closeDetour();
             }
           })
           .catch(() => {

@@ -245,6 +245,8 @@ export interface DetourState {
   openNew: (target: DetourTarget) => void;
   openEdit: (detour: DetourEntity, target: DetourTarget) => void;
   close: () => void;
+  /** Full reset (sign-out): unlike `close`, the view preferences go too. */
+  reset: () => void;
   /** Branching-node flow: split (entry) → merge (exit) → detour stops. */
   handleMapClick: (click: CoordinatePair) => void;
   /** Swaps an order-refused split/merge pair (both node locks resolve). */
@@ -571,6 +573,12 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
         snapSeq += 1;
         textHistory = null;
         set({ ...IDLE_STATE, hiddenDetourIds: get().hiddenDetourIds });
+      },
+
+      reset: () => {
+        snapSeq += 1;
+        textHistory = null;
+        set({ ...IDLE_STATE });
       },
 
       handleMapClick: (click) => {
