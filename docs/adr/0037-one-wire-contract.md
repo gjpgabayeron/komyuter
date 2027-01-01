@@ -1,8 +1,14 @@
 # ADR-0037: One wire contract owned by shared schemas (DECIDED)
 
+> **AMENDED IN PART** by [ADR-0038](./0038-operation-contracts.md) (2027-01-01). Decision 2's
+> "response schemas are type-only" and the "runtime validation on the admin side" non-goal are
+> retired: in-scope admin responses are now strict-parsed at runtime on both server and admin,
+> in every environment, through operation contracts in `@komyuter/shared/contracts`. The
+> schemas remain never attached as Fastify `response` schemas, so serialization is unchanged.
+
 - **Status**: Decided — implemented
 - **Date**: 2027-01-01
-- **Related**: `docs/adr/0020-concurrent-plotting-safety.md`, `docs/adr/0025-attribution-as-account-references.md`, `docs/adr/0031-stop-identity-across-saves.md`, `docs/adr/0034-lossless-dataset-export.md`, `docs/adr/0036-shared-geometry-rules.md`
+- **Related**: `docs/adr/0020-concurrent-plotting-safety.md`, `docs/adr/0025-attribution-as-account-references.md`, `docs/adr/0031-stop-identity-across-saves.md`, `docs/adr/0034-lossless-dataset-export.md`, `docs/adr/0036-shared-geometry-rules.md`, `docs/adr/0038-operation-contracts.md`
 
 ## Context
 

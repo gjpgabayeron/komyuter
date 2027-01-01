@@ -380,10 +380,12 @@ is not checked in; these entries are the record.
    types derived from it (ADR-0025, ADR-0034). Plan: `docs/plans/one-wire-contract.md` (completed —
    strict zod read and response schemas in `packages/shared/src/schemas/domain.ts`, inferred entity
    and envelope types, shared enum lists feeding drizzle `pgEnum`, server and admin duplicates
-   deleted). The rule is recorded in `docs/adr/0037-one-wire-contract.md`; the contract is proven by
-   `apps/server/tests/integration/wire-contract.test.ts` (strict parse of every in-scope admin
-   success payload). Follow-ups: #126 (overview over-fetches full stops) and #127 (non-plotted
-   direction create omits `version`).
+   deleted). The rule is recorded in `docs/adr/0037-one-wire-contract.md`; PR #128 was reshaped to
+   per-operation contracts on a dedicated `@komyuter/shared/contracts` subpath with runtime
+   response parsing on server and admin in every environment (`docs/adr/0038-operation-contracts.md`),
+   proven by `apps/server/tests/integration/wire-contract.test.ts` (contract-driven strict parse of
+   every in-scope admin success payload). Follow-ups: #126 (overview over-fetches full stops) and
+   #127 (non-plotted direction create omits `version`).
 
 **Worth exploring — recorded after the Strong three.**
 

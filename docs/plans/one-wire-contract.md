@@ -267,3 +267,33 @@ The wire-neutral work describes these truthfully; fixing them is separate work.
 - 2027-01-01: T013–T015 done — strict wire-contract integration suite added and green against
   compose Postgres; roadmap candidate 3 annotated; follow-ups #126 (overview over-fetch) and #127
   (non-plotted direction create omits `version`) filed; all gates run and the plan is complete.
+
+## Addendum — operation contracts restructure (2027-01-01)
+
+PR #128 was reshaped in place after the plan completed. The entity-only, type-only contract is
+replaced by per-operation contracts on a dedicated shared subpath with runtime response parsing
+in development, test and production, recorded in `docs/adr/0038-operation-contracts.md` (which
+amends ADR-0037 §2). The sections above remain the record of the completed entity work; this
+addendum records the restructure.
+
+- `packages/shared/src/contracts/` is exported as `@komyuter/shared/contracts`: the operation
+  contract type and `parseOperationResponse`, the 30 in-scope admin operation contracts (both
+  direction create branches and both direction PUT branches as separate contracts), and the
+  ordered `ADMIN_OPERATIONS` table. The root barrel and domain schemas are unchanged.
+- Every in-scope server handler returns its success payload through
+  `parseOperationResponse` in every environment; request validation is unchanged. A contract
+  mismatch surfaces as the central error handler's 500.
+- Admin route and fare API calls go through `requestOperation`, which sends the contract's
+  method/path/query/body and strict-parses the unwrapped payload with the operation's response
+  schema. `snapPreview` stays raw — its pre-existing `distance_meters` vs camelCase body
+  mismatch is out of scope.
+- `apps/server/tests/integration/wire-contract.test.ts` drives all 30 operations through their
+  contract request schemas, strict-parses every response, and asserts the exercised ids equal
+  `ADMIN_OPERATIONS`. `apps/server/tests/unit/enum-drift.test.ts` keeps drizzle `pgEnum` labels
+  equal to the shared enum tuples. Colocated contract tests cover operation/table invariants.
+- Wire-neutral: no request/response payload, endpoint split, validation rule or database
+  migration changed; #126 and #127 remain open follow-ups. The strict runtime parse retires this
+  plan's "type-only in production" and "no runtime validation on the admin side" statements.
+- Verification: shared suite green (6 files / 100 tests), admin suite green (94 files / 877
+  tests), server suite green with compose Postgres (unit + integration, including the
+  contract-driven wire-contract suite), typecheck/lint/format:check clean.
