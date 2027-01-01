@@ -4,12 +4,7 @@ import { Marker, useMap } from "react-map-gl/maplibre";
 import type { MapLayerMouseEvent } from "maplibre-gl";
 import type { GeoLineString, RestrictionKind } from "@komyuter/shared";
 
-import {
-  ensureGeoJsonSource,
-  lineLayerSpec,
-  setSourceData,
-  useDrawWhenReady,
-} from "@/lib/mapLayers";
+import { lineLayerSpec, setSourceData, useLayerGroup } from "@/lib/mapLayers";
 import { usePlottingStore } from "@/lib/plottingStore";
 import {
   useDetoursQuery,
@@ -158,14 +153,9 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
         ]
       : EMPTY;
 
-  const ensure = () => {
-    if (!map) return false;
-    ensureGeoJsonSource(map, "restriction-bands");
-    ensureGeoJsonSource(map, "restriction-draft-band");
-    const addLayer = (spec: Parameters<typeof map.addLayer>[0]) => {
-      if (!map.getLayer(spec.id)) map.addLayer(spec);
-    };
-    addLayer(
+  useLayerGroup(map, {
+    sources: ["restriction-bands", "restriction-draft-band"],
+    layers: [
       lineLayerSpec("restriction-band", {
         source: "restriction-bands",
         filter: [
@@ -177,8 +167,6 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
         width: 8,
         opacity: 1,
       }),
-    );
-    addLayer(
       lineLayerSpec("restriction-band-selected", {
         source: "restriction-bands",
         filter: [
@@ -190,8 +178,6 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
         width: 12,
         opacity: 1,
       }),
-    );
-    addLayer(
       lineLayerSpec("restriction-line", {
         source: "restriction-bands",
         filter: ["==", "kind", "restriction"],
@@ -199,8 +185,6 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
         width: 4,
         opacity: 1,
       }),
-    );
-    addLayer(
       lineLayerSpec("restriction-draft-band", {
         source: "restriction-draft-band",
         filter: ["==", "kind", "restriction-draft"],
@@ -208,8 +192,6 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
         width: 10,
         opacity: 1,
       }),
-    );
-    addLayer(
       lineLayerSpec("restriction-draft-line", {
         source: "restriction-draft-band",
         filter: ["==", "kind", "restriction-draft"],
@@ -217,34 +199,8 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
         width: 5,
         opacity: 1,
       }),
-    );
-    return true;
-  };
-
-  const signature = () =>
-    JSON.stringify({
-      saved: savedFeatures.map((feature) => [
-        feature.properties.selected,
-        feature.properties.color,
-        feature.properties.restrictionId,
-        feature.geometry.coordinates,
-      ]),
-      draft: draftFeatures[0]
-        ? [
-            draftFeatures[0].properties.color,
-            draftFeatures[0].geometry.coordinates,
-          ]
-        : [],
-    });
-
-  const apply = () => {
-    setSourceData(map!, "restriction-bands", savedFeatures);
-    setSourceData(map!, "restriction-draft-band", draftFeatures);
-  };
-
-  useDrawWhenReady(
-    map,
-    [
+    ],
+    deps: [
       routeId,
       directionId,
       direction,
@@ -255,17 +211,26 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
       kind,
       detour,
     ],
-    ensure,
-    signature,
-    apply,
-    [
-      "restriction-band",
-      "restriction-band-selected",
-      "restriction-line",
-      "restriction-draft-band",
-      "restriction-draft-line",
-    ],
-  );
+    signature: () =>
+      JSON.stringify({
+        saved: savedFeatures.map((feature) => [
+          feature.properties.selected,
+          feature.properties.color,
+          feature.properties.restrictionId,
+          feature.geometry.coordinates,
+        ]),
+        draft: draftFeatures[0]
+          ? [
+              draftFeatures[0].properties.color,
+              draftFeatures[0].geometry.coordinates,
+            ]
+          : [],
+      }),
+    apply: (currentMap) => {
+      setSourceData(currentMap, "restriction-bands", savedFeatures);
+      setSourceData(currentMap, "restriction-draft-band", draftFeatures);
+    },
+  });
 
   useEffect(() => {
     if (!map) return;

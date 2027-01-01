@@ -1,12 +1,7 @@
 import { memo, useEffect, useRef } from "react";
 import { useMap } from "react-map-gl/maplibre";
 import type { GeoLineString } from "@komyuter/shared";
-import {
-  ensureGeoJsonSource,
-  lineLayerSpec,
-  setSourceData,
-  useDrawWhenReady,
-} from "@/lib/mapLayers";
+import { lineLayerSpec, setSourceData, useLayerGroup } from "@/lib/mapLayers";
 import { fadeLineLayers, fadeOutLayers } from "@/lib/overviewFade";
 import {
   DETOUR_DASH,
@@ -162,59 +157,49 @@ export const RouteLines = memo(function RouteLines({
     return features;
   };
 
-  useDrawWhenReady(
-    map,
-    [draft, connecting, color, detourSplit],
-    () => {
-      if (!map) return false;
-      ensureGeoJsonSource(map, "route-lines");
-      const layers = [
-        lineLayerSpec("route-line-connecting", {
-          source: "route-lines",
-          filter: ["==", ["get", "kind"], "connecting"],
-          color: ["coalesce", ["get", "color"], PREVIEW_LINE],
-          width: 4,
-          dasharray: [2, 1],
-        }),
-        lineLayerSpec("route-line-draft", {
-          source: "route-lines",
-          filter: ["==", ["get", "kind"], "draft"],
-          color: ["coalesce", ["get", "color"], DRAFT_LINE],
-          width: 4,
-        }),
-        lineLayerSpec("route-line-replaced", {
-          source: "route-lines",
-          filter: ["==", ["get", "kind"], "replaced"],
-          color: ["coalesce", ["get", "color"], DRAFT_LINE],
-          width: 4,
-          dasharray: [...DETOUR_DASH],
-          opacity: 0.45,
-        }),
-      ];
-      for (const layer of layers) {
-        if (!map.getLayer(layer.id)) map.addLayer(layer);
-      }
-      return true;
-    },
-    () => {
+  useLayerGroup(map, {
+    sources: ["route-lines"],
+    layers: [
+      lineLayerSpec("route-line-connecting", {
+        source: "route-lines",
+        filter: ["==", ["get", "kind"], "connecting"],
+        color: ["coalesce", ["get", "color"], PREVIEW_LINE],
+        width: 4,
+        dasharray: [2, 1],
+      }),
+      lineLayerSpec("route-line-draft", {
+        source: "route-lines",
+        filter: ["==", ["get", "kind"], "draft"],
+        color: ["coalesce", ["get", "color"], DRAFT_LINE],
+        width: 4,
+      }),
+      lineLayerSpec("route-line-replaced", {
+        source: "route-lines",
+        filter: ["==", ["get", "kind"], "replaced"],
+        color: ["coalesce", ["get", "color"], DRAFT_LINE],
+        width: 4,
+        dasharray: [...DETOUR_DASH],
+        opacity: 0.45,
+      }),
+    ],
+    deps: [draft, connecting, color, detourSplit],
+    signature: () =>
       // Content-based signature INCLUDING coordinates: a drag that keeps the
       // same vertex count still redraws (perf-audit review fix).
-      return JSON.stringify(
+      JSON.stringify(
         buildFeatures().map((f) => [
           f.properties.kind,
           f.properties.color,
           f.geometry.coordinates,
         ]),
-      );
-    },
-    () => {
+      ),
+    apply: (currentMap) => {
       // While a draft fade-out runs, keep the previous geometry pinned so the
       // line can fade out instead of being cut by an empty source update.
       if (draftFadeOutRef.current) return;
-      setSourceData(map!, "route-lines", buildFeatures());
+      setSourceData(currentMap, "route-lines", buildFeatures());
     },
-    ["route-line-draft", "route-line-connecting", "route-line-replaced"],
-  );
+  });
 
   return null;
 });

@@ -2,12 +2,7 @@ import { memo, useEffect } from "react";
 import { useMap } from "react-map-gl/maplibre";
 import type { MapLayerMouseEvent } from "react-map-gl/maplibre";
 import type { GeoLineString } from "@komyuter/shared";
-import {
-  ensureGeoJsonSource,
-  lineLayerSpec,
-  setSourceData,
-  useDrawWhenReady,
-} from "@/lib/mapLayers";
+import { lineLayerSpec, setSourceData, useLayerGroup } from "@/lib/mapLayers";
 import { DETOUR_DASH } from "@/features/routes/map/constants";
 import { DEFAULT_ROUTE_COLOR } from "@/features/routes/routeColors";
 import { useDetourPreviewStore } from "@/features/detours/detourPreviewStore";
@@ -126,50 +121,15 @@ export const DetourLayer = memo(function DetourLayer() {
         ]
       : EMPTY_LINES;
 
-  // The replaced main segment is drawn by RouteLines, whose layers can be
-  // re-added after the detour layers on a style reload. Keep the alternative
-  // line ABOVE the route layers so its literal opacity is actually visible
-  // instead of being covered by the solid base line.
-  useEffect(() => {
-    if (!map) return;
-    let raising = false;
-    const raise = () => {
-      if (raising) return;
-      const layers = map.getStyle()?.layers ?? [];
-      const ids = layers.map((layer) => layer.id);
-      const detourIndex = ids.indexOf("detour-line");
-      const draftIndex = ids.indexOf("detour-draft-line");
-      const routeAbove = ids.some(
-        (id, index) =>
-          id.startsWith("route-line-") &&
-          ((detourIndex !== -1 && index > detourIndex) ||
-            (draftIndex !== -1 && index > draftIndex)),
-      );
-      if (!routeAbove) return;
-      raising = true;
-      if (detourIndex !== -1 && map.getLayer("detour-line")) {
-        map.moveLayer("detour-line");
-      }
-      if (draftIndex !== -1 && map.getLayer("detour-draft-line")) {
-        map.moveLayer("detour-draft-line");
-      }
-      raising = false;
-    };
-    map.on("styledata", raise);
-    raise();
-    return () => {
-      map.off("styledata", raise);
-    };
-  }, [map]);
-
-  const ensure = () => {
-    if (!map) return false;
-    ensureGeoJsonSource(map, "detour-lines");
-    ensureGeoJsonSource(map, "detour-draft-line");
-    const addLayer = (spec: Parameters<typeof map.addLayer>[0]) => {
-      if (!map.getLayer(spec.id)) map.addLayer(spec);
-    };
-    addLayer(
+  // The alternative line sits ABOVE the route layers (canonical order in
+  // `MAP_LAYER_ORDER`) so its literal opacity is actually visible instead of
+  // being covered by the solid base line, whichever component ensured first.
+  // The layer group owns creation, the canonical order and unmount cleanup
+  // (MapLibre keeps sources/layers after React unmounts, and this component is
+  // mounted only while an alternative is focused).
+  useLayerGroup(map, {
+    sources: ["detour-lines", "detour-draft-line"],
+    layers: [
       lineLayerSpec("detour-line", {
         source: "detour-lines",
         filter: ["==", "kind", "detour"],
@@ -181,35 +141,14 @@ export const DetourLayer = memo(function DetourLayer() {
         // for a feature expression.
         opacity: 0.3,
       }),
-    );
-    addLayer(
       lineLayerSpec("detour-draft-line", {
         source: "detour-draft-line",
         filter: ["==", "kind", "detour-draft"],
         color: ["get", "color"],
         width: 4,
       }),
-    );
-    return true;
-  };
-
-  const signature = () =>
-    JSON.stringify({
-      saved: savedFeatures.map((f) => [
-        f.properties.color,
-        f.geometry.coordinates,
-      ]),
-      draft: draftFeatures.length ? draftFeatures[0]!.geometry.coordinates : [],
-    });
-
-  const apply = () => {
-    setSourceData(map!, "detour-lines", savedFeatures);
-    setSourceData(map!, "detour-draft-line", draftFeatures);
-  };
-
-  useDrawWhenReady(
-    map,
-    [
+    ],
+    deps: [
       open,
       target,
       draftLoop,
@@ -218,26 +157,21 @@ export const DetourLayer = memo(function DetourLayer() {
       directionId,
       layers.detours,
     ],
-    ensure,
-    signature,
-    apply,
-    ["detour-line", "detour-draft-line"],
-  );
-
-  // The layer is conditionally mounted only while an alternative is focused.
-  // MapLibre keeps sources/layers after React unmounts, so clear them here or
-  // the previous alternative's polyline survives the return to Main.
-  useEffect(() => {
-    if (!map) return;
-    return () => {
-      for (const layerId of ["detour-line", "detour-draft-line"]) {
-        if (map.getLayer(layerId)) map.removeLayer(layerId);
-      }
-      for (const sourceId of ["detour-lines", "detour-draft-line"]) {
-        if (map.getSource(sourceId)) map.removeSource(sourceId);
-      }
-    };
-  }, [map]);
+    signature: () =>
+      JSON.stringify({
+        saved: savedFeatures.map((f) => [
+          f.properties.color,
+          f.geometry.coordinates,
+        ]),
+        draft: draftFeatures.length
+          ? draftFeatures[0]!.geometry.coordinates
+          : [],
+      }),
+    apply: (currentMap) => {
+      setSourceData(currentMap, "detour-lines", savedFeatures);
+      setSourceData(currentMap, "detour-draft-line", draftFeatures);
+    },
+  });
 
   return null;
 });

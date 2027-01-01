@@ -80,6 +80,175 @@ export function lineLayerSpec(
 }
 
 /**
+ * Canonical bottom→top stacking order of the editor's line layers. Every
+ * layer group re-asserts this order after an ensure, so the stacking no longer
+ * depends on which component happened to create its layers first (or on a
+ * style reload re-adding them in a different order).
+ */
+export const MAP_LAYER_ORDER: readonly string[] = [
+  "route-line-connecting",
+  "route-line-draft",
+  "route-line-replaced",
+  "detour-line",
+  "detour-draft-line",
+  "restriction-band",
+  "restriction-band-selected",
+  "restriction-line",
+  "restriction-draft-band",
+  "restriction-draft-line",
+];
+
+/**
+ * Reorders the layers of `order` that exist on the map so their relative
+ * stacking matches `order` (bottom→top). Layers not named in `order` are left
+ * exactly where they are: each moved layer is placed immediately after the
+ * previous existing layer of the order, never on top of the whole style.
+ */
+export function applyLayerOrder(
+  map: MapLibreMap,
+  order: readonly string[] = MAP_LAYER_ORDER,
+): void {
+  const ids = (map.getStyle()?.layers ?? []).map((layer) => layer.id);
+  let anchor: string | null = null;
+  for (const id of order) {
+    const index = ids.indexOf(id);
+    if (index === -1) continue;
+    if (anchor === null) {
+      anchor = id;
+      continue;
+    }
+    const anchorIndex = ids.indexOf(anchor);
+    if (anchorIndex < index) {
+      anchor = id;
+      continue;
+    }
+    map.moveLayer(id, ids[anchorIndex + 1]);
+    ids.splice(index, 1);
+    ids.splice(ids.indexOf(anchor) + 1, 0, id);
+    anchor = id;
+  }
+}
+
+/**
+ * A declarative set of sources and layers one component owns on the map.
+ * `useLayerGroup` creates the sources and layers, applies data through
+ * `apply` only when `signature` changed, keeps the canonical stacking order,
+ * and removes the owned layers and sources on unmount (MapLibre keeps them
+ * after React unmounts).
+ */
+export interface LayerGroup {
+  /** GeoJSON source ids this group owns. */
+  sources: readonly string[];
+  /** Layers this group owns, in bottom→top order. */
+  layers: readonly LayerSpecification[];
+  /** Re-run the ensure/apply cycle when any of these change. */
+  deps: readonly unknown[];
+  /** Content signature: `apply` runs only when it changes. */
+  signature: () => unknown;
+  /** Pushes feature data into the owned sources. */
+  apply: (map: MapLibreMap) => void;
+  /** When false the group removes its layers and sources. */
+  enabled?: boolean;
+}
+
+function removeOwnedLayers(
+  map: MapLibreMap,
+  owned: { sources: string[]; layers: string[] },
+): void {
+  for (const id of owned.layers) if (map.getLayer(id)) map.removeLayer(id);
+  for (const id of owned.sources) if (map.getSource(id)) map.removeSource(id);
+}
+
+/**
+ * Draws one component's layer group through the shared lifecycle. Built on
+ * `useDrawWhenReady`, so the style-reload and idle-loop behaviour is the same
+ * as the low-level primitive.
+ */
+export function useLayerGroup(
+  map: MapLibreMap | undefined,
+  group: LayerGroup,
+): void {
+  const groupRef = useRef(group);
+  groupRef.current = group;
+  const ownedRef = useRef<{ sources: string[]; layers: string[] }>({
+    sources: [],
+    layers: [],
+  });
+  // Bumped whenever the ensure had to (re)create something, so a re-created
+  // empty source is always redrawn even when the content signature is equal.
+  const rebuildRef = useRef(0);
+  const sigCacheRef = useRef<{
+    raw: unknown;
+    rebuild: number;
+    value: unknown;
+  } | null>(null);
+  const layerIds = group.layers.map((layer) => layer.id);
+
+  useEffect(() => {
+    if (!map) return;
+    return () => {
+      removeOwnedLayers(map, ownedRef.current);
+      ownedRef.current = { sources: [], layers: [] };
+    };
+  }, [map]);
+
+  // A disabled group takes its layers off the map; re-enabling recreates them
+  // (the tick notices the missing layers and re-ensures).
+  useEffect(() => {
+    if (!map || group.enabled !== false) return;
+    removeOwnedLayers(map, ownedRef.current);
+    ownedRef.current = { sources: [], layers: [] };
+  }, [map, group.enabled]);
+
+  useDrawWhenReady(
+    map,
+    [group.enabled ?? true, ...group.deps],
+    () => {
+      if (!map) return false;
+      const current = groupRef.current;
+      if (current.enabled === false) {
+        removeOwnedLayers(map, ownedRef.current);
+        ownedRef.current = { sources: [], layers: [] };
+        return false;
+      }
+      let rebuilt = false;
+      for (const id of current.sources) {
+        if (!map.getSource(id)) rebuilt = true;
+        ensureGeoJsonSource(map, id);
+      }
+      for (const spec of current.layers) {
+        if (!map.getLayer(spec.id)) {
+          map.addLayer(spec);
+          rebuilt = true;
+        }
+      }
+      if (rebuilt) rebuildRef.current += 1;
+      ownedRef.current = {
+        sources: [...current.sources],
+        layers: current.layers.map((layer) => layer.id),
+      };
+      applyLayerOrder(map);
+      return true;
+    },
+    () => {
+      const raw = groupRef.current.signature();
+      const rebuild = rebuildRef.current;
+      const cache = sigCacheRef.current;
+      if (cache && cache.raw === raw && cache.rebuild === rebuild) {
+        return cache.value;
+      }
+      const value = { raw, rebuild };
+      sigCacheRef.current = { raw, rebuild, value };
+      return value;
+    },
+    () => {
+      if (map) groupRef.current.apply(map);
+    },
+    layerIds,
+  );
+}
+
+/**
  * Runs `ensure` (create source/layers; returns true when present) and, when
  * the content signature changed, `apply` (setData) — whenever `deps` change
  * or the map becomes drawable, retrying until the first successful draw.
@@ -111,6 +280,19 @@ export function useDrawWhenReady(
     if (!map) return;
     const tick = () => {
       if (!map.isStyleLoaded()) return;
+      // Layers removed outside a style reload (a group disabled itself, or a
+      // sibling teardown took them) must be rebuilt on the next tick.
+      const ids = layerIdsRef.current;
+      if (
+        ensuredRef.current &&
+        ids &&
+        ids.length > 0 &&
+        !ids.every((id) => map.getLayer(id))
+      ) {
+        ensuredRef.current = false;
+        dirtyRef.current = true;
+        lastSignature.current = null;
+      }
       if (!ensuredRef.current) {
         ensuredRef.current = ensureRef.current();
       }
