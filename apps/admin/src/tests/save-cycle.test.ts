@@ -1,14 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
+import type { AxiosRequestConfig, AxiosResponse } from "axios";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
-import { ApiError } from "@/lib/api";
+import {
+  directionCreatePlottedRequestSchema,
+  directionReplacePlottedRequestSchema,
+} from "@komyuter/shared/contracts";
+import { api, ApiError, AUTH_TOKEN_KEY } from "@/lib/api";
 import type { DraftBase } from "@/lib/draft";
 import type { DraftStop, RouteMetaDraft } from "@/lib/plottingStore";
-import type {
-  DirectionEntity,
-  DirectionSaveResult,
-  RouteDetail,
-  RouteSummary,
-  StopEntity,
+import {
+  replaceDirection,
+  saveDirection,
+  updateRoute,
+  type DirectionEntity,
+  type DirectionSaveResult,
+  type RouteDetail,
+  type RouteSummary,
+  type StopEntity,
 } from "@/features/routes/routesApi";
 import {
   isRouteMetaDirty,
@@ -16,6 +24,7 @@ import {
   routeMetaPatch,
   SaveCycle,
   validateDirectionSave,
+  type MetadataWriteRequest,
   type SaveCycleContext,
   type SaveCycleDeps,
   type SaveCycleStoreState,
@@ -218,6 +227,58 @@ function collectedWarnings(
   return current;
 }
 
+/** The axios interceptors read storage even in the node test environment. */
+function installLocalStorage(): void {
+  const store = new Map<string, string>();
+  const storage: Storage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => {
+      store.set(key, String(value));
+    },
+    removeItem: (key) => {
+      store.delete(key);
+    },
+    clear: () => store.clear(),
+    key: (index) => [...store.keys()][index] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+  globalThis.localStorage = storage;
+}
+
+function sentBody(data: unknown): unknown {
+  return typeof data === "string" ? JSON.parse(data) : data;
+}
+
+async function withMockedApi<T>(
+  body: unknown,
+  status: number,
+  run: (calls: AxiosRequestConfig[]) => Promise<T>,
+): Promise<T> {
+  installLocalStorage();
+  localStorage.setItem(AUTH_TOKEN_KEY, "test-token");
+  const originalAdapter = api.defaults.adapter;
+  const calls: AxiosRequestConfig[] = [];
+  api.defaults.adapter = async (config) => {
+    calls.push(config);
+    const response: AxiosResponse = {
+      data: body,
+      status,
+      statusText: String(status),
+      headers: {},
+      config: config as never,
+    };
+    return response;
+  };
+  try {
+    return await run(calls);
+  } finally {
+    api.defaults.adapter = originalAdapter;
+    localStorage.clear();
+  }
+}
+
 describe("saveCycle rules", () => {
   it("refuses a draft with fewer than two stops", () => {
     const result = validateDirectionSave({
@@ -289,6 +350,15 @@ describe("saveCycle rules", () => {
         "s1",
         "s2",
       ]);
+      expect(
+        directionCreatePlottedRequestSchema.safeParse(result.payload).success,
+      ).toBe(true);
+      expect(
+        directionReplacePlottedRequestSchema.safeParse({
+          ...result.payload,
+          base_version: 3,
+        }).success,
+      ).toBe(true);
     }
   });
 
@@ -582,6 +652,109 @@ describe("SaveCycle controller", () => {
     expect(second.applied.metadata).toMatchObject({
       kind: "written",
       version: 8,
+    });
+  });
+
+  it("maps a create response that fails the plotted contract to a generic save failure", async () => {
+    await withMockedApi({ success: true, data: {} }, 201, async (calls) => {
+      const live = storeState({ directionId: null });
+      const { cycle } = makeCycle({
+        live,
+        seed: false,
+        context: contextState({
+          routeQuery: {
+            isPending: false,
+            isError: false,
+            data: { ...detail, directions: [] },
+          },
+        }),
+        deps: {
+          persistDirection: (request) => saveDirection("r1", request.payload),
+        },
+      });
+      const outcome = await cycle.save();
+      expect(calls).toHaveLength(1);
+      expect(calls[0].method).toBe("post");
+      expect(calls[0].url).toBe("/api/admin/routes/r1/directions");
+      expect(sentBody(calls[0].data)).toMatchObject({
+        label: "To Two",
+        base_polyline: polyline,
+      });
+      expect(outcome).toMatchObject({
+        status: "refused",
+        reason: "save-failed",
+      });
+      expect(outcome.message).toBeTruthy();
+      expect(outcome.applied.direction).toBeUndefined();
+      expect(cycle.state().base).toBeNull();
+      expect(cycle.state().baseSeedKey).toBeNull();
+    });
+  });
+
+  it("maps a replace response that fails the plotted contract to a generic save failure", async () => {
+    await withMockedApi({ success: true, data: {} }, 200, async (calls) => {
+      const { cycle, deps } = makeCycle({
+        deps: {
+          persistDirection: vi.fn((request) =>
+            replaceDirection("d1", {
+              ...request.payload,
+              base_version: request.baseVersion,
+            }),
+          ),
+        },
+      });
+      const outcome = await cycle.save();
+      expect(deps.persistDirection).toHaveBeenCalledWith(
+        expect.objectContaining({ editingId: "d1", baseVersion: 3 }),
+      );
+      expect(calls).toHaveLength(1);
+      expect(calls[0].method).toBe("put");
+      expect(calls[0].url).toBe("/api/admin/directions/d1");
+      expect(sentBody(calls[0].data)).toMatchObject({
+        label: "To Two",
+        base_version: 3,
+      });
+      expect(outcome).toMatchObject({
+        status: "refused",
+        reason: "save-failed",
+      });
+      expect(outcome.message).toBeTruthy();
+      expect(outcome.applied.direction).toBeUndefined();
+      expect(cycle.state().base?.version).toBe(3);
+      expect(cycle.state().baseSeedKey).toBe("r1/d1");
+    });
+  });
+
+  it("maps a metadata response that fails the route contract to a generic save failure", async () => {
+    await withMockedApi({ success: true, data: {} }, 200, async (calls) => {
+      const editedMeta = { ...meta, name: "New" };
+      const { cycle } = makeCycle({
+        live: storeState({ routeMeta: editedMeta }),
+        deps: {
+          persistMetadata: (request: MetadataWriteRequest) =>
+            updateRoute("r1", {
+              ...request.patch,
+              base_version: request.baseVersion,
+            }),
+        },
+      });
+      const outcome = await cycle.save();
+      expect(calls).toHaveLength(1);
+      expect(calls[0].method).toBe("put");
+      expect(calls[0].url).toBe("/api/admin/routes/r1");
+      expect(sentBody(calls[0].data)).toEqual({
+        name: "New",
+        base_version: 5,
+      });
+      expect(outcome).toMatchObject({
+        status: "refused",
+        reason: "save-failed",
+      });
+      expect(outcome.message).toBeTruthy();
+      expect(outcome.applied.direction).toEqual(savedResult);
+      expect(outcome.applied.metadata).toBeUndefined();
+      expect(cycle.state().baseMetaVersion).toBe(5);
+      expect(cycle.state().metaVersion).toBeNull();
     });
   });
 });
