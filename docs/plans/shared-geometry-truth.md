@@ -5,6 +5,16 @@ date: 2027-01-01
 
 # Shared geometry truth implementation plan
 
+> **Post-delivery update (2027-01-01):** The first implementation described below was later
+> redesigned on the same branch in commit `ce2fac9` (`refactor(shared): share geometry rules, issue
+codes and validation policy`). The redesign replaced the ad-hoc rule result shapes with the
+> `GeometryIssue` API, changed stop coverage from nearest-vertex to point-to-path, made geometry
+> writes command-only with derived-return validation, added dataset-import geometry validation and
+> the explicit detour loop state. Current authority is `docs/adr/0036-shared-geometry-rules.md` and
+> `docs/audits/2027-01-01-shared-geometry-redesign-state-machine-audit.md` (SOUND, including its
+> post-audit Save Cycle verification addendum). The old function names and nearest-vertex wording
+> below are preserved as the historical first-delivery record; do not treat them as current API.
+
 ## Objective
 
 Make `@komyuter/shared` the single home for every distance primitive, metre
@@ -208,3 +218,7 @@ persisted state.
   roadmap refreshed.
 - 2027-01-01: T016 complete: shared, admin and server gates green, typecheck and
   formatting pass, branch pushed and PR #125 opened to `dev`.
+- 2027-01-01: Redesigned in `ce2fac9` (GeometryIssue rules, point-to-path coverage, command-only
+  geometry writes + derived validation, dataset-import validation, explicit detour loop state);
+  ADR-0036 records the policy; redesign Mode C audit SOUND in `ca770c6`; Save Cycle detour
+  verification gap covered in `de93941`.

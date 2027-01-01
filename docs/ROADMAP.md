@@ -363,9 +363,17 @@ is not checked in; these entries are the record.
    save-time and publish-time validation can disagree. Deepening: every distance, tolerance and
    path-validity rule lives once in shared geometry, consumed by server validation, server derive
    and admin save validation (ADR-0028 §8). Plan: `docs/plans/shared-geometry-truth.md`
-   (completed — canonical tolerances and path rules in `packages/shared/src/geometry/`, consumed by
-   server derive/validation and admin save/detour; loop-close unified at 150 m; the server now
-   enforces stop coverage on direction write).
+   (completed — canonical tolerances and path rules in `packages/shared/src/geometry/`; loop-close
+   unified at 150 m; server stop coverage on direction write). The geometry-truth redesign shipped
+   in `ce2fac9` and is recorded in `docs/adr/0036-shared-geometry-rules.md`: `GeometryIssue` rule
+   codes with one check order, point-to-path stop coverage, derived-return validation with
+   conditional 150 m rotation, command-only geometry writes (`PUT` requires stops; legacy
+   no-stop `POST` creation retained), dataset-import geometry validation, and explicit admin detour
+   loop state (`none | building | ready | error` with `ready` + shared detour geometry required to
+   save). Audits: `docs/audits/2027-01-01-shared-geometry-save-gate-state-machine-audit.md`
+   (historical first delivery) and
+   `docs/audits/2027-01-01-shared-geometry-redesign-state-machine-audit.md` (SOUND; its post-audit
+   addendum verifies the Save Cycle detour half end to end).
 3. **One wire contract in `@komyuter/shared`** (in-process). Route, Stop, Direction and Detour are
    described four times — shared types, shared schemas, server entities, admin `routesApi` — and the
    copies have drifted. Deepening: one schema per wire entity in shared, with server and admin

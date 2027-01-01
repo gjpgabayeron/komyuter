@@ -5,6 +5,14 @@ date: 2027-01-01
 
 # Shared geometry save gate state machine audit
 
+> **Historical record — superseded by redesign.** This audit covers the first implementation at
+> HEAD `6c00127`. The later redesign (`ce2fac9`, ADR-0036) changed the shared API to
+> `GeometryIssue` codes, switched stop coverage to point-to-path, made geometry writes command-only,
+> validated imported geometry and modelled detour loop building explicitly. The current audit is
+> `docs/audits/2027-01-01-shared-geometry-redesign-state-machine-audit.md` (SOUND, with its
+> post-audit Save Cycle verification addendum). The old API names and as-found findings below are
+> preserved verbatim as the historical record.
+
 > **Overall result (as-found): UNSOUND**
 > Findings: 0 critical · 2 high · 2 medium · 2 low · 0 info
 

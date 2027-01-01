@@ -66,7 +66,10 @@ within the tolerance.
    entry/exit/stop keys. A stale loop is never presented as ready; save
    requires a `ready` loop matching the current pair and applies the shared
    `checkDetourGeometry` rule. Placement uses the same shared anchor rule
-   (inclusive 30 m degenerate boundary).
+   (inclusive 30 m degenerate boundary). Restoring an undo/redo snapshot follows the same
+   contract: a restored `building` state resumes the rebuild, and the warning for an
+   `error` state is derived from the restored loop state, so undo/redo cannot leave a
+   stuck building state or a stale warning.
 8. **Render heuristics stay out of shared policy.** The 60 m highlight,
    20 m overlap heuristic, POI cluster radius, flat-earth display offsets and
    0.005° snapping tolerance remain clearly admin-side display helpers; they
