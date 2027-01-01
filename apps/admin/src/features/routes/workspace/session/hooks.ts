@@ -4,7 +4,7 @@ import {
 } from "@/lib/plottingHistory";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { useDetourStore } from "@/features/detours/detourStore";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import { useRestrictionEditor } from "@/features/routes/workspace/editing";
 import { redoEditing, undoEditing } from "./commands";
 import {
   activeEditor,
@@ -36,8 +36,9 @@ export function useEditingSession(): EditingSession {
   const detourSaving = useDetourStore((s) => s.saving);
   const detourHasPast = useDetourStore((s) => s.past.length > 0);
   const detourHasFuture = useDetourStore((s) => s.future.length > 0);
-  const restrictionEditing = useRestrictionStore((s) => s.editing);
-  const restrictionSaving = useRestrictionStore((s) => s.saving);
+  const restriction = useRestrictionEditor();
+  const restrictionEditing = restriction.editing;
+  const restrictionSaving = restriction.saving;
 
   const flags: Pick<
     SessionSnapshot,

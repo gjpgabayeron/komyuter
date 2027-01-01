@@ -1,5 +1,5 @@
 import { useDetourStore } from "@/features/detours/detourStore";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import { restrictionEditor } from "@/features/routes/workspace/editing";
 import { usePlottingStore } from "@/lib/plottingStore";
 
 /**
@@ -30,7 +30,7 @@ export interface SessionSnapshot {
 export function readSessionSnapshot(): SessionSnapshot {
   const plotting = usePlottingStore.getState();
   const detour = useDetourStore.getState();
-  const restriction = useRestrictionStore.getState();
+  const restriction = restrictionEditor();
   return {
     routeId: plotting.routeId,
     focusedRouteId: plotting.focusedRouteId,
@@ -48,6 +48,7 @@ export function readSessionSnapshot(): SessionSnapshot {
     restrictionDetourId: restriction.detourId,
     restrictionSaving: restriction.saving,
     restrictionDirty: restriction.editing && restriction.dirty,
+    // (view.dirty is the open transaction's dirtiness; see restrictionEditor)
   };
 }
 

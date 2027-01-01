@@ -5,13 +5,18 @@ import {
   useCreateRestrictionMutation,
   useUpdateRestrictionMutation,
 } from "@/features/routes/useRouteQueries";
-import { useRestrictionStore } from "./restrictionStore";
+import {
+  markRestrictionSaved,
+  restrictionEditor,
+  setRestrictionError,
+  setRestrictionSaving,
+} from "@/features/routes/workspace/editing";
 
 /**
  * The universal Save's restriction half. The dedicated rail edits a draft;
  * this validates the two-vertex range and persists it through the existing
- * restriction endpoints. A successful save keeps the editor open on the saved
- * row and clears the dirty flag.
+ * restriction endpoints. The editor state is read from the editing session
+ * and the saved row is applied back to it through `MarkRestrictionSaved`.
  */
 export type RestrictionSaveOutcome =
   | { ok: true; directionVersion: number; restrictionId?: string }
@@ -19,17 +24,6 @@ export type RestrictionSaveOutcome =
 
 export function useRestrictionSave() {
   const directionId = usePlottingStore((s) => s.directionId);
-  const editing = useRestrictionStore((s) => s.editing);
-  const dirty = useRestrictionStore((s) => s.dirty);
-  const selectedId = useRestrictionStore((s) => s.selectedId);
-  const detourId = useRestrictionStore((s) => s.detourId);
-  const fromIndex = useRestrictionStore((s) => s.fromIndex);
-  const toIndex = useRestrictionStore((s) => s.toIndex);
-  const kind = useRestrictionStore((s) => s.kind);
-  const note = useRestrictionStore((s) => s.note);
-  const isActive = useRestrictionStore((s) => s.isActive);
-  const setLastError = useRestrictionStore((s) => s.setLastError);
-  const setSaving = useRestrictionStore((s) => s.setSaving);
 
   const createMutation = useCreateRestrictionMutation(directionId ?? "");
   const updateMutation = useUpdateRestrictionMutation(directionId ?? "");
@@ -41,73 +35,67 @@ export function useRestrictionSave() {
     createMutation.isPending || updateMutation.isPending || writes > 0;
 
   useEffect(() => {
-    setSaving(saving);
-  }, [saving, setSaving]);
+    setRestrictionSaving(saving);
+  }, [saving]);
 
-  const runRestrictionSave = async (
+  async function runRestrictionSave(
     baseVersion: number,
-  ): Promise<RestrictionSaveOutcome> => {
-    if (!editing || !dirty) return { ok: true, directionVersion: baseVersion };
+  ): Promise<RestrictionSaveOutcome> {
+    const live = restrictionEditor();
+    if (!live.editing || !live.dirty) {
+      return { ok: true, directionVersion: baseVersion };
+    }
     if (directionId === null) {
-      setLastError("Open a direction before saving restrictions.");
+      setRestrictionError("Open a direction before saving restrictions.");
       return { ok: false };
     }
-    if (fromIndex === null || toIndex === null) {
-      setLastError("Pick both restriction points on the route.");
+    if (live.fromIndex === null || live.toIndex === null) {
+      setRestrictionError("Pick both restriction points on the route.");
       return { ok: false };
     }
-    if (fromIndex === toIndex) {
-      setLastError("Pick two different vertices for the restriction.");
+    if (live.fromIndex === live.toIndex) {
+      setRestrictionError("Pick two different vertices for the restriction.");
       return { ok: false };
     }
-
     const payload = {
       base_version: baseVersion,
-      from_coord_index: fromIndex,
-      to_coord_index: toIndex,
-      kind,
-      detour_id: detourId,
-      note: note.trim() === "" ? null : note.trim(),
-      // M11: the create path must carry the switch too, not only update.
-      is_active: isActive,
+      from_coord_index: live.fromIndex,
+      to_coord_index: live.toIndex,
+      kind: live.kind,
+      detour_id: live.detourId,
+      note: live.note.trim() === "" ? null : live.note.trim(),
+      is_active: live.isActive,
     };
-    // R5 / RA-18: a save that lands after the operator moved on must not
-    // overwrite the newer draft. Compare the whole draft identity, not just the
-    // selection: a create has no id, and starting a new range also has none.
     const savingDraft = {
-      editing,
-      selectedId,
-      fromIndex,
-      toIndex,
-      kind,
-      detourId,
-      note,
-      isActive,
+      selectedId: live.selectedId,
+      fromIndex: live.fromIndex,
+      toIndex: live.toIndex,
+      kind: live.kind,
+      detourId: live.detourId,
+      note: live.note,
+      isActive: live.isActive,
     };
     const stillSameDraft = () => {
-      const live = useRestrictionStore.getState();
+      const now = restrictionEditor();
       return (
-        live.editing === savingDraft.editing &&
-        live.selectedId === savingDraft.selectedId &&
-        live.fromIndex === savingDraft.fromIndex &&
-        live.toIndex === savingDraft.toIndex &&
-        live.kind === savingDraft.kind &&
-        live.detourId === savingDraft.detourId &&
-        live.note === savingDraft.note &&
-        live.isActive === savingDraft.isActive
+        now.selectedId === savingDraft.selectedId &&
+        now.fromIndex === savingDraft.fromIndex &&
+        now.toIndex === savingDraft.toIndex &&
+        now.kind === savingDraft.kind &&
+        now.detourId === savingDraft.detourId &&
+        now.note === savingDraft.note &&
+        now.isActive === savingDraft.isActive
       );
     };
-    setLastError(null);
+    setRestrictionError(null);
     try {
-      const saved = selectedId
+      const saved = live.selectedId
         ? await updateMutation.mutateAsync({
-            restrictionId: selectedId,
+            restrictionId: live.selectedId,
             patch: payload,
           })
         : await createMutation.mutateAsync(payload);
-      if (stillSameDraft()) {
-        useRestrictionStore.getState().markSaved(saved);
-      }
+      if (stillSameDraft()) markRestrictionSaved(saved);
       return {
         ok: true,
         directionVersion: saved.direction_version ?? baseVersion,
@@ -122,22 +110,22 @@ export function useRestrictionSave() {
         return { ok: false, conflictVersion: error.currentVersion };
       }
       if (stillSameDraft()) {
-        setLastError(
+        setRestrictionError(
           error instanceof Error ? error.message : "Restriction save failed.",
         );
       }
       return { ok: false };
     }
-  };
+  }
 
-  const saveRestriction = (
+  function saveRestriction(
     baseVersion: number,
-  ): Promise<RestrictionSaveOutcome> => {
+  ): Promise<RestrictionSaveOutcome> {
     setWrites((count) => count + 1);
-    return runRestrictionSave(baseVersion).finally(() =>
-      setWrites((count) => count - 1),
-    );
-  };
+    return runRestrictionSave(baseVersion).finally(() => {
+      setWrites((count) => count - 1);
+    });
+  }
 
   return { saveRestriction };
 }

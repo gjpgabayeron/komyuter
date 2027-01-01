@@ -5,7 +5,10 @@ import type { GeoLineString } from "@komyuter/shared";
 import type { DetourBaseSplit } from "@/features/detours/detourSplit";
 import { useDetourPreviewStore } from "@/features/detours/detourPreviewStore";
 import { useDetourStore } from "@/features/detours/detourStore";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import {
+  isRestrictionEditing,
+  useRestrictionEditor,
+} from "@/features/routes/workspace/editing";
 import {
   useDetoursQuery,
   useDirectionsQuery,
@@ -48,11 +51,12 @@ export const MapSceneHost = memo(function MapSceneHost({
   const detourTargeted = useDetourStore((s) => s.target !== null);
   const detourLoop = useDetourStore((s) => s.loop);
 
-  const selectedId = useRestrictionStore((s) => s.selectedId);
-  const fromIndex = useRestrictionStore((s) => s.fromIndex);
-  const toIndex = useRestrictionStore((s) => s.toIndex);
-  const restrictionKind = useRestrictionStore((s) => s.kind);
-  const restrictionDetourId = useRestrictionStore((s) => s.detourId);
+  const restrictionEditorState = useRestrictionEditor();
+  const selectedId = restrictionEditorState.selectedId;
+  const fromIndex = restrictionEditorState.fromIndex;
+  const toIndex = restrictionEditorState.toIndex;
+  const restrictionKind = restrictionEditorState.kind;
+  const restrictionDetourId = restrictionEditorState.detourId;
   const editDetourId = useDetourStore((s) => s.editDetourId);
   const scopeDetourId = detourOpen
     ? (editDetourId ?? restrictionDetourId)
@@ -127,7 +131,7 @@ export const MapSceneHost = memo(function MapSceneHost({
     if (!map) return;
     const onClick = (event: MapLayerMouseEvent) => {
       if (useDetourStore.getState().open) return;
-      if (useRestrictionStore.getState().editing) return;
+      if (isRestrictionEditing()) return;
       const detourId = event.features?.[0]?.properties?.detourId;
       const detour = (detours ?? []).find(
         (candidate) => candidate.detour_id === detourId,

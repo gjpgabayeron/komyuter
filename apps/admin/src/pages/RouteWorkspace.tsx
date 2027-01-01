@@ -17,7 +17,11 @@ import { ReadOnlyPlate } from "@/features/routes/ReadOnlyPlate";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
 import { useDetourStore } from "@/features/detours/detourStore";
 import { RestrictionLayer } from "@/features/restrictions/RestrictionLayer";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import {
+  requestEnterRestriction,
+  requestExitRestriction,
+  useRestrictionEditor,
+} from "@/features/routes/workspace/editing";
 import { useRestrictionDraftPersistence } from "@/features/restrictions/useRestrictionDraftPersistence";
 import { RestrictionList } from "@/features/restrictions/RestrictionList";
 import { RestrictionPanel } from "@/features/restrictions/RestrictionPanel";
@@ -114,7 +118,8 @@ function RouteWorkspaceInner() {
 
   const detourOpen = useDetourStore((s) => s.open);
   const editDetourId = useDetourStore((s) => s.editDetourId);
-  const restrictionEditing = useRestrictionStore((s) => s.editing);
+  const restrictionEditorState = useRestrictionEditor();
+  const restrictionEditing = restrictionEditorState.editing;
   const session = useEditingSession();
   const routeId = usePlottingStore((s) => s.routeId);
   const directionId = usePlottingStore((s) => s.directionId);
@@ -125,18 +130,24 @@ function RouteWorkspaceInner() {
   // returning to Main must re-scope the editor instead of leaving markers and
   // ranges attached to the previously focused alternative.
   useEffect(() => {
-    const store = useRestrictionStore.getState();
-    if (!store.editing) return;
+    if (!restrictionEditing) return;
     if (detourOpen) {
       if (editDetourId) {
-        if (store.detourId !== editDetourId) store.requestEnter(editDetourId);
+        if (restrictionEditorState.detourId !== editDetourId) {
+          requestEnterRestriction(editDetourId);
+        }
       } else {
-        store.requestExit();
+        requestExitRestriction();
       }
-    } else if (store.detourId !== null) {
-      store.requestEnter(null);
+    } else if (restrictionEditorState.detourId !== null) {
+      requestEnterRestriction(null);
     }
-  }, [detourOpen, editDetourId]);
+  }, [
+    detourOpen,
+    editDetourId,
+    restrictionEditing,
+    restrictionEditorState.detourId,
+  ]);
 
   // P3: restriction mode is a different editing session, so a place search
   // cannot outlive it. Left open, the session hid the search plate for the

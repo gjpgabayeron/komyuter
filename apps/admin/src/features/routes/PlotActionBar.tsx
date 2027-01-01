@@ -15,7 +15,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { usePlottingStore, type BaseMapStyle } from "@/lib/plottingStore";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import { useRestrictionEditor } from "@/features/routes/workspace/editing";
 import { useDetourStore } from "@/features/detours/detourStore";
 import {
   enterRestrictions,
@@ -280,7 +280,7 @@ function LayerToggles() {
 function ToolToggle({ disabled }: { disabled: boolean }) {
   const tool = usePlottingStore((s) => s.tool);
   const setTool = usePlottingStore((s) => s.setTool);
-  const restrictionEditing = useRestrictionStore((s) => s.editing);
+  const restrictionEditing = useRestrictionEditor().editing;
 
   const selectLabel = restrictionEditing
     ? "Select restriction"
@@ -317,9 +317,9 @@ function ToolToggle({ disabled }: { disabled: boolean }) {
 }
 
 function EditorModeToggle() {
-  const editing = useRestrictionStore((s) => s.editing);
+  const editing = useRestrictionEditor().editing;
   const saving = usePlottingStore((s) => s.saving);
-  const restrictionSaving = useRestrictionStore((s) => s.saving);
+  const restrictionSaving = useRestrictionEditor().saving;
   const detourOpen = useDetourStore((s) => s.open);
   const editDetourId = useDetourStore((s) => s.editDetourId);
   const modeLocked = saving || restrictionSaving;
@@ -399,7 +399,7 @@ function EditorModeToggle() {
  */
 export function PlotActionBar() {
   const saving = usePlottingStore((s) => s.saving);
-  const restrictionSaving = useRestrictionStore((s) => s.saving);
+  const restrictionSaving = useRestrictionEditor().saving;
   // Undo/redo readiness and target come from the editing session controller,
   // so the buttons agree with the mod+z / mod+shift+z shortcuts.
   const session = useEditingSession();

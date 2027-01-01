@@ -1,4 +1,4 @@
----
+﻿---
 status: active
 date: 2027-01-01
 ---
@@ -8,11 +8,11 @@ date: 2027-01-01
 ## Objective
 
 Give the admin one module that owns "which editor is live" across the plotting, detour,
-detour-preview and restriction stores — opening and closing transitions, map-click routing,
-Esc order, undo/redo routing, save gating and session reset — and give the map renderers one
+detour-preview and restriction stores â€” opening and closing transitions, map-click routing,
+Esc order, undo/redo routing, save gating and session reset â€” and give the map renderers one
 layer toolkit that owns source/layer creation, data application, stacking order and unmount
 cleanup. This follows `docs/ROADMAP.md` "Worth exploring" #5 and the 2027-01-01 audit
-(`docs/audits/2027-01-01-editing-session-state-machine-audit.md`, findings ES-1 … ES-8). The
+(`docs/audits/2027-01-01-editing-session-state-machine-audit.md`, findings ES-1 â€¦ ES-8). The
 behaviour the admin sees changes only where the audit found it wrong (toolbar undo while a
 detour is open, undo hotkeys in Restrictions mode, Esc in the restriction editor, branch
 switches leaving the restriction editor open). The work is split in two parts: the map and
@@ -34,32 +34,32 @@ polyline rendering foundation first (it is independent), then the session contro
 
 ## Approach summary
 
-**Part 1 — layer toolkit.** `mapLayers.ts` keeps `useDrawWhenReady` as the low-level
+**Part 1 â€” layer toolkit.** `mapLayers.ts` keeps `useDrawWhenReady` as the low-level
 ready/style-reload primitive and gains a declarative layer group on top of it:
 `useLayerGroup(map, group)` takes `{ sources, layers, deps, signature, apply, enabled }`,
 creates the GeoJSON sources and line layers it declares, applies data only when the signature
 changed, removes its own layers and sources on unmount, and re-asserts the canonical stacking
-order after every ensure. `MAP_LAYER_ORDER` is one exported bottom→top list (route lines, then
+order after every ensure. `MAP_LAYER_ORDER` is one exported bottomâ†’top list (route lines, then
 detour lines, then restriction bands), applied by `applyLayerOrder(map)` which moves only the
 layers that exist. `DetourLayer`'s `styledata` `moveLayer` hack and its hand-written cleanup
 effect disappear; `RouteLines` keeps its fade state machine but declares its layers through
 the group.
 
-**Part 2 — session controller.** `features/routes/workspace/session/` is a plain-TypeScript
+**Part 2 â€” session controller.** `features/routes/workspace/session/` is a plain-TypeScript
 module with a thin React hook:
 
 - `snapshot.ts`: `SessionSnapshot` (the live flags of the four stores) + `readSessionSnapshot()`
-  and the pure decisions — `activeEditor(s)` (`restriction | detour | plotting | none`),
-  `mapClickRoute(s)`, `escapeAction(ctx)` (ordered: child dialog → form field → restriction
-  editor → detour stop selection → detour close → search → close route → clear focus),
-  `undoTarget(s)` / `redoTarget(s)` (`restriction` → none per `docs/ADMIN.md` §5.4; `detour`;
+  and the pure decisions â€” `activeEditor(s)` (`restriction | detour | plotting | none`),
+  `mapClickRoute(s)`, `escapeAction(ctx)` (ordered: child dialog â†’ form field â†’ restriction
+  editor â†’ detour stop selection â†’ detour close â†’ search â†’ close route â†’ clear focus),
+  `undoTarget(s)` / `redoTarget(s)` (`restriction` â†’ none per `docs/ADMIN.md` Â§5.4; `detour`;
   `plotting`; blocked while any store saves), `isSessionDirty(s)`, `isSessionSaving(s)`.
-- `commands.ts`: the transitions that write stores — `openDetourNew`, `openDetourEdit`
+- `commands.ts`: the transitions that write stores â€” `openDetourNew`, `openDetourEdit`
   (leaves the restriction editor through `requestExit` first and clears the plotting
   selection), `closeDetour`, `enterRestrictions`, `exitRestrictions`, `startNewRestriction`,
   `requestSelectRestriction`, `undoEditing`, `redoEditing`, `runEscape`, `closeAllEditors`
   (route switch), `resetEditingSession` (sign-out).
-- `hooks.ts`: `useEditingSession()` — subscribes to the minimal primitives of the four stores
+- `hooks.ts`: `useEditingSession()` â€” subscribes to the minimal primitives of the four stores
   and returns `{ activeEditor, saving, dirty, canUndo, canRedo, undo, redo }`.
 - `index.ts`: public interface.
 
@@ -88,7 +88,7 @@ unmount; stacking order comes from `MAP_LAYER_ORDER`.
 
 ### Phase 2: Editing session controller
 
-Entry criteria: Phase 1 green; audit findings ES-1 … ES-6, ES-8 accepted.
+Entry criteria: Phase 1 green; audit findings ES-1 â€¦ ES-6, ES-8 accepted.
 
 Exit criteria: the controller module exists with pure + store-backed tests; no consumer
 re-derives "which editor is live" or routes undo/redo/Esc on its own; ES-1, ES-2, ES-3, ES-5
@@ -103,15 +103,15 @@ fixed and pinned by tests.
 - [x] T013 Migrate `RouteHeader.tsx` `BranchSwitcher` to the controller commands (leaves the restriction editor first)
 - [x] T014 Migrate `RouteWorkspaceProvider.tsx`: route switch via `closeAllEditors`, `showSave` via `isSessionDirty`
 - [x] T015 Migrate `clientState.ts` to `resetEditingSession`
-- [x] T016 Add `apps/admin/src/tests/editing-session.test.ts` (pure routing + store transitions, ES-1 … ES-5, ES-8)
-- [x] T017 Add the defect class to `docs/audits/classes.md`; update `docs/ADMIN.md` §5.4 if the Esc order text needs it
+- [x] T016 Add `apps/admin/src/tests/editing-session.test.ts` (pure routing + store transitions, ES-1 â€¦ ES-5, ES-8)
+- [x] T017 Add the defect class to `docs/audits/classes.md`; update `docs/ADMIN.md` Â§5.4 if the Esc order text needs it
 - [x] T018 Record progress and verification in this plan; re-audit the findings closed
 
 ## Dependencies and blockers
 
 - None external. `RouteOverviewLayer` deliberately stays on `useDrawWhenReady` with its own
   fade/teardown; it is not migrated in this plan.
-- `docs/ROADMAP.md` "Worth exploring" #5 is the originating item; `docs/ADMIN.md` §5.2/§5.4 is
+- `docs/ROADMAP.md` "Worth exploring" #5 is the originating item; `docs/ADMIN.md` Â§5.2/Â§5.4 is
   the documented behaviour the controller must match.
 
 ## Risks
@@ -144,17 +144,17 @@ and plan documents stay as the record). The branch is not merged to `dev` withou
 - 2027-01-01: branch `feat/editing-session-controller` created from `dev` at `2b580b9`; audit
   report `docs/audits/2027-01-01-editing-session-state-machine-audit.md` written; this plan
   written. Baseline admin suite: 95 files / 884 tests passed; admin `tsc --noEmit` exit 0.
-- 2027-01-01: Phase 1 code landed (T001–T005): `MAP_LAYER_ORDER`, `applyLayerOrder` and
+- 2027-01-01: Phase 1 code landed (T001â€“T005): `MAP_LAYER_ORDER`, `applyLayerOrder` and
   `useLayerGroup` in `lib/mapLayers.ts`; `RouteLines`, `DetourLayer` (moveLayer hack and
   bespoke cleanup removed) and `RestrictionLayer` migrated. Admin `tsc --noEmit` exit 0.
 - 2027-01-01: T006 added (`apps/admin/src/tests/mapLayers.test.ts`, 8 tests, fake MapLibre
   map). `useDrawWhenReady` gained a missing-layer check in `tick` so a disabled or externally
   removed layer group re-ensures on the next tick.
-- 2027-01-01: Phase 2 landed (T007–T018): `features/routes/workspace/session/`
+- 2027-01-01: Phase 2 landed (T007â€“T018): `features/routes/workspace/session/`
   (`snapshot.ts`, `commands.ts`, `hooks.ts`, `index.ts`); `restrictionStore.requestExit` takes
   an `after` callback and `detourStore.reset()` added; `RouteWorkspace`, `RouteMap`,
   `PlotActionBar`, `RouteHeader`, `RouteWorkspaceProvider` and `clientState` migrated;
-  `apps/admin/src/tests/editing-session.test.ts` (33 tests); `docs/ADMIN.md` §5.4 and
+  `apps/admin/src/tests/editing-session.test.ts` (33 tests); `docs/ADMIN.md` Â§5.4 and
   `docs/audits/classes.md` updated; audit report marked SOUND with the fixes recorded.
 - 2027-01-01 verification: `corepack pnpm --filter admin test` 97 files / 925 tests passed
   (exit 0); `corepack pnpm --filter admin exec tsc --noEmit` exit 0; eslint on changed files
@@ -162,7 +162,7 @@ and plan documents stay as the record). The branch is not merged to `dev` withou
 
 ---
 
-# From-scratch redesign (strangler) — appended 2027-01-01
+# From-scratch redesign (strangler) â€” appended 2027-01-01
 
 The two parts above are the **interim** delivery: they closed the audit findings and gave the
 map renderers one layer lifecycle, but the four stores still own editing state, two histories
@@ -185,16 +185,16 @@ store only at parity.
   (`document/`, `session/`, `scene/`), its tests, the migration of the restriction, detour and
   plotting editors onto it, the map render controller and layer stack, and the deletion of the
   old stores, session controller and layer components at the end of each phase.
-- Non-scope: wire contract changes, shared geometry rules, save order (detour → restriction →
-  direction → metadata), overview fade and the conflict comparison dialog, live
+- Non-scope: wire contract changes, shared geometry rules, save order (detour â†’ restriction â†’
+  direction â†’ metadata), overview fade and the conflict comparison dialog, live
   collaboration, an offline outbox, and symbol-layer stops (current dataset is 6 routes / 12
   directions / 194 stops; HTML markers stay).
 
 ## Approach summary
 
-Strangler: phases 0–1 change nothing visible (pure modules and a render controller running
-alongside the existing layer components behind a per-source flag); phases 2–4 move one editor
-at a time (restriction → detour → plotting) onto the session reducer with the old store alive
+Strangler: phases 0â€“1 change nothing visible (pure modules and a render controller running
+alongside the existing layer components behind a per-source flag); phases 2â€“4 move one editor
+at a time (restriction â†’ detour â†’ plotting) onto the session reducer with the old store alive
 until parity tests pass, then delete it; phase 5 removes the old controller and adds an
 import-boundary check. The patch (`diffDocuments`) is the save seam; a batch `PATCH` endpoint
 is allowed by backend policy but comes after phase 4 and is optional.
@@ -209,23 +209,23 @@ Exit criteria: `editing/document`, `editing/session` and `editing/scene` exist a
 with node tests; nothing in the UI imports them yet; the existing 97-file suite is unchanged
 and green.
 
-- [x] T101 Document model types — `editing/document/types.ts` (`Polyline`, `EntityId`,
+- [x] T101 Document model types â€” `editing/document/types.ts` (`Polyline`, `EntityId`,
       `StopLink`, `Detour`, `DetourStop`, `Restriction`, `RouteMeta`, `DirectionDocument`,
       `DocumentPatch`)
-- [x] T102 `polylineIndex(polyline)` — cumulative metres and bbox, memoized by object identity
-      — `editing/document/polylineIndex.ts`
-- [x] T103 `documentFingerprint(document)` — canonical, version-independent content hash —
+- [x] T102 `polylineIndex(polyline)` â€” cumulative metres and bbox, memoized by object identity
+      â€” `editing/document/polylineIndex.ts`
+- [x] T103 `documentFingerprint(document)` â€” canonical, version-independent content hash â€”
       `editing/document/fingerprint.ts`
-- [x] T104 `diffDocuments(base, working)` — creates/updates/deletes per entity kind plus
-      direction and meta changes — `editing/document/diff.ts`
+- [x] T104 `diffDocuments(base, working)` â€” creates/updates/deletes per entity kind plus
+      direction and meta changes â€” `editing/document/diff.ts`
 - [x] T105 `EditingSession` state types and `reduce(state, intent)` for the restrictions
       editor (open/close, begin/cancel/commit transaction, range/kind/note/active, undo/redo,
-      Escape, save result with epoch) — `editing/session/{types,reduce}.ts`
-- [x] T106 Effect shape, epoch stamping and stale-result check — `editing/session/effects.ts`
+      Escape, save result with epoch) â€” `editing/session/{types,reduce}.ts`
+- [x] T106 Effect shape, epoch stamping and stale-result check â€” `editing/session/effects.ts`
 - [x] T107 Layer stack declaration (`kind` committed/preview, source, priority) and
-      `Scene`/`SceneInput`/`buildScene` types — `editing/scene/{layerStack,scene}.ts`
-- [x] T108 Node tests for the document model — `apps/admin/src/tests/editing-document.test.ts`
-- [x] T109 Node tests for the reducer, effects and scene — `apps/admin/src/tests/editing-session-core.test.ts`
+      `Scene`/`SceneInput`/`buildScene` types â€” `editing/scene/{layerStack,scene}.ts`
+- [x] T108 Node tests for the document model â€” `apps/admin/src/tests/editing-document.test.ts`
+- [x] T109 Node tests for the reducer, effects and scene â€” `apps/admin/src/tests/editing-session-core.test.ts`
 - [x] T110 Verify admin suite and `tsc`; record progress here
 
 ### Phase 1: Rendering foundation
@@ -237,10 +237,10 @@ current stores; route lines, restriction bands and detour lines are drawn by the
 with parity on the fake map; the old layer components are deleted. The temporary scene adapter
 stays until Phase 4 replaces its inputs with the editing session (it bridges the old stores).
 
-- [x] T111 `MapRenderController` (scene diff, one rAF flush, style-epoch manager) —
+- [x] T111 `MapRenderController` (scene diff, one rAF flush, style-epoch manager) â€”
       `editing/scene/controller.ts`
 - [x] T112 Scene adapter from the current stores + parity tests against `mapLayers.test.ts`
-- [x] T113 Migrate route lines → restriction bands → detour lines; remove `RouteLines`,
+- [x] T113 Migrate route lines â†’ restriction bands â†’ detour lines; remove `RouteLines`,
       `DetourLayer` layer lifecycle, `RestrictionLayer` layer lifecycle and the old `useLayerGroup`
       path for them
 
@@ -252,8 +252,8 @@ Exit criteria: the restriction editor reads session selectors and dispatches int
 prompt is a UI over transaction rollback; `restrictionStore` is deleted; undo inside
 restrictions works.
 
-- [ ] T114 Restriction editor adapter (store ↔ session intents) and parity tests
-- [ ] T115 Migrate `RestrictionLayer` markers/click, `RestrictionPanel`, `RestrictionList`,
+- [x] T114 Restriction editor adapter (store â†” session intents) and parity tests
+- [x] T115 Migrate `RestrictionLayer` markers/click, `RestrictionPanel`, `RestrictionList`,
       `RouteWorkspace` mode toggle; delete `restrictionStore` and `useRestrictionDraftPersistence`
       as a separate store
 
@@ -265,7 +265,7 @@ Exit criteria: detour editing is a transaction on the same document and history;
 and snapping are effects with epoch ownership; draft persistence uses session serialization;
 `detourStore` and `detourPreviewStore` are deleted.
 
-- [ ] T116 Detour transaction intents (anchors, waypoints, label/instructions, swap, delete)
+- [x] T116 Detour transaction intents (anchors, waypoints, label/instructions, swap, delete)
       and loop/snap effects
 - [ ] T117 Migrate `DetourLayer`, `RouteMap` detour markers, `DetourGroup`, `RouteHeader`
       branch switcher, `useDetourSave`; delete the two detour stores
@@ -286,7 +286,7 @@ deleted; drafts persist `{ documentId, baseVersion, baseFingerprint, working, se
 
 ### Phase 5: Cleanup and guardrails
 
-Entry criteria: Phases 2–4 green.
+Entry criteria: Phases 2â€“4 green.
 
 Exit criteria: old stores, controller and layer components are gone; harness tests drive the
 reducer and the render controller; an import-boundary check forbids UI code from importing
@@ -337,7 +337,7 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
 ## Progress
 
 - 2027-01-01: ADR-0039 written; this section appended. Phase 0 started.
-- 2027-01-01: Phase 0 landed (T101–T110) — `apps/admin/src/features/routes/workspace/editing/`
+- 2027-01-01: Phase 0 landed (T101â€“T110) â€” `apps/admin/src/features/routes/workspace/editing/`
   with `document/` (types, `polylineIndex`, `documentFingerprint`, `diffDocuments`),
   `session/` (state types, `reduce` for the restriction editor, selectors, effects with
   epoch stamping) and `scene/` (`LAYER_STACK`, `buildScene` contract). Two node suites added:
@@ -345,7 +345,7 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
   suite: 99 files / 957 tests passed (exit 0); admin `tsc --noEmit` exit 0; eslint on the new
   files 0 errors; prettier clean. Nothing in the UI imports the new modules yet; the four
   stores, wire contract and save order are untouched.
-- 2027-01-01: Phase 1 landed (T111–T113) — `editing/scene/` gained `layerSpecs.ts` (the
+- 2027-01-01: Phase 1 landed (T111â€“T113) â€” `editing/scene/` gained `layerSpecs.ts` (the
   declared stack with its MapLibre specs), `controller.ts` (`MapRenderController`: declared
   sources/layers, style-epoch re-creation, reference-revision dirty check, one flush per
   frame, draft-line fade-in/crossfade-out outside the ensure cycle, dispose cleanup, injectable
@@ -358,3 +358,33 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
   its saved-detour branch never rendered; the adapter emits only the live draft loop exactly
   as before and Phase 3 owns the fix. Admin suite: 101 files / 975 tests passed (exit 0);
   `tsc --noEmit` exit 0; eslint 0 errors; prettier clean.
+
+- 2027-01-01: Phase 2 landed (T114-T115) - the restriction editor now runs on the editing
+  session: `editing/session` gained `lastError`, `pendingRange` and the
+  `PickRestrictionVertex` / `BeginRestrictionRerange` / `MoveRestrictionEndpoint` /
+  `SetRestrictionError` / `SyncRestriction` / `MarkRestrictionSaved` intents; new
+  `editing/sessionStore.ts` (zustand over `reduce`), `editing/restrictionEditor.ts`
+  (view selector + commands, discard prompt as UI over transaction rollback) and
+  `editing/document/fromWire.ts` (route detail to document). `restrictionStore.ts` and its
+  test deleted; `restrictionDraft.ts`, `useRestrictionDraftPersistence.ts`,
+  `useRestrictionSave.ts`, `RestrictionPanel`, `RestrictionList`, `RestrictionLayer`,
+  `RouteMap`, `MapSceneHost`, `PlotActionBar`, `RouteWorkspace`,
+  `RouteWorkspaceProvider`, the interim session controller and `clientState` migrated. New
+  `tests/restriction-editor.test.ts` (21 parity tests) and the restriction tests rewritten
+  onto the adapter. Admin suite: 101 files / 980 tests passed (exit 0); tsc exit 0; eslint 0
+  errors (1 pre-existing react-refresh warning); prettier clean.
+
+- 2027-01-01: Phase 3 T116 landed - detour editing on the editing session core: `session/types.ts`
+  gained `DetourAnchor`, `DetourLoopState`, `DetourDraft`, `DetourRefusal`,
+  `DetourStopPatch`, `PreviewState.detourDraft`, preview-carrying `HistoryEntry` and the
+  detour intents; `reduce.ts` gained the detour transaction handlers (begin new/existing, map
+  click anchors/waypoints, swap, anchor drag, stop add/move/remove, text fields, active,
+  loop-built with epoch + key match, commit, cancel, delete), preview-aware history and
+  `buildDetourLoop` effects; `selectors.ts` gained `detourDraftKey`, `previewKey` and
+  `emptyPreview`; new `editing/detourLoop.ts` (effect runner, injectable snapper, epoch
+  stamping) and `editing/detourEditor.ts` (view + commands). New `tests/detour-editor.test.ts`
+  (12 tests). Admin suite: 102 files / 992 tests passed (exit 0); tsc exit 0; eslint 0 errors;
+  prettier clean. T117 (UI migration and deletion of `detourStore` / `detourPreviewStore`)
+  not started.
+
+- 2027-01-01: Phase 3 T116 landed - detour editing is now a transaction on the editing session core: `editing/session` gained `DetourDraft` / `DetourAnchor` / `DetourLoopState` / `DetourRefusal` preview state, history entries carrying `preview` (so undo/redo works inside the detour editor and draft picking), `Transaction.startPreview`, and the detour intents (begin, map click, swap, anchor moves, stop add/update/move/remove/select, label and instructions, active, loop built with epoch + key check, commit, cancel, delete). New `editing/detourLoop.ts` runs the `buildDetourLoop` effect (snapPreview or straight-line fallback with `upstream_error`, epoch-stamped result) and `editing/detourEditor.ts` exposes the editor view and commands. New `tests/detour-editor.test.ts` (12 tests). Admin suite: 102 files / 992 tests passed (exit 0); tsc exit 0; eslint 0 errors; prettier clean. T117 (UI migration and deletion of `detourStore` / `detourPreviewStore`) remains.

@@ -17,7 +17,13 @@ import {
 } from "@/features/routes/map/constants";
 import { nearestVertexIndex } from "./restrictionHelpers";
 import { inheritedMainRestrictions } from "./inheritance";
-import { useRestrictionStore } from "./restrictionStore";
+import {
+  isRestrictionEditing,
+  moveRestrictionEndpoint,
+  requestSelectRestriction,
+  restrictionEditor,
+  useRestrictionEditor,
+} from "@/features/routes/workspace/editing";
 
 interface EndpointMarker {
   key: string;
@@ -52,13 +58,14 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
 
   const routeId = usePlottingStore((s) => s.routeId);
   const directionId = usePlottingStore((s) => s.directionId);
-  const selectedId = useRestrictionStore((s) => s.selectedId);
-  const fromIndex = useRestrictionStore((s) => s.fromIndex);
-  const toIndex = useRestrictionStore((s) => s.toIndex);
-  const kind = useRestrictionStore((s) => s.kind);
-  const mode = useRestrictionStore((s) => s.mode);
-  const editing = useRestrictionStore((s) => s.editing);
-  const detourId = useRestrictionStore((s) => s.detourId);
+  const editor = useRestrictionEditor();
+  const selectedId = editor.selectedId;
+  const fromIndex = editor.fromIndex;
+  const toIndex = editor.toIndex;
+  const kind = editor.kind;
+  const mode = editor.mode;
+  const editing = editor.editing;
+  const detourId = editor.detourId;
   const detourOpen = useDetourStore((s) => s.open);
   const editDetourId = useDetourStore((s) => s.editDetourId);
   const scopeDetourId = detourOpen ? (editDetourId ?? detourId) : null;
@@ -96,14 +103,13 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
   useEffect(() => {
     if (!map) return;
     const onClick = (event: MapLayerMouseEvent) => {
-      if (!useRestrictionStore.getState().editing) return;
+      if (!isRestrictionEditing()) return;
       if (usePlottingStore.getState().tool !== "select") return;
       const restrictionId = event.features?.[0]?.properties?.restrictionId;
       const restriction = scopedRestrictions.find(
         (candidate) => candidate.restriction_id === restrictionId,
       );
-      if (restriction)
-        useRestrictionStore.getState().requestSelect(restriction);
+      if (restriction) requestSelectRestriction(restriction);
     };
     map.on("click", RESTRICTION_LAYER_IDS, onClick);
     return () => {
@@ -192,14 +198,16 @@ export const RestrictionLayer = memo(function RestrictionLayer() {
     if (!marker.editable) return;
     const index = nearestVertexIndex([lngLat.lng, lngLat.lat], marker.line);
     if (index === null) return;
-    const state = useRestrictionStore.getState();
-    if (marker.restrictionId && state.selectedId !== marker.restrictionId) {
+    if (
+      marker.restrictionId &&
+      restrictionEditor().selectedId !== marker.restrictionId
+    ) {
       const restriction = scopedRestrictions.find(
         (candidate) => candidate.restriction_id === marker.restrictionId,
       );
-      if (restriction) state.requestSelect(restriction);
+      if (restriction) requestSelectRestriction(restriction);
     }
-    useRestrictionStore.getState().moveEndpoint(marker.role, index);
+    moveRestrictionEndpoint(marker.role === "start" ? "from" : "to", index);
   };
 
   return (

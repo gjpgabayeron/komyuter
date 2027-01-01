@@ -38,7 +38,11 @@ import {
   previewOwnedBy,
   useDetourPreviewStore,
 } from "@/features/detours/detourPreviewStore";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import {
+  pickRestrictionVertex,
+  restrictionEditor,
+  useRestrictionEditor,
+} from "@/features/routes/workspace/editing";
 import {
   activeEditor,
   mapClickRoute,
@@ -123,7 +127,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
   // Detour stops are first-class stops while the detour editor is open: the
   // same marker plates as base stops, draggable, clickable → property panel.
   const detourOpen = useDetourStore((s) => s.open);
-  const restrictionEditing = useRestrictionStore((s) => s.editing);
+  const restrictionEditing = useRestrictionEditor().editing;
   const detourStops = useDetourStore((s) => s.detourStops);
   const selectedDetourStopId = useDetourStore((s) => s.selectedDetourStopId);
   const detourEntry = useDetourStore((s) => s.entry);
@@ -164,7 +168,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
     switch (route.kind) {
       case "pickRestrictionVertex": {
         if (!openDirection) return;
-        const restriction = useRestrictionStore.getState();
+        const restriction = restrictionEditor();
         const detourState = useDetourStore.getState();
         const liveLoop =
           detourState.open &&
@@ -184,7 +188,7 @@ export function RouteMap({ className, children, padding }: RouteMapProps) {
           [event.lngLat.lng, event.lngLat.lat],
           rangeLine,
         );
-        if (index !== null) useRestrictionStore.getState().pick(index);
+        if (index !== null) pickRestrictionVertex(index);
         return;
       }
       case "detourClick":

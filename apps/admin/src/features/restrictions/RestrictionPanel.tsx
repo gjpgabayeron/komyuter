@@ -21,7 +21,14 @@ import {
   useRestrictionsQuery,
 } from "@/features/routes/useRouteQueries";
 import { RESTRICTION_KIND_LABELS } from "./restrictionHelpers";
-import { useRestrictionStore } from "./restrictionStore";
+import {
+  cancelDiscard,
+  confirmDiscard,
+  setRestrictionActive,
+  setRestrictionKind,
+  setRestrictionNote,
+  useRestrictionEditor,
+} from "@/features/routes/workspace/editing";
 
 const KINDS: RestrictionKind[] = ["no_loading", "no_unloading", "both"];
 
@@ -34,26 +41,25 @@ export function RestrictionPanel() {
   const draftDirty = usePlottingStore((s) => s.draftDirty);
   const { data: allRestrictions = [] } = useRestrictionsQuery(directionId);
   const detoursQuery = useDetoursQuery(directionId);
-  const detourId = useRestrictionStore((s) => s.detourId);
+  const editor = useRestrictionEditor();
+  const detourId = editor.detourId;
   const restrictions = allRestrictions.filter(
     (restriction) => restriction.detour_id === detourId,
   );
 
-  const mode = useRestrictionStore((s) => s.mode);
-  const selectedId = useRestrictionStore((s) => s.selectedId);
-  const fromIndex = useRestrictionStore((s) => s.fromIndex);
-  const toIndex = useRestrictionStore((s) => s.toIndex);
-  const kind = useRestrictionStore((s) => s.kind);
-  const note = useRestrictionStore((s) => s.note);
-  const isActive = useRestrictionStore((s) => s.isActive);
-  const saving = useRestrictionStore((s) => s.saving);
-  const lastError = useRestrictionStore((s) => s.lastError);
-  const setKind = useRestrictionStore((s) => s.setKind);
-  const setNote = useRestrictionStore((s) => s.setNote);
-  const setActive = useRestrictionStore((s) => s.setActive);
-  const discardPrompt = useRestrictionStore((s) => s.discardPrompt);
-  const confirmDiscard = useRestrictionStore((s) => s.confirmDiscard);
-  const cancelDiscard = useRestrictionStore((s) => s.cancelDiscard);
+  const mode = editor.mode;
+  const selectedId = editor.selectedId;
+  const fromIndex = editor.fromIndex;
+  const toIndex = editor.toIndex;
+  const kind = editor.kind;
+  const note = editor.note;
+  const isActive = editor.isActive;
+  const saving = editor.saving;
+  const lastError = editor.lastError;
+  const setKind = setRestrictionKind;
+  const setNote = setRestrictionNote;
+  const setActive = setRestrictionActive;
+  const discardPrompt = editor.discardPrompt;
 
   const detour =
     detoursQuery.data?.find((item) => item.detour_id === detourId) ?? null;

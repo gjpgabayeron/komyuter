@@ -1,17 +1,19 @@
-import { documentFingerprint } from "../document/fingerprint";
+﻿import { documentFingerprint } from "../document/fingerprint";
 import {
   sameEntityId,
   type DirectionDocument,
   type Restriction,
 } from "../document/types";
 import type {
+  DetourDraft,
   EditingSession,
   Focus,
+  PreviewState,
   RestrictionDraft,
   SessionState,
 } from "./types";
 
-/** Derived questions about a session — never stored as flags. */
+/** Derived questions about a session â€” never stored as flags. */
 
 export function openSession(state: SessionState): EditingSession | null {
   return state.status === "open" ? state.session : null;
@@ -39,14 +41,73 @@ export function restrictionDraftKey(draft: RestrictionDraft | null): string {
   ]);
 }
 
-/** True when the open transaction changed the document or its draft. */
+/** Canonical key of a preview detour draft (fixed field order). */
+export function detourDraftKey(draft: DetourDraft | null): string {
+  if (!draft) return "null";
+  return JSON.stringify([
+    draft.id.kind,
+    draft.id.value,
+    draft.editId ? [draft.editId.kind, draft.editId.value] : null,
+    draft.mode,
+    draft.entry ? [draft.entry.index, draft.entry.fraction] : null,
+    draft.exit ? [draft.exit.index, draft.exit.fraction] : null,
+    draft.stops.map((stop) => [
+      stop.id.kind,
+      stop.id.value,
+      stop.name,
+      stop.type,
+      stop.location,
+      stop.isGuaranteedService,
+      stop.landmarkHint,
+      stop.notes,
+    ]),
+    draft.loopState.status,
+    draft.loopState.status === "none"
+      ? null
+      : [
+          draft.loopState.entryKey,
+          draft.loopState.exitKey,
+          draft.loopState.stopsKey,
+        ],
+    draft.label,
+    draft.commuterInstruction,
+    draft.driverInstruction,
+    draft.isActive,
+    draft.additionalDistanceMeters,
+    draft.refusal ? [draft.refusal.kind] : null,
+    draft.composeError,
+    draft.selectedStopId
+      ? [draft.selectedStopId.kind, draft.selectedStopId.value]
+      : null,
+  ]);
+}
+
+/** Canonical key of the whole preview (drafts + pending range). */
+export function previewKey(preview: PreviewState): string {
+  return JSON.stringify([
+    restrictionDraftKey(preview.restrictionDraft),
+    preview.pendingRange
+      ? [preview.pendingRange.fromIndex, preview.pendingRange.toIndex]
+      : null,
+    detourDraftKey(preview.detourDraft),
+  ]);
+}
+
+export function emptyPreview(): PreviewState {
+  return { restrictionDraft: null, pendingRange: null, detourDraft: null };
+}
+
+/** True when the open transaction changed the document or its preview. */
 export function isTransactionDirty(session: EditingSession): boolean {
   const transaction = session.transaction;
   if (!transaction) return false;
+  const start = transaction.startPreview;
   return (
     session.historyIndex !== transaction.startIndex ||
     restrictionDraftKey(session.preview.restrictionDraft) !==
-      restrictionDraftKey(transaction.startDraft)
+      restrictionDraftKey(start.restrictionDraft) ||
+    JSON.stringify(session.preview.pendingRange) !==
+      JSON.stringify(start.pendingRange)
   );
 }
 

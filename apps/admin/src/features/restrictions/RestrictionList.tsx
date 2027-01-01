@@ -14,7 +14,11 @@ import {
   restrictionRangeLabel,
 } from "./restrictionHelpers";
 import { inheritedMainRestrictions } from "./inheritance";
-import { useRestrictionStore } from "./restrictionStore";
+import {
+  requestSelectRestriction,
+  requestStartNewRestriction,
+  useRestrictionEditor,
+} from "@/features/routes/workspace/editing";
 
 /**
  * Left rail while restriction mode is active. The stop list is deliberately
@@ -28,10 +32,11 @@ export function RestrictionList() {
   const { data: directions } = useDirectionsQuery(routeId);
   const restrictionsQuery = useRestrictionsQuery(directionId);
   const detoursQuery = useDetoursQuery(directionId);
-  const selectedId = useRestrictionStore((s) => s.selectedId);
-  const detourId = useRestrictionStore((s) => s.detourId);
-  const select = useRestrictionStore((s) => s.requestSelect);
-  const startNew = useRestrictionStore((s) => s.requestStartNew);
+  const editor = useRestrictionEditor();
+  const selectedId = editor.selectedId;
+  const detourId = editor.detourId;
+  const select = requestSelectRestriction;
+  const startNew = requestStartNewRestriction;
   const setTool = usePlottingStore((s) => s.setTool);
 
   const direction =

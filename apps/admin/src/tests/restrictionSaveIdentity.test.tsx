@@ -1,9 +1,20 @@
 // @vitest-environment jsdom
+import { createElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
-import { createElement } from "react";
+import { usePlottingStore } from "@/lib/plottingStore";
+import { useRestrictionSave } from "@/features/restrictions/useRestrictionSave";
+import {
+  enterRestrictions,
+  pickRestrictionVertex,
+  resetRestrictionEditor,
+  resetSessionStore,
+  restrictionEditor,
+  seedSessionDocument,
+  startNewRestriction,
+  type DirectionDocument,
+} from "@/features/routes/workspace/editing";
 
 const mocks = vi.hoisted(() => {
   let resolveCreate: ((value: unknown) => void) | null = null;
@@ -30,95 +41,94 @@ vi.mock("@/features/routes/useRouteQueries", () => ({
   }),
 }));
 
-import { usePlottingStore } from "@/lib/plottingStore";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
-import { useRestrictionSave } from "@/features/restrictions/useRestrictionSave";
+function makeDocument(id: string): DirectionDocument {
+  return {
+    id,
+    version: 1,
+    routeId: "route-1",
+    label: "Base",
+    meta: {
+      name: "CPU–Tagbak",
+      shortName: "CPU-Tagbak",
+      color: "#1B6DB2",
+      isActive: true,
+      fareConfigId: null,
+    },
+    polyline: {
+      coordinates: [
+        [122.5, 10.7],
+        [122.51, 10.71],
+        [122.52, 10.7],
+      ],
+    },
+    stops: [],
+    detours: [],
+    restrictions: [],
+  };
+}
 
-const wrapper = ({ children }: { children: ReactNode }) =>
+const CREATED = {
+  restriction_id: "r-created",
+  direction_id: "dir-1",
+  detour_id: null,
+  from_coord_index: 0,
+  to_coord_index: 1,
+  kind: "no_loading",
+  note: null,
+  is_active: true,
+  direction_version: 4,
+};
+
+const wrapper = ({ children }: { children: React.ReactNode }) =>
   createElement(QueryClientProvider, { client: new QueryClient() }, children);
 
 beforeEach(() => {
   usePlottingStore.setState({ directionId: "dir-1", routeId: "route-1" });
-  useRestrictionStore.getState().reset();
-  useRestrictionStore.getState().enter();
-  useRestrictionStore.getState().startNew();
-  const state = useRestrictionStore.getState();
-  state.pick(0);
-  state.pick(1);
+  resetSessionStore();
+  resetRestrictionEditor(true);
+  seedSessionDocument(makeDocument("dir-1"));
+  enterRestrictions();
+  startNewRestriction();
+  pickRestrictionVertex(0);
+  pickRestrictionVertex(1);
   mocks.create.mockClear();
   mocks.update.mockClear();
 });
 
 afterEach(() => {
-  useRestrictionStore.getState().reset();
+  resetRestrictionEditor(true);
+  resetSessionStore();
 });
 
-describe("Restriction save identity (RA-18)", () => {
-  it("does not apply a late create onto a newer draft", async () => {
+describe("Restriction save identity", () => {
+  it("does not apply a late create onto a newer draft (RA-18)", async () => {
     const { result } = renderHook(() => useRestrictionSave(), { wrapper });
-
     const saving = result.current.saveRestriction(3);
     await vi.waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
-
-    // The operator starts another range while the create is in flight.
-    useRestrictionStore.getState().startNew();
-
-    mocks.resolveCreate({
-      restriction_id: "r-created",
-      direction_id: "dir-1",
-      from_coord_index: 0,
-      to_coord_index: 1,
-      kind: "no_loading",
-      note: null,
-      is_active: true,
-      direction_version: 4,
-    });
+    startNewRestriction();
+    mocks.resolveCreate(CREATED);
     await expect(saving).resolves.toEqual({
       ok: true,
       directionVersion: 4,
       restrictionId: "r-created",
     });
-
-    const after = useRestrictionStore.getState();
+    const after = restrictionEditor();
     expect(after.selectedId).toBeNull();
     expect(after.fromIndex).toBeNull();
     expect(after.editing).toBe(true);
   });
-});
 
-describe("the save gate across a direction switch (L-15, L-16)", () => {
-  it("keeps the editors closed until the write it started settles", async () => {
+  it("keeps the editors closed until the write it started settles (L-15, L-16)", async () => {
     const { result } = renderHook(() => useRestrictionSave(), { wrapper });
-
     void result.current.saveRestriction(3);
-    await vi.waitFor(() =>
-      expect(useRestrictionStore.getState().saving).toBe(true),
-    );
-
-    // The operator switches Direction while the write is still in flight: the
-    // persistence hook exits the editor and the mutation observers for the new
-    // Direction are not pending.
+    await vi.waitFor(() => expect(restrictionEditor().saving).toBe(true));
     act(() => {
-      useRestrictionStore.getState().exit();
+      resetRestrictionEditor();
       usePlottingStore.setState({ directionId: "dir-2" });
     });
-
-    expect(useRestrictionStore.getState().editing).toBe(false);
-    expect(useRestrictionStore.getState().saving).toBe(true);
-
-    mocks.resolveCreate({
-      restriction_id: "r-created",
-      direction_id: "dir-1",
-      from_coord_index: 0,
-      to_coord_index: 1,
-      kind: "no_loading",
-      note: null,
-      is_active: true,
-      direction_version: 4,
-    });
-
-    await vi.waitFor(() =>
-      expect(useRestrictionStore.getState().saving).toBe(false),
-    );
+    expect(restrictionEditor().editing).toBe(false);
+    expect(restrictionEditor().saving).toBe(true);
+    mocks.resolveCreate(CREATED);
+    await vi.waitFor(() => expect(restrictionEditor().saving).toBe(false));
   });
 });

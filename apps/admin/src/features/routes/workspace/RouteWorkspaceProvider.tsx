@@ -34,7 +34,7 @@ import { useCapabilities } from "@/features/auth/useCapabilities";
 import { useDetourStore } from "@/features/detours/detourStore";
 import { closeAllEditors, isSessionDirty } from "./session";
 import { useDetourSave } from "@/features/detours/useDetourSave";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import { useRestrictionEditor } from "@/features/routes/workspace/editing";
 import { useRestrictionSave } from "@/features/restrictions/useRestrictionSave";
 import type { DraftBase, DraftPayload, DraftSummary } from "@/lib/draft";
 import type { DraftStop } from "@/lib/plottingStore";
@@ -186,7 +186,9 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   const snap = usePlottingStore((s) => s.snap);
   const draftDirty = usePlottingStore((s) => s.draftDirty);
   const detourTouched = useDetourStore((s) => s.open && s.touched);
-  const restrictionDirty = useRestrictionStore((s) => s.editing && s.dirty);
+  const restrictionEditorState = useRestrictionEditor();
+  const restrictionDirty =
+    restrictionEditorState.editing && restrictionEditorState.dirty;
   const { saveDetour } = useDetourSave();
   const { saveRestriction } = useRestrictionSave();
   const routeMeta = usePlottingStore((s) => s.routeMeta);

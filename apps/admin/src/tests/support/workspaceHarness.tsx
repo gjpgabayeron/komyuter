@@ -12,7 +12,10 @@ import {
 } from "react-router-dom";
 import { vi } from "vitest";
 import { useDetourStore } from "@/features/detours/detourStore";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import {
+  resetRestrictionEditor,
+  resetSessionStore,
+} from "@/features/routes/workspace/editing";
 import { usePlottingStore } from "@/lib/plottingStore";
 import {
   RouteWorkspaceProvider,
@@ -178,7 +181,8 @@ export function resetWorkspaceHarness(): void {
   usePlottingStore.getState().reset();
   usePlottingStore.setState({ conflictPreview: null });
   useDetourStore.setState({ open: false });
-  useRestrictionStore.getState().reset();
+  resetRestrictionEditor();
+  resetSessionStore();
   mocks.routeQuery.data = null;
   mocks.routeQuery.isPending = false;
   mocks.routeQuery.isError = false;

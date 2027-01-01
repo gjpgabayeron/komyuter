@@ -4,7 +4,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistoryEntry } from "@/lib/plottingHistory";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { useDetourStore } from "@/features/detours/detourStore";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import {
+  confirmDiscard,
+  pickRestrictionVertex,
+  resetRestrictionEditor,
+  resetSessionStore,
+  restrictionEditor,
+  seedSessionDocument,
+  startNewRestriction,
+  useRestrictionUiStore,
+  type DirectionDocument,
+} from "@/features/routes/workspace/editing";
 import {
   activeEditor,
   closeAllEditors,
@@ -247,6 +257,45 @@ describe("session flags", () => {
   });
 });
 
+function seedDocument(
+  restrictions: DirectionDocument["restrictions"] = [],
+): void {
+  seedSessionDocument({
+    id: "dir-1",
+    version: 1,
+    routeId: "route-1",
+    label: "Outbound",
+    meta: {
+      name: "CPU–Tagbak",
+      shortName: "CPU-Tagbak",
+      color: "#1B6DB2",
+      isActive: true,
+      fareConfigId: null,
+    },
+    polyline: {
+      coordinates: [
+        [120.98, 14.6],
+        [120.99, 14.61],
+        [121.0, 14.62],
+      ],
+    },
+    stops: [],
+    detours: [],
+    restrictions,
+  });
+}
+
+/** Opens Restrictions mode with a dirty new range in the editing session. */
+function dirtyNewRange(): void {
+  resetRestrictionEditor(true);
+  resetSessionStore();
+  seedDocument();
+  enterRestrictions();
+  startNewRestriction();
+  pickRestrictionVertex(0);
+  pickRestrictionVertex(1);
+}
+
 describe("undo/redo routing across the stores (ES-1, ES-2)", () => {
   it("undoes the detour, not the hidden route draft, while the detour is open", () => {
     const plottingUndo = vi.fn();
@@ -271,7 +320,7 @@ describe("undo/redo routing across the stores (ES-1, ES-2)", () => {
       history: { past: [plottingEntry], future: [] },
       undo: plottingUndo,
     });
-    useRestrictionStore.setState({ editing: true });
+    useRestrictionUiStore.setState({ active: true });
 
     undoEditing();
 
@@ -343,7 +392,7 @@ describe("toolbar undo readiness follows the live editor (ES-1)", () => {
       routeId: "route-1",
       history: { past: [plottingEntry], future: [] },
     });
-    useRestrictionStore.setState({ editing: true });
+    useRestrictionUiStore.setState({ active: true });
     const { result } = renderHook(() => useEditingSession());
     expect(result.current.canUndo).toBe(false);
     expect(result.current.canRedo).toBe(false);
@@ -361,23 +410,23 @@ describe("toolbar undo readiness follows the live editor (ES-1)", () => {
 describe("Esc in the restriction editor (ES-3)", () => {
   it("leaves a clean restriction editor instead of closing the route", () => {
     usePlottingStore.setState({ routeId: "route-1" });
-    useRestrictionStore.setState({ editing: true, dirty: false });
+    useRestrictionUiStore.setState({ active: true });
 
     const kind = runEscape(noEscapeContext);
 
     expect(kind).toBe("exitRestriction");
-    expect(useRestrictionStore.getState().editing).toBe(false);
+    expect(restrictionEditor().editing).toBe(false);
   });
 
   it("raises the restriction discard prompt for a dirty range", () => {
     usePlottingStore.setState({ routeId: "route-1" });
-    useRestrictionStore.setState({ editing: true, dirty: true });
+    dirtyNewRange();
 
     const kind = runEscape(noEscapeContext);
 
     expect(kind).toBe("exitRestriction");
-    expect(useRestrictionStore.getState().editing).toBe(true);
-    expect(useRestrictionStore.getState().discardPrompt).toBe("exit");
+    expect(restrictionEditor().editing).toBe(true);
+    expect(restrictionEditor().discardPrompt).toBe("exit");
   });
 });
 
@@ -400,42 +449,42 @@ describe("branch transitions guard the restriction editor (ES-5)", () => {
 
   it("asks before discarding a dirty restriction range, then opens the detour", () => {
     usePlottingStore.setState({ routeId: "route-1" });
-    useRestrictionStore.setState({ editing: true, dirty: true });
+    dirtyNewRange();
     const { openEdit } = spyDetourOpen();
 
     openDetourEdit({} as never, {} as never);
 
     expect(openEdit).not.toHaveBeenCalled();
-    expect(useRestrictionStore.getState().discardPrompt).toBe("exit");
+    expect(restrictionEditor().discardPrompt).toBe("exit");
 
     act(() => {
-      useRestrictionStore.getState().confirmDiscard();
+      confirmDiscard();
     });
 
-    expect(useRestrictionStore.getState().editing).toBe(false);
+    expect(restrictionEditor().editing).toBe(false);
     expect(openEdit).toHaveBeenCalledTimes(1);
   });
 
   it("leaves a clean restriction editor and starts a new alternative", () => {
     usePlottingStore.setState({ routeId: "route-1" });
-    useRestrictionStore.setState({ editing: true, dirty: false });
+    useRestrictionUiStore.setState({ active: true });
     const { openNew } = spyDetourOpen();
 
     openDetourNew({} as never);
 
-    expect(useRestrictionStore.getState().editing).toBe(false);
+    expect(restrictionEditor().editing).toBe(false);
     expect(openNew).toHaveBeenCalledTimes(1);
   });
 
   it("refuses the transition while a restriction save is in flight", () => {
     usePlottingStore.setState({ routeId: "route-1" });
-    useRestrictionStore.setState({ editing: true, saving: true });
+    useRestrictionUiStore.setState({ active: true, saving: true });
     const { openEdit } = spyDetourOpen();
 
     openDetourEdit({} as never, {} as never);
 
     expect(openEdit).not.toHaveBeenCalled();
-    expect(useRestrictionStore.getState().editing).toBe(true);
+    expect(restrictionEditor().editing).toBe(true);
   });
 });
 
@@ -443,25 +492,25 @@ describe("mode transitions and reset", () => {
   it("enters restrictions on the focused detour, otherwise on Main", () => {
     useDetourStore.setState({ open: true, editDetourId: "detour-1" });
     enterRestrictions();
-    expect(useRestrictionStore.getState().detourId).toBe("detour-1");
+    expect(restrictionEditor().detourId).toBe("detour-1");
     expect(usePlottingStore.getState().tool).toBe("select");
 
     exitRestrictions();
-    expect(useRestrictionStore.getState().editing).toBe(false);
+    expect(restrictionEditor().editing).toBe(false);
 
     useDetourStore.setState({ open: false, editDetourId: null });
     enterRestrictions();
-    expect(useRestrictionStore.getState().detourId).toBeNull();
+    expect(restrictionEditor().detourId).toBeNull();
   });
 
   it("closes every editor on a route switch", () => {
     useDetourStore.setState({ open: true });
-    useRestrictionStore.setState({ editing: true });
+    useRestrictionUiStore.setState({ active: true });
 
     closeAllEditors();
 
     expect(useDetourStore.getState().open).toBe(false);
-    expect(useRestrictionStore.getState().editing).toBe(false);
+    expect(restrictionEditor().editing).toBe(false);
   });
 
   it("clears the detour view preferences on a sign-out reset", () => {

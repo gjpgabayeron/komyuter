@@ -1,12 +1,24 @@
-import { useRestrictionStore } from "./restrictionStore";
+import type { RestrictionKind } from "@komyuter/shared";
+import {
+  dispatchSession,
+  localId,
+  restrictionEditor,
+  sameEntityId,
+  serverId,
+  sessionState,
+  useRestrictionUiStore,
+} from "@/features/routes/workspace/editing";
 
-/** M25/R2/R5: a dirty restriction range is not a route Draft; Back/unmount
- *  would drop it silently. Session storage keeps it for this tab and route. */
+/**
+ * Keeps a typed restriction range attached to its Route/Direction.
+ *
+ * The storage format is unchanged from the pre-session editor (one
+ * sessionStorage slot per route + direction), but the state it reads and
+ * writes is the editing session's restriction editor, not a separate store.
+ */
 export interface SavedRestrictionDraft {
   routeId: string;
   directionId: string;
-  /** R5: the saved row this range edits. Without it a restored re-range takes
-   *  the create path and duplicates the restriction. */
   selectedId: string | null;
   fromIndex: number | null;
   toIndex: number | null;
@@ -17,14 +29,10 @@ export interface SavedRestrictionDraft {
   isActive: boolean;
 }
 
-export const restrictionDraftKey = (routeId: string, directionId: string) =>
-  `komyuter.restriction-draft.${routeId}.${directionId}`;
+export function restrictionDraftKey(routeId: string, directionId: string) {
+  return `komyuter.restriction-draft.${routeId}.${directionId}`;
+}
 
-/**
- * What the server currently holds, for validating a restored range. `null`
- * means "not known yet" and validates nothing: a range must not be thrown away
- * merely because the lists have not loaded.
- */
 export interface RestrictionDraftTargets {
   restrictionIds: readonly string[] | null;
   detourIds: readonly string[] | null;
@@ -35,32 +43,56 @@ const UNKNOWN_TARGETS: RestrictionDraftTargets = {
   detourIds: null,
 };
 
-/** Reads and consumes the saved range for this Route/Direction. */
 export function takeRestrictionDraft(
   routeId: string,
   directionId: string,
 ): SavedRestrictionDraft | null {
+  const key = restrictionDraftKey(routeId, directionId);
+  const raw = sessionStorage.getItem(key);
+  if (!raw) return null;
+  sessionStorage.removeItem(key);
   try {
-    const raw = window.sessionStorage.getItem(
-      restrictionDraftKey(routeId, directionId),
-    );
-    if (!raw) return null;
-    window.sessionStorage.removeItem(restrictionDraftKey(routeId, directionId));
     return JSON.parse(raw) as SavedRestrictionDraft;
   } catch {
     return null;
   }
 }
 
+function applyRestoredValues(saved: SavedRestrictionDraft): void {
+  if (saved.fromIndex !== null && saved.toIndex !== null) {
+    dispatchSession({
+      type: "SetRestrictionRange",
+      fromIndex: saved.fromIndex,
+      toIndex: saved.toIndex,
+      at: Date.now(),
+    });
+  } else if (saved.fromIndex !== null) {
+    dispatchSession({
+      type: "PickRestrictionVertex",
+      index: saved.fromIndex,
+      at: Date.now(),
+    });
+  }
+  dispatchSession({
+    type: "SetRestrictionKind",
+    kind: saved.kind as RestrictionKind,
+    at: Date.now(),
+  });
+  dispatchSession({
+    type: "SetRestrictionNote",
+    note: saved.note,
+    at: Date.now(),
+  });
+  dispatchSession({
+    type: "SetRestrictionActive",
+    isActive: saved.isActive,
+    at: Date.now(),
+  });
+}
+
 /**
- * Applies a saved range, preserving the restriction identity (R5).
- *
- * L-13: the range outlives the rows it names. If the Restriction it edits has
- * since been deleted, the range edits nothing and must not be restored — it
- * would take the create path and duplicate the very range that was removed.
- * A deleted Detour only costs the link, so the range survives without it.
- *
- * Returns false when nothing was restored.
+ * Restores a saved draft into the session editor. Returns false when the
+ * saved draft names a Restriction or Detour that no longer exists (L-13).
  */
 export function restoreRestrictionDraft(
   saved: SavedRestrictionDraft,
@@ -77,47 +109,82 @@ export function restoreRestrictionDraft(
     saved.detourId !== null &&
     targets.detourIds !== null &&
     !targets.detourIds.includes(saved.detourId);
-  useRestrictionStore.getState().enter();
-  useRestrictionStore.setState({
-    dirty: true,
-    selectedId: saved.selectedId ?? null,
-    fromIndex: saved.fromIndex,
-    toIndex: saved.toIndex,
-    mode: saved.fromIndex === null ? "picking" : saved.mode,
-    kind: saved.kind as never,
-    detourId: detourGone ? null : saved.detourId,
-    note: saved.note,
-    isActive: saved.isActive,
+  const state = sessionState();
+  if (state.status !== "open") return false;
+  const session = state.session;
+  if (session.transaction) {
+    dispatchSession({ type: "CancelRestrictionEdit" });
+  }
+  const scopeDetourId = detourGone ? null : saved.detourId;
+  useRestrictionUiStore.setState({
+    active: true,
+    scopeDetourId,
+    discardPrompt: null,
+    pendingAction: null,
   });
+  if (saved.selectedId !== null) {
+    const id = serverId(saved.selectedId);
+    const exists = session.working.restrictions.some((restriction) =>
+      sameEntityId(restriction.id, id),
+    );
+    if (!exists) return false;
+    dispatchSession({
+      type: "BeginRestrictionEdit",
+      target: { kind: "existing", id },
+      at: Date.now(),
+    });
+    if (saved.fromIndex === null || saved.toIndex === null) {
+      dispatchSession({ type: "BeginRestrictionRerange", at: Date.now() });
+      if (saved.fromIndex !== null) {
+        dispatchSession({
+          type: "PickRestrictionVertex",
+          index: saved.fromIndex,
+          at: Date.now(),
+        });
+      }
+    }
+    applyRestoredValues(saved);
+    return true;
+  }
+  dispatchSession({
+    type: "BeginRestrictionEdit",
+    target: {
+      kind: "new",
+      id: localId(crypto.randomUUID()),
+      scope:
+        scopeDetourId === null
+          ? { kind: "route" }
+          : { kind: "detour", detourId: serverId(scopeDetourId) },
+    },
+    at: Date.now(),
+  });
+  applyRestoredValues(saved);
   return true;
 }
 
-/** Persists the live dirty range under the captured Route/Direction. */
 export function persistRestrictionDraft(
   routeId: string,
   directionId: string,
 ): void {
-  const state = useRestrictionStore.getState();
-  if (!state.editing || !state.dirty) return;
+  const view = restrictionEditor();
+  if (!view.editing || !view.dirty) return;
   try {
-    const saved: SavedRestrictionDraft = {
-      routeId,
-      directionId,
-      selectedId: state.selectedId,
-      fromIndex: state.fromIndex,
-      toIndex: state.toIndex,
-      mode: state.mode,
-      kind: state.kind,
-      detourId: state.detourId,
-      note: state.note,
-      isActive: state.isActive,
-    };
-    window.sessionStorage.setItem(
+    sessionStorage.setItem(
       restrictionDraftKey(routeId, directionId),
-      JSON.stringify(saved),
+      JSON.stringify({
+        routeId,
+        directionId,
+        selectedId: view.selectedId,
+        fromIndex: view.fromIndex,
+        toIndex: view.toIndex,
+        mode: view.mode,
+        kind: view.kind,
+        detourId: view.detourId,
+        note: view.note,
+        isActive: view.isActive,
+      } satisfies SavedRestrictionDraft),
     );
   } catch {
-    // Session storage is best-effort; the in-app leave guard still covers
-    // navigation paths that can show a dialog.
+    // best-effort: quota or privacy mode must not break editing
   }
 }

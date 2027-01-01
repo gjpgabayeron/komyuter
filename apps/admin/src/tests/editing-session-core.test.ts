@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+﻿import { describe, expect, it } from "vitest";
 import { MAP_LAYER_ORDER } from "@/lib/mapLayers";
 import {
   acceptsResult,
@@ -69,7 +69,7 @@ function makeDocument(
     routeId: "route-1",
     label: "Base",
     meta: {
-      name: "CPU–Tagbak",
+      name: "CPUâ€“Tagbak",
       shortName: "CPU-Tagbak",
       color: "#1B6DB2",
       isActive: true,
@@ -145,20 +145,24 @@ describe("new restriction transaction", () => {
     expect(session.transaction).toEqual({
       label: "Add restriction",
       startIndex: 0,
-      startDraft: {
-        id: draftId,
-        scope: { kind: "route" },
-        fromIndex: null,
-        toIndex: null,
-        kind: "both",
-        note: null,
-        isActive: true,
+      startPreview: {
+        restrictionDraft: {
+          id: draftId,
+          scope: { kind: "route" },
+          fromIndex: null,
+          toIndex: null,
+          kind: "both",
+          note: null,
+          isActive: true,
+        },
+        pendingRange: null,
+        detourDraft: null,
       },
     });
     expect(session.armedTool).toBe("pickRestrictionRange");
     expect(session.focused).toEqual({ kind: "restriction", id: draftId });
     expect(session.preview.restrictionDraft).toEqual(
-      session.transaction?.startDraft,
+      session.transaction?.startPreview.restrictionDraft,
     );
     expect(isTransactionDirty(session)).toBe(false);
     expect(isDirty(session)).toBe(false);

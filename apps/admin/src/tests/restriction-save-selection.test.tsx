@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook } from "@testing-library/react";
-import type { Restriction } from "@komyuter/shared";
+import { act, renderHook } from "@testing-library/react";
 import { usePlottingStore } from "@/lib/plottingStore";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
 import { useRestrictionSave } from "@/features/restrictions/useRestrictionSave";
+import {
+  resetRestrictionEditor,
+  resetSessionStore,
+  restrictionEditor,
+  seedSessionDocument,
+  selectRestriction,
+  setRestrictionNote,
+  type DirectionDocument,
+  type WireRestriction,
+} from "@/features/routes/workspace/editing";
 
-const mocks = vi.hoisted(() => ({
-  create: vi.fn(),
-  update: vi.fn(),
-}));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn() }));
 
 vi.mock("@/features/routes/useRouteQueries", () => ({
   useCreateRestrictionMutation: () => ({
@@ -23,14 +28,13 @@ vi.mock("@/features/routes/useRouteQueries", () => ({
 }));
 
 const DIRECTION_ID = "22222222-2222-4222-8222-222222222222";
-const attribution = { userId: "user-1", name: "Ana" };
 
 function restriction(
   id: string,
   from: number,
   to: number,
   note: string | null = null,
-): Restriction {
+): WireRestriction {
   return {
     restriction_id: id,
     direction_id: DIRECTION_ID,
@@ -40,60 +44,77 @@ function restriction(
     kind: "both",
     note,
     is_active: true,
-    created_at: "2026-01-01T00:00:00.000Z",
-    updated_at: "2026-01-01T00:00:00.000Z",
-    created_by: attribution,
-    updated_by: attribution,
   };
 }
 
-describe("restriction save selection ownership (R5)", () => {
-  beforeEach(() => {
-    usePlottingStore.getState().reset();
-    usePlottingStore
-      .getState()
-      .openRoute("11111111-1111-4111-8111-111111111111");
-    usePlottingStore.getState().setDirectionId(DIRECTION_ID);
-    useRestrictionStore.getState().reset();
-    mocks.create.mockReset();
-    mocks.update.mockReset();
-  });
+function makeDocument(): DirectionDocument {
+  return {
+    id: DIRECTION_ID,
+    version: 1,
+    routeId: "11111111-1111-4111-8111-111111111111",
+    label: "Base",
+    meta: {
+      name: "CPU–Tagbak",
+      shortName: "CPU-Tagbak",
+      color: "#1B6DB2",
+      isActive: true,
+      fareConfigId: null,
+    },
+    polyline: {
+      coordinates: [
+        [122.5, 10.7],
+        [122.51, 10.71],
+        [122.52, 10.7],
+      ],
+    },
+    stops: [],
+    detours: [],
+    restrictions: [],
+  };
+}
 
-  afterEach(() => {
-    cleanup();
-  });
+beforeEach(() => {
+  usePlottingStore.getState().reset();
+  usePlottingStore.getState().openRoute("11111111-1111-4111-8111-111111111111");
+  usePlottingStore.getState().setDirectionId(DIRECTION_ID);
+  resetSessionStore();
+  resetRestrictionEditor(true);
+  seedSessionDocument(makeDocument());
+  mocks.create.mockReset();
+  mocks.update.mockReset();
+});
 
-  it("does not mark a newer selection saved when the old save lands late", async () => {
-    let resolveSave!: (value: Restriction) => void;
+afterEach(() => {
+  resetRestrictionEditor(true);
+  resetSessionStore();
+});
+
+describe("Restriction save selection", () => {
+  it("does not mark a newer draft saved when the old save lands late (R5)", async () => {
+    let resolveSave!: (value: WireRestriction) => void;
     mocks.update.mockReturnValue(
-      new Promise<Restriction>((resolve) => {
+      new Promise<WireRestriction>((resolve) => {
         resolveSave = resolve;
       }),
     );
-
-    useRestrictionStore.getState().select(restriction("r1", 1, 3));
-    useRestrictionStore.getState().setNote("edited r1");
+    selectRestriction(restriction("r1", 1, 3));
+    setRestrictionNote("edited r1");
     const { result } = renderHook(() => useRestrictionSave());
-
-    let pending!: Promise<{
-      ok: boolean;
-      directionVersion?: number;
-    }>;
+    let pending!: ReturnType<typeof result.current.saveRestriction>;
     await act(async () => {
       pending = result.current.saveRestriction(7);
-      // The admin moves to another range before the response lands.
-      useRestrictionStore.getState().select(restriction("r2", 4, 6));
+      setRestrictionNote("newer edit");
       resolveSave(restriction("r1", 1, 3, "edited r1"));
       await pending;
     });
-
-    expect(await pending).toEqual({
+    await expect(pending).resolves.toEqual({
       ok: true,
       directionVersion: 7,
       restrictionId: "r1",
     });
-    expect(useRestrictionStore.getState().selectedId).toBe("r2");
-    expect(useRestrictionStore.getState().note).toBe("");
+    const after = restrictionEditor();
+    expect(after.selectedId).toBe("r1");
+    expect(after.note).toBe("newer edit");
     expect(mocks.update).toHaveBeenCalledTimes(1);
     expect(mocks.update.mock.calls[0][0]).toMatchObject({
       restrictionId: "r1",

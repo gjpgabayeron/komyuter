@@ -19,7 +19,10 @@ import {
 import { queryClient } from "@/lib/queryClient";
 import { usePlottingStore } from "@/lib/plottingStore";
 import { useDetourStore } from "@/features/detours/detourStore";
-import { useRestrictionStore } from "@/features/restrictions/restrictionStore";
+import {
+  resetRestrictionEditor,
+  resetSessionStore,
+} from "@/features/routes/workspace/editing";
 import {
   emitAccessRevoked,
   emitSessionExpired,
@@ -134,7 +137,8 @@ beforeEach(() => {
   queryClient.clear();
   usePlottingStore.getState().reset();
   useDetourStore.getState().close();
-  useRestrictionStore.getState().reset();
+  resetRestrictionEditor();
+  resetSessionStore();
 });
 
 afterEach(() => {
