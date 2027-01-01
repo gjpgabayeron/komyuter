@@ -4,7 +4,26 @@ import {
   createDirectionSchema,
   updateDirectionSchema,
 } from "@komyuter/shared";
-import type { GeoLineString } from "@komyuter/shared";
+import type {
+  DirectionCreateResult,
+  DirectionDeleteResult,
+  DirectionDetail,
+  DirectionPayload,
+  DirectionSaveResult,
+  DirectionSummary,
+  DirectionUpdateResult,
+  GeoLineString,
+} from "@komyuter/shared";
+import {
+  createDirectionLegacyOperation,
+  createDirectionPlottedOperation,
+  deleteDirectionOperation,
+  getDirectionOperation,
+  listDirectionsOperation,
+  parseOperationResponse,
+  replaceDirectionPlottedOperation,
+  updateDirectionMetadataOperation,
+} from "@komyuter/shared/contracts";
 import type { AppDeps, AppInstance } from "./app";
 import {
   directions as directionsTable,
@@ -22,7 +41,6 @@ import { isUniqueViolation } from "../db/errors";
 import { requireBaseVersion, versionedWrite } from "./version";
 import { uuidId } from "../domain/ids";
 import type { Db } from "../config/db";
-import type { DirectionEntity } from "../domain/entities";
 import { loadDirectionFull, loadDirectionSummary } from "../domain/entities";
 import { findStaleRestrictionWarnings } from "../domain/validation";
 import {
@@ -207,7 +225,7 @@ async function persistStops(
 }
 
 /** The wire payload for a direction (kept flat; legacy shape). */
-function toDirectionPayload(direction: DirectionEntity) {
+function toDirectionPayload(direction: DirectionDetail): DirectionPayload {
   return {
     direction_id: direction.direction_id,
     route_id: direction.route_id,
@@ -593,7 +611,11 @@ export async function registerDirections(
       ),
     );
 
-    return { success: true, data: directions.filter((d) => d !== null) };
+    const data: DirectionSummary[] = directions.filter((d) => d !== null);
+    return {
+      success: true,
+      data: parseOperationResponse(listDirectionsOperation, data),
+    };
   });
 
   app.post(
@@ -653,13 +675,14 @@ export async function registerDirections(
           loadDirectionFull(db, baseId, attribution),
           loadDirectionFull(db, returnId, attribution),
         ]);
+        const data: DirectionSaveResult = {
+          ...toDirectionPayload(baseFull!),
+          return_direction: toDirectionPayload(returnFull!),
+          restriction_warnings: restrictionWarnings,
+        };
         return reply.code(201).send({
           success: true,
-          data: {
-            ...toDirectionPayload(baseFull!),
-            return_direction: toDirectionPayload(returnFull!),
-            restriction_warnings: restrictionWarnings,
-          },
+          data: parseOperationResponse(createDirectionPlottedOperation, data),
         });
       }
 
@@ -692,22 +715,23 @@ export async function registerDirections(
 
       const attribution = await loadAttributionResolver(auth);
 
+      const data: DirectionCreateResult = {
+        direction_id: directionId,
+        route_id: routeId,
+        label: inserted.label,
+        base_polyline: body.base_polyline,
+        origin_stop_id: inserted.origin_stop_id,
+        destination_stop_id: inserted.destination_stop_id,
+        is_active: inserted.is_active,
+        created_at: iso(inserted.created_at),
+        updated_at: iso(inserted.updated_at),
+        created_by: attribution(inserted.created_by),
+        updated_by: attribution(inserted.updated_by),
+        stops: [],
+      };
       return reply.code(201).send({
         success: true,
-        data: {
-          direction_id: directionId,
-          route_id: routeId,
-          label: inserted.label,
-          base_polyline: body.base_polyline,
-          origin_stop_id: inserted.origin_stop_id,
-          destination_stop_id: inserted.destination_stop_id,
-          is_active: inserted.is_active,
-          created_at: iso(inserted.created_at),
-          updated_at: iso(inserted.updated_at),
-          created_by: attribution(inserted.created_by),
-          updated_by: attribution(inserted.updated_by),
-          stops: [],
-        },
+        data: parseOperationResponse(createDirectionLegacyOperation, data),
       });
     },
   );
@@ -722,7 +746,11 @@ export async function registerDirections(
     if (!direction) {
       throw notFound(`Direction ${directionId} not found`);
     }
-    return { success: true, data: direction };
+    const data: DirectionDetail = direction;
+    return {
+      success: true,
+      data: parseOperationResponse(getDirectionOperation, data),
+    };
   });
 
   app.put(
@@ -793,13 +821,14 @@ export async function registerDirections(
           loadDirectionFull(db, baseId, attribution),
           loadDirectionFull(db, returnId, attribution),
         ]);
+        const data: DirectionSaveResult = {
+          ...toDirectionPayload(baseFull!),
+          return_direction: toDirectionPayload(returnFull!),
+          restriction_warnings: restrictionWarnings,
+        };
         return {
           success: true,
-          data: {
-            ...toDirectionPayload(baseFull!),
-            return_direction: toDirectionPayload(returnFull!),
-            restriction_warnings: restrictionWarnings,
-          },
+          data: parseOperationResponse(replaceDirectionPlottedOperation, data),
         };
       }
 
@@ -854,11 +883,12 @@ export async function registerDirections(
         directionId,
         await loadAttributionResolver(auth),
       );
+      const data: DirectionUpdateResult | null = updated
+        ? { ...updated, restriction_warnings: restrictionWarnings }
+        : updated;
       return {
         success: true,
-        data: updated
-          ? { ...updated, restriction_warnings: restrictionWarnings }
-          : updated,
+        data: parseOperationResponse(updateDirectionMetadataOperation, data),
       };
     },
   );
@@ -896,12 +926,13 @@ export async function registerDirections(
         `Direction ${directionId} not found`,
       );
 
+      const data: DirectionDeleteResult = {
+        direction_id: updated.direction_id,
+        is_active: updated.is_active,
+      };
       return {
         success: true,
-        data: {
-          direction_id: updated.direction_id,
-          is_active: updated.is_active,
-        },
+        data: parseOperationResponse(deleteDirectionOperation, data),
       };
     },
   );

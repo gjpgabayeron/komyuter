@@ -1,5 +1,14 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
-import type { Attribution, GeoLineString, GeoPoint } from "@komyuter/shared";
+import type {
+  Detour,
+  DetourStop,
+  DirectionDetail,
+  DirectionSummary,
+  GeoLineString,
+  GeoPoint,
+  Restriction,
+  Stop,
+} from "@komyuter/shared";
 import type { Db } from "../config/db";
 import {
   detourStops as detourStopsTable,
@@ -11,107 +20,8 @@ import {
 import { asGeoJSON } from "../db/queries";
 import type { AttributionResolver } from "./attribution";
 
-export interface StopEntity {
-  stop_id: string;
-  direction_id: string;
-  name: string;
-  stop_order: number;
-  type: string;
-  location: GeoPoint;
-  is_guaranteed_service: boolean;
-  ar_marker_enabled: boolean;
-  landmark_hint: string | null;
-  notes: string | null;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
-
-export interface DetourEntity {
-  detour_id: string;
-  direction_id: string;
-  label: string;
-  entry: GeoPoint;
-  exit: GeoPoint;
-  detour_polyline: GeoLineString;
-  additional_distance_meters: number | null;
-  commuter_instruction: string;
-  driver_instruction: string | null;
-  detour_stops: DetourStopEntity[];
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
-
-/** A stop owned by a detour (never part of the base chain). */
-export interface DetourStopEntity {
-  detour_stop_id: string;
-  detour_id: string;
-  stop_order: number;
-  name: string;
-  location: GeoPoint;
-  type: string;
-  is_guaranteed_service: boolean;
-  landmark_hint: string | null;
-  notes: string | null;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
-
-export interface RestrictionEntity {
-  restriction_id: string;
-  direction_id: string;
-  detour_id: string | null;
-  from_coord_index: number;
-  to_coord_index: number;
-  kind: string;
-  note: string | null;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
-
-export interface DirectionEntity {
-  direction_id: string;
-  route_id: string;
-  label: string;
-  base_polyline: GeoLineString;
-  origin_stop_id: string | null;
-  destination_stop_id: string | null;
-  is_active: boolean;
-  /** Direction Version (ADR-0020): the base a plotted save sends back. */
-  version: number;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-  stops: StopEntity[];
-  detours: DetourEntity[];
-  restrictions: RestrictionEntity[];
-}
-
-export interface DirectionSummaryEntity {
-  direction_id: string;
-  route_id: string;
-  label: string;
-  base_polyline: GeoLineString;
-  origin_stop_id: string | null;
-  destination_stop_id: string | null;
-  is_active: boolean;
-  version: number;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
+// Wire shapes are owned by @komyuter/shared (ADR-0037); these loaders return
+// the shared inferred types so a server drift fails the typecheck.
 
 function iso(value: unknown): string {
   return value instanceof Date ? value.toISOString() : String(value);
@@ -121,7 +31,7 @@ export async function loadStops(
   db: Db,
   directionId: string,
   attribution: AttributionResolver,
-): Promise<StopEntity[]> {
+): Promise<Stop[]> {
   const rows = await db
     .select({
       stop_id: stopsTable.stop_id,
@@ -158,7 +68,7 @@ export async function loadDetours(
   db: Db,
   directionId: string,
   attribution: AttributionResolver,
-): Promise<DetourEntity[]> {
+): Promise<Detour[]> {
   const rows = await db
     .select({
       detour_id: detoursTable.detour_id,
@@ -238,7 +148,7 @@ export async function loadDetourStopsByDetour(
   db: Db,
   detourIds: string[],
   attribution: AttributionResolver,
-): Promise<Map<string, DetourStopEntity[]>> {
+): Promise<Map<string, DetourStop[]>> {
   if (detourIds.length === 0) return new Map();
   const rows = await db
     .select({
@@ -260,9 +170,9 @@ export async function loadDetourStopsByDetour(
     .where(inArray(detourStopsTable.detour_id, detourIds))
     .orderBy(detourStopsTable.stop_order);
 
-  const grouped = new Map<string, DetourStopEntity[]>();
+  const grouped = new Map<string, DetourStop[]>();
   for (const row of rows) {
-    const entry: DetourStopEntity = {
+    const entry: DetourStop = {
       detour_stop_id: row.detour_stop_id,
       detour_id: row.detour_id,
       stop_order: row.stop_order,
@@ -288,7 +198,7 @@ export async function loadRestrictions(
   db: Db,
   directionId: string,
   attribution: AttributionResolver,
-): Promise<RestrictionEntity[]> {
+): Promise<Restriction[]> {
   const rows = await db
     .select({
       restriction_id: restrictionsTable.restriction_id,
@@ -320,7 +230,7 @@ export async function loadDirectionSummary(
   db: Db,
   directionId: string,
   attribution: AttributionResolver,
-): Promise<DirectionSummaryEntity | null> {
+): Promise<DirectionSummary | null> {
   const [row] = await db
     .select({
       direction_id: directionsTable.direction_id,
@@ -357,7 +267,7 @@ export async function loadDirectionFull(
   db: Db,
   directionId: string,
   attribution: AttributionResolver,
-): Promise<DirectionEntity | null> {
+): Promise<DirectionDetail | null> {
   const summary = await loadDirectionSummary(db, directionId, attribution);
   if (!summary) {
     return null;

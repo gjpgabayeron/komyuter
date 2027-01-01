@@ -42,9 +42,20 @@ const route = (id: string): OverviewRouteEntity => ({
   stops: [
     {
       stop_id: "s1",
+      direction_id: "dir-1",
       name: "Stop 1",
+      stop_order: 1,
       type: "major_stop",
       location: { type: "Point", coordinates: [122.5, 10.6] },
+      is_guaranteed_service: true,
+      ar_marker_enabled: false,
+      landmark_hint: null,
+      notes: null,
+      is_active: true,
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-01T00:00:00.000Z",
+      created_by: null,
+      updated_by: null,
     },
   ],
 });

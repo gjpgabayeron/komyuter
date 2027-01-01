@@ -68,8 +68,11 @@ function fakeAuthService(): AuthService {
 
 /**
  * The one database read the guard makes (`loadAdminAccount`): the Viewer's
- * Role, holding no Permission. Every other query resolves to an empty result
- * — the write paths below are refused before any of them run.
+ * Role, holding no Permission. The joined query is the only one that resolves
+ * to the Account; the unjoined single-row read is the Route the detail read
+ * below asks for, so its strict wire contract still parses. Every collection
+ * query resolves to an empty result — the write paths below are refused before
+ * any of them run.
  */
 function fakeDb(): Db {
   const account = {
@@ -82,19 +85,44 @@ function fakeDb(): Db {
     isActive: true,
     mustChangePassword: false,
   };
-  const query = {
-    from: () => query,
-    innerJoin: () => query,
-    where: () => query,
-    orderBy: () => query,
-    groupBy: () => query,
-    limit: async () => [account],
-    then: (
-      onFulfilled: (value: unknown[]) => unknown,
-      onRejected?: (reason: unknown) => unknown,
-    ) => Promise.resolve([]).then(onFulfilled, onRejected),
+  const route = {
+    route_id: "iloilo-city-proper",
+    name: "Iloilo City Proper",
+    short_name: "ICP",
+    color: null,
+    is_active: true,
+    fare_config_id: null,
+    version: 1,
+    created_at: new Date("2027-01-01T00:00:00.000Z"),
+    updated_at: new Date("2027-01-01T00:00:00.000Z"),
+    created_by: VIEWER_ID,
+    updated_by: VIEWER_ID,
   };
-  return { select: () => query } as unknown as Db;
+  return {
+    select: () => {
+      let joined = false;
+      const query = {
+        from: () => query,
+        innerJoin: () => {
+          joined = true;
+          return query;
+        },
+        where: () => query,
+        orderBy: () => query,
+        groupBy: () => query,
+        limit: async () => (joined ? [account] : [route]),
+        then: (
+          onFulfilled: (value: unknown[]) => unknown,
+          onRejected?: (reason: unknown) => unknown,
+        ) =>
+          Promise.resolve(joined ? [account] : []).then(
+            onFulfilled,
+            onRejected,
+          ),
+      };
+      return query;
+    },
+  } as unknown as Db;
 }
 
 interface Refusal {

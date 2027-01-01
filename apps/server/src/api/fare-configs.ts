@@ -3,6 +3,19 @@ import {
   createFareConfigSchema,
   updateFareConfigSchema,
 } from "@komyuter/shared";
+import type {
+  FareConfigDeleteResult,
+  FareConfigListItem,
+  FareConfiguration,
+} from "@komyuter/shared";
+import {
+  createFareConfigOperation,
+  deactivateFareConfigOperation,
+  getFareConfigOperation,
+  listFareConfigsOperation,
+  parseOperationResponse,
+  updateFareConfigOperation,
+} from "@komyuter/shared/contracts";
 import type { AppDeps, AppInstance } from "./app";
 import {
   fareConfigs as fareConfigsTable,
@@ -43,7 +56,7 @@ function serialize(
     updated_by: string | null;
   },
   attribution: AttributionResolver,
-) {
+): FareConfiguration {
   return {
     fare_config_id: row.fare_config_id,
     label: row.label,
@@ -86,12 +99,13 @@ export async function registerFareConfigs(
     // One identity listing per request, mapped over the rows (ADR-0025 §5).
     const attribution = await loadAttributionResolver(auth);
 
+    const data: FareConfigListItem[] = rows.map((row) => ({
+      ...serialize(row.config, attribution),
+      active_route_count: num(row.active_route_count),
+    }));
     return {
       success: true,
-      data: rows.map((row) => ({
-        ...serialize(row.config, attribution),
-        active_route_count: num(row.active_route_count),
-      })),
+      data: parseOperationResponse(listFareConfigsOperation, data),
     };
   });
 
@@ -106,7 +120,11 @@ export async function registerFareConfigs(
       throw notFound(`Fare config ${fareConfigId} not found`);
     }
     const attribution = await loadAttributionResolver(auth);
-    return { success: true, data: serialize(row, attribution) };
+    const data: FareConfiguration = serialize(row, attribution);
+    return {
+      success: true,
+      data: parseOperationResponse(getFareConfigOperation, data),
+    };
   });
 
   app.post(
@@ -153,9 +171,11 @@ export async function registerFareConfigs(
 
       const attribution = await loadAttributionResolver(auth);
 
-      return reply
-        .code(201)
-        .send({ success: true, data: serialize(inserted, attribution) });
+      const data: FareConfiguration = serialize(inserted, attribution);
+      return reply.code(201).send({
+        success: true,
+        data: parseOperationResponse(createFareConfigOperation, data),
+      });
     },
   );
 
@@ -263,7 +283,11 @@ export async function registerFareConfigs(
 
       const attribution = await loadAttributionResolver(auth);
 
-      return { success: true, data: serialize(updated, attribution) };
+      const data: FareConfiguration = serialize(updated, attribution);
+      return {
+        success: true,
+        data: parseOperationResponse(updateFareConfigOperation, data),
+      };
     },
   );
 
@@ -311,12 +335,13 @@ export async function registerFareConfigs(
         .where(eq(fareConfigsTable.fare_config_id, fareConfigId))
         .returning();
 
+      const data: FareConfigDeleteResult = {
+        fare_config_id: updated.fare_config_id,
+        is_active: updated.is_active,
+      };
       return {
         success: true,
-        data: {
-          fare_config_id: updated.fare_config_id,
-          is_active: updated.is_active,
-        },
+        data: parseOperationResponse(deactivateFareConfigOperation, data),
       };
     },
   );

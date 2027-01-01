@@ -1,4 +1,4 @@
-import type { DirectionEntity } from "@/features/routes/routesApi";
+import type { DirectionSummary } from "@/features/routes/routesApi";
 import type { DetourTarget } from "./detourStore";
 
 /**
@@ -61,7 +61,7 @@ export function detourDraftSignature(input: {
  * the request leaves the browser.
  */
 export function buildDetourTarget(
-  direction: DirectionEntity,
+  direction: DirectionSummary,
   routeName: string,
   existingDetourCount: number,
   stops: readonly {

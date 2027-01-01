@@ -6,24 +6,12 @@
 import type {
   CoordinatePair,
   GeoLineString,
-  GeoPoint,
   GeometryCheck,
-  StopType,
+  PlotStopInput,
 } from "@komyuter/shared";
 
 /** Stop payload as submitted by the plotting UI (before persistence). */
-export interface PlotStopInput {
-  /** The server id this stop already has (ADR-0031). Absent for a stop the
-   *  plotter just placed; the save then names it. */
-  stop_id?: string;
-  name: string;
-  type: StopType;
-  location: GeoPoint;
-  stop_order?: number;
-  is_guaranteed_service?: boolean;
-  landmark_hint?: string | null;
-  notes?: string | null;
-}
+export type { PlotStopInput } from "@komyuter/shared";
 
 /** Base-direction payload submitted by the plotting UI save. */
 export interface PlotBaseInput {

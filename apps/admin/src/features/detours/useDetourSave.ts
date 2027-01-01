@@ -100,14 +100,14 @@ export function useDetourSave() {
   const buildEditPatch = (
     baseline: NonNullable<typeof editBaseline>,
     expected: SaveIdentity,
-  ): UpdateDetourPayload | null => {
+  ): Omit<UpdateDetourPayload, "base_version"> | null => {
     const result = validateSave();
     if (!result.ok) {
       if (ownsEditor(expected)) setLastError(result.reason);
       return null;
     }
     const payload = result.payload;
-    const patch: UpdateDetourPayload = {};
+    const patch: Omit<UpdateDetourPayload, "base_version"> = {};
     if (payload.label !== baseline.label) patch.label = payload.label;
     if (payload.commuter_instruction !== baseline.commuter_instruction) {
       patch.commuter_instruction = payload.commuter_instruction;
@@ -257,7 +257,8 @@ export function useDetourSave() {
       return {
         ok: true,
         directionVersion: saved.direction_version ?? baseVersion,
-        restrictionWarnings: saved.restriction_warnings ?? [],
+        // A create response carries no restriction warnings (only an update does).
+        restrictionWarnings: [],
       };
     } catch (error) {
       if (

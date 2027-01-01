@@ -1,23 +1,29 @@
-import type { GeoPoint, GeoLineString } from "./geometry";
+import type { z } from "zod";
+import {
+  directionKindSchema,
+  restrictionKindSchema,
+  stopTypeSchema,
+} from "../schemas/domain";
+import type * as domainSchemas from "../schemas/domain";
 
-export const STOP_TYPE_VALUES = [
-  "terminal",
-  "major_stop",
-  "waiting_area",
-] as const;
-export type StopType = (typeof STOP_TYPE_VALUES)[number];
+function enumTuple<T extends string>(schema: {
+  options: readonly T[];
+}): readonly [T, ...T[]] {
+  return schema.options as unknown as readonly [T, ...T[]];
+}
+
+/** The enum value lists are owned by the shared zod enums (ADR-0037): the
+ *  runtime tuples derive from the enum options and the TS unions infer. */
+export const STOP_TYPE_VALUES = enumTuple(stopTypeSchema);
+export type StopType = z.infer<typeof stopTypeSchema>;
 
 /** Which direction of the pair a row is: the admin-plotted base or the
  *  auto-derived return (ADR-0011). */
-export const DIRECTION_KIND_VALUES = ["base", "return"] as const;
-export type DirectionKind = (typeof DIRECTION_KIND_VALUES)[number];
+export const DIRECTION_KIND_VALUES = enumTuple(directionKindSchema);
+export type DirectionKind = z.infer<typeof directionKindSchema>;
 
-export const RESTRICTION_KIND_VALUES = [
-  "no_loading",
-  "no_unloading",
-  "both",
-] as const;
-export type RestrictionKind = (typeof RESTRICTION_KIND_VALUES)[number];
+export const RESTRICTION_KIND_VALUES = enumTuple(restrictionKindSchema);
+export type RestrictionKind = z.infer<typeof restrictionKindSchema>;
 
 /**
  * An Account named as the creator or the last writer of an entity (ADR-0025).
@@ -38,115 +44,75 @@ export interface AttributedAccount {
  */
 export type Attribution = AttributedAccount | null;
 
-export interface Route {
-  route_id: string;
-  name: string;
-  short_name: string;
-  color: string | null;
-  is_active: boolean;
-  fare_config_id: string | null;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
+// Wire entity and envelope types: every one is inferred from its shared
+// schema (ADR-0037 §1). Do not hand-write a second copy.
+export type Route = z.infer<typeof domainSchemas.routeSchema>;
+export type RouteSummary = z.infer<typeof domainSchemas.routeSummarySchema>;
+export type RouteDetail = z.infer<typeof domainSchemas.routeDetailSchema>;
+export type RouteDeleteResult = z.infer<
+  typeof domainSchemas.routeDeleteResultSchema
+>;
 
-export interface Direction {
-  direction_id: string;
-  route_id: string;
-  label: string;
-  base_polyline: GeoLineString;
-  origin_stop_id: string | null;
-  destination_stop_id: string | null;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
+export type Stop = z.infer<typeof domainSchemas.stopSchema>;
+export type StopDeleteResult = z.infer<
+  typeof domainSchemas.stopDeleteResultSchema
+>;
 
-export interface Stop {
-  stop_id: string;
-  direction_id: string;
-  name: string;
-  stop_order: number;
-  type: StopType;
-  location: GeoPoint;
-  is_guaranteed_service: boolean;
-  ar_marker_enabled: boolean;
-  landmark_hint: string | null;
-  notes: string | null;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
+export type Direction = z.infer<typeof domainSchemas.directionSchema>;
+export type DirectionSummary = z.infer<
+  typeof domainSchemas.directionSummarySchema
+>;
+export type DirectionDetail = z.infer<
+  typeof domainSchemas.directionDetailSchema
+>;
+export type DirectionPayload = z.infer<
+  typeof domainSchemas.directionPayloadSchema
+>;
+export type DirectionSaveResult = z.infer<
+  typeof domainSchemas.directionSaveResultSchema
+>;
+export type DirectionCreateResult = z.infer<
+  typeof domainSchemas.directionCreateResultSchema
+>;
+export type DirectionUpdateResult = z.infer<
+  typeof domainSchemas.directionUpdateResultSchema
+>;
+export type DirectionDeleteResult = z.infer<
+  typeof domainSchemas.directionDeleteResultSchema
+>;
 
-export interface Detour {
-  detour_id: string;
-  direction_id: string;
-  label: string;
-  entry: GeoPoint;
-  exit: GeoPoint;
-  detour_polyline: GeoLineString;
-  additional_distance_meters: number | null;
-  commuter_instruction: string;
-  driver_instruction: string | null;
-  /** Points created by the detour tool — real stops scoped to this detour
-   *  only (ordered; the detour's route is entry → detour_stops → exit). */
-  detour_stops: DetourStop[];
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
+export type Detour = z.infer<typeof domainSchemas.detourSchema>;
+export type DetourStop = z.infer<typeof domainSchemas.detourStopSchema>;
+export type DetourSaveResult = z.infer<
+  typeof domainSchemas.detourSaveResultSchema
+>;
+export type DetourUpdateResult = z.infer<
+  typeof domainSchemas.detourUpdateResultSchema
+>;
+export type DetourDeleteResult = z.infer<
+  typeof domainSchemas.detourDeleteResultSchema
+>;
 
-/** A stop owned by a detour (never part of the base chain). */
-export interface DetourStop {
-  detour_stop_id: string;
-  detour_id: string;
-  stop_order: number;
-  name: string;
-  location: GeoPoint;
-  type: StopType;
-  is_guaranteed_service: boolean;
-  landmark_hint: string | null;
-  notes: string | null;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
+export type Restriction = z.infer<typeof domainSchemas.restrictionSchema>;
+export type RestrictionSaveResult = z.infer<
+  typeof domainSchemas.restrictionSaveResultSchema
+>;
+export type RestrictionDeleteResult = z.infer<
+  typeof domainSchemas.restrictionDeleteResultSchema
+>;
 
-export interface Restriction {
-  restriction_id: string;
-  direction_id: string;
-  /** Null = Main route; otherwise the alternative route that owns the range. */
-  detour_id: string | null;
-  from_coord_index: number;
-  to_coord_index: number;
-  kind: RestrictionKind;
-  note: string | null;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
+export type FareConfiguration = z.infer<
+  typeof domainSchemas.fareConfigurationSchema
+>;
+export type FareConfigListItem = z.infer<
+  typeof domainSchemas.fareConfigListItemSchema
+>;
+export type FareConfigDeleteResult = z.infer<
+  typeof domainSchemas.fareConfigDeleteResultSchema
+>;
 
-export interface FareConfiguration {
-  fare_config_id: string;
-  label: string;
-  base_fare: number;
-  base_distance_km: number;
-  rate_per_km: number;
-  student_discount_pct: number;
-  senior_discount_pct: number;
-  is_default: boolean;
-  created_at: string;
-  updated_at: string;
-  created_by: Attribution;
-  updated_by: Attribution;
-}
+// Wire input types inferred from the shared request schemas.
+export type PlotStopInput = z.infer<typeof domainSchemas.plotStopSchema>;
+export type DetourStopInput = z.infer<
+  typeof domainSchemas.detourStopInputSchema
+>;

@@ -21,8 +21,9 @@ import {
 import type {
   CreateRoutePayload,
   DetourEntity,
-  DirectionEntity,
   DirectionSaveResult,
+  DirectionSummary,
+  Route,
   RouteDetail,
   RouteSummary,
   SaveDetourPayload,
@@ -123,7 +124,7 @@ export function useRouteQuery(routeId: string | null) {
 
 /** A route's directions list. Disabled until routeId is set. */
 export function useDirectionsQuery(routeId: string | null) {
-  return useQuery<DirectionEntity[]>({
+  return useQuery<DirectionSummary[]>({
     queryKey: routeKeys.directions(routeId ?? ""),
     queryFn: () => listDirections(routeId as string),
     enabled: routeId !== null,
@@ -188,7 +189,7 @@ export function useUpdateRouteMutation(routeId: string) {
   return useMutation({
     mutationFn: (patch: Parameters<typeof updateRoute>[1]) =>
       updateRoute(routeId, patch),
-    onSuccess: (route: RouteSummary) => {
+    onSuccess: (route: Route) => {
       patchRouteMeta(queryClient, route);
       refreshOverviewCache(queryClient, routeKeys.overview);
       void queryClient.invalidateQueries({ queryKey: fareConfigKeys.all });

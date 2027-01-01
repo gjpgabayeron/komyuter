@@ -1,6 +1,11 @@
 import { customType } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import {
+  DIRECTION_KIND_VALUES,
+  RESTRICTION_KIND_VALUES,
+  STOP_TYPE_VALUES,
+} from "@komyuter/shared";
+import {
   bigint,
   boolean,
   integer,
@@ -14,22 +19,17 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
-export const stopType = pgEnum("stop_type", [
-  "terminal",
-  "major_stop",
-  "waiting_area",
-]);
+export const stopType = pgEnum("stop_type", STOP_TYPE_VALUES);
 
 /** Which direction of the pair a row is: the admin-plotted base or the
  *  auto-derived return (ADR-0011). Used to order directions deterministically
  *  so clients always load the base first. */
-export const directionKind = pgEnum("direction_kind", ["base", "return"]);
+export const directionKind = pgEnum("direction_kind", DIRECTION_KIND_VALUES);
 
-export const restrictionKind = pgEnum("restriction_kind", [
-  "no_loading",
-  "no_unloading",
-  "both",
-]);
+export const restrictionKind = pgEnum(
+  "restriction_kind",
+  RESTRICTION_KIND_VALUES,
+);
 
 const pointGeometry = customType<{ data: string; driverData: string }>({
   dataType() {
