@@ -547,17 +547,23 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           entry,
           exit,
           detourStops,
-          loop: detour.detour_polyline,
-          loopState: {
-            status: "ready",
-            ...detourLoopKeys(entry, exit, detourStops),
-            loop: detour.detour_polyline,
-          },
+          loop: reentryMode === "waypoint" ? detour.detour_polyline : null,
+          loopState:
+            reentryMode === "waypoint"
+              ? {
+                  status: "ready",
+                  ...detourLoopKeys(entry, exit, detourStops),
+                  loop: detour.detour_polyline,
+                }
+              : { status: "none" },
           label: detour.label,
           commuterInstruction: detour.commuter_instruction,
           driverInstruction: detour.driver_instruction ?? "",
           isActive: detour.is_active,
-          additionalDistanceMeters: detour.additional_distance_meters,
+          additionalDistanceMeters:
+            reentryMode === "waypoint"
+              ? detour.additional_distance_meters
+              : null,
         });
       },
 
@@ -890,11 +896,25 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           past: past.slice(0, -1),
           future: [...future, toSnapshot(get())],
           ...previous,
+          mapboxWarning:
+            previous.loopState.status === "error" ? "upstream_error" : null,
           // D4: a snapshot never carried `touched`; derive it from the
           // composition instead, so undoing back to the opened state clears
           // the unsaved flag.
           touched: !isPristine(merged),
         });
+        const restored = get();
+        if (restored.loopState.status === "building") {
+          if (restored.entry && restored.exit && restored.target) {
+            void rebuildLoop(set, get, snapFn);
+          } else {
+            set({
+              loop: null,
+              loopState: { status: "none" },
+              additionalDistanceMeters: null,
+            });
+          }
+        }
       },
 
       redo: () => {
@@ -909,8 +929,22 @@ export function createDetourStore(snapFn: LoopSnapper = snapToLoop) {
           past: [...past, toSnapshot(get())],
           future: future.slice(0, -1),
           ...next,
+          mapboxWarning:
+            next.loopState.status === "error" ? "upstream_error" : null,
           touched: !isPristine(merged),
         });
+        const restored = get();
+        if (restored.loopState.status === "building") {
+          if (restored.entry && restored.exit && restored.target) {
+            void rebuildLoop(set, get, snapFn);
+          } else {
+            set({
+              loop: null,
+              loopState: { status: "none" },
+              additionalDistanceMeters: null,
+            });
+          }
+        }
       },
 
       canUndo: () => get().past.length > 0,

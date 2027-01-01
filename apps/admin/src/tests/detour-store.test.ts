@@ -936,4 +936,128 @@ describe("detour store - explicit loop-build state", () => {
     const ready = restored.getState().validateSave();
     expect(ready.ok).toBe(true);
   });
+
+  it("clears the saved loop when the moved route needs node reentry", () => {
+    const store = openNewStore();
+    store.getState().openEdit(
+      {
+        detour_id: "det-1",
+        direction_id: TARGET.directionId,
+        label: "Flood",
+        entry: { type: "Point", coordinates: [122.5, 10.7] },
+        exit: { type: "Point", coordinates: [122.51, 10.71] },
+        detour_polyline: { type: "LineString", coordinates: [] },
+        additional_distance_meters: 400,
+        commuter_instruction: "",
+        driver_instruction: null,
+        is_active: true,
+        detour_stops: [],
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+        created_by: { userId: "user-1", name: "Owner" },
+        updated_by: { userId: "user-1", name: "Owner" },
+      },
+      TARGET,
+    );
+
+    const state = store.getState();
+    expect(state.entry).toBeNull();
+    expect(state.exit).toBeNull();
+    expect(state.mode).toBe("entry");
+    expect(state.loop).toBeNull();
+    expect(state.loopState.status).toBe("none");
+    expect(state.additionalDistanceMeters).toBeNull();
+    expect(state.composeError).toMatch(/route moved/i);
+  });
+
+  it("rebuilds a restored building snapshot after undo instead of leaving save stuck", async () => {
+    const resolvers: ((line: GeoLineString) => void)[] = [];
+    const store = createDetourStore(
+      () =>
+        new Promise<GeoLineString>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    store.getState().openNew(TARGET);
+    store.getState().handleMapClick(SPLIT);
+    store.getState().handleMapClick(MERGE);
+    store.getState().handleMapClick(WAYPOINT);
+    const stopId = store.getState().detourStops[0]!.id;
+    store.getState().moveDetourStop(stopId, [122.505, 10.606]);
+    expect(store.getState().loopState.status).toBe("building");
+
+    const pendingBeforeUndo = resolvers.length;
+    store.getState().undo();
+
+    const restored = store.getState();
+    expect(restored.loopState.status).toBe("building");
+    expect(resolvers.length).toBe(pendingBeforeUndo + 1);
+    expect(restored.detourStops).toHaveLength(1);
+    expect(restored.detourStops[0]!.location).toEqual(WAYPOINT);
+
+    resolvers[resolvers.length - 1]!({
+      type: "LineString",
+      coordinates: [SPLIT, WAYPOINT, MERGE],
+    });
+    await vi.waitFor(() =>
+      expect(store.getState().loopState.status).toBe("ready"),
+    );
+    expect(store.getState().loop).not.toBeNull();
+    expect(store.getState().additionalDistanceMeters).not.toBeNull();
+    expect(store.getState().validateSave().ok).toBe(true);
+
+    const pendingBeforeRedo = resolvers.length;
+    store.getState().redo();
+    const redone = store.getState();
+    expect(redone.loopState.status).toBe("building");
+    expect(resolvers.length).toBe(pendingBeforeRedo + 1);
+    expect(redone.detourStops[0]!.location).toEqual([122.505, 10.606]);
+
+    resolvers[resolvers.length - 1]!({
+      type: "LineString",
+      coordinates: [SPLIT, [122.505, 10.606], MERGE],
+    });
+    await vi.waitFor(() =>
+      expect(store.getState().loopState.status).toBe("ready"),
+    );
+    expect(store.getState().validateSave().ok).toBe(true);
+  });
+
+  it("restores the warning together with loop-state snapshots on undo and redo", async () => {
+    const calls: {
+      resolve: (line: GeoLineString) => void;
+      reject: (error: Error) => void;
+    }[] = [];
+    const store = createDetourStore(
+      () =>
+        new Promise<GeoLineString>((resolve, reject) => {
+          calls.push({ resolve, reject });
+        }),
+    );
+    store.getState().openNew(TARGET);
+    store.getState().handleMapClick(SPLIT);
+    store.getState().handleMapClick(MERGE);
+    expect(calls).toHaveLength(1);
+    calls[0]!.resolve({ type: "LineString", coordinates: [SPLIT, MERGE] });
+    await vi.waitFor(() =>
+      expect(store.getState().loopState.status).toBe("ready"),
+    );
+
+    store.getState().handleMapClick(WAYPOINT);
+    expect(calls).toHaveLength(2);
+    calls[1]!.reject(new Error("snap failed"));
+    await vi.waitFor(() => {
+      expect(store.getState().loopState.status).toBe("error");
+      expect(store.getState().mapboxWarning).toBe("upstream_error");
+    });
+
+    store.getState().undo();
+    expect(store.getState().loopState.status).toBe("ready");
+    expect(store.getState().loop).not.toBeNull();
+    expect(store.getState().mapboxWarning).toBeNull();
+
+    store.getState().redo();
+    expect(store.getState().loopState.status).toBe("error");
+    expect(store.getState().mapboxWarning).toBe("upstream_error");
+  });
 });

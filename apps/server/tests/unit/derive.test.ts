@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
-import { checkPathEndpoints } from "@komyuter/shared";
+import { checkPathEndpoints, checkPathGeometry } from "@komyuter/shared";
 import {
   buildDerivedReturn,
   checkPlotPathEndpoints,
@@ -205,5 +205,44 @@ describe("normalizeStopOrder", () => {
   it("renumbers stops 1..n in array order", () => {
     const result = normalizeStopOrder([stop("X", A, 9), stop("Y", C, 3)]);
     expect(result.map((s) => s.stop_order)).toEqual([1, 2]);
+  });
+});
+
+describe("derived return validity property", () => {
+  it("produces a return that satisfies the shared path rules for every valid base in a deterministic corpus", () => {
+    const stopDistances = [0, 50, 99, 100, 101, 120, 149, 150, 151, 200];
+    const endOffsets = [0, 50, 100, 120, 149, 150, 200, 250];
+    let validBases = 0;
+
+    for (const stopDistance of stopDistances) {
+      for (const endOffset of endOffsets) {
+        const baseStops = [
+          stop("A", A),
+          stop("B", offsetNorth(A, stopDistance)),
+        ];
+        const basePolyline: GeoLineString = {
+          type: "LineString",
+          coordinates: [A, offsetNorth(A, endOffset)],
+        };
+        const stopLocations = baseStops.map((s) => s.location.coordinates);
+        if (!checkPathGeometry(basePolyline, stopLocations).ok) continue;
+        validBases += 1;
+
+        const derived = buildDerivedReturn({
+          label: "Base",
+          polyline: basePolyline,
+          stops: baseStops,
+        });
+        expect(derived.stops).toHaveLength(2);
+        expect(
+          checkPathGeometry(
+            derived.polyline,
+            derived.stops.map((s) => s.location.coordinates),
+          ).ok,
+        ).toBe(true);
+      }
+    }
+
+    expect(validBases).toBeGreaterThan(0);
   });
 });
