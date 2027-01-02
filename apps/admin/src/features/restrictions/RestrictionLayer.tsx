@@ -4,7 +4,7 @@ import { Marker, useMap } from "react-map-gl/maplibre";
 import type { MapLayerMouseEvent } from "maplibre-gl";
 import type { GeoLineString, RestrictionKind } from "@komyuter/shared";
 
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   useDetoursQuery,
   useDirectionsQuery,

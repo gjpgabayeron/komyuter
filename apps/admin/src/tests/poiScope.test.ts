@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GeocodeHit } from "@komyuter/shared";
-import type { MapViewport } from "@/lib/plottingStore";
+import type { MapViewport } from "@/features/routes/workspace/plotting";
 import type { CameraPadding } from "@/features/routes/workspace/geometry";
 import {
   AREA_SEARCH_THRESHOLD,

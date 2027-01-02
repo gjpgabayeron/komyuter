@@ -3,7 +3,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import Map, { Marker, useMap } from "react-map-gl/maplibre";
 import type { GeoLineString } from "@komyuter/shared";
 import { baseMapStyleFor, ILOILO_CITY } from "@/lib/tiles";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   ensureGeoJsonSource,
   lineLayerSpec,

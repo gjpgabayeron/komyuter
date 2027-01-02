@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useMap } from "react-map-gl/maplibre";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { scheduleCameraMove } from "@/lib/cameraQueue";
 import type { CameraPadding } from "@/features/routes/workspace/geometry";
 

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { ApiError } from "@/lib/api";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   deferred,
   renderWorkspaceHarness,

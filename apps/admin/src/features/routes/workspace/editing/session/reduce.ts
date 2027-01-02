@@ -1747,6 +1747,162 @@ function restoreDetourDraft(
  * adopted only for its own document and base: a stored copy whose base moved
  * on the server is stale and is ignored, leaving the live session untouched.
  */
+function setSelection(
+  session: EditingSession,
+  selection: Selection,
+): ReduceResult {
+  // Selection is view state on the current history entry; it never dirties the
+  // draft or opens a history entry of its own.
+  if (JSON.stringify(session.selection) === JSON.stringify(selection)) {
+    return openUnchanged(session);
+  }
+  const history = session.history.map((entry, index) =>
+    index === session.historyIndex ? { ...entry, selection } : entry,
+  );
+  return openResult({ ...session, selection, history });
+}
+
+function clearHistory(session: EditingSession): ReduceResult {
+  if (session.history.length <= 1) return openUnchanged(session);
+  const entry = session.history[session.historyIndex];
+  return openResult({
+    ...session,
+    history: [entry],
+    historyIndex: 0,
+    transaction: null,
+  });
+}
+
+/**
+ * Adopts the working metadata as the metadata baseline (the provider's
+ * metadata baseline after a load or a metadata save) without touching the
+ * stops, path, version or history.
+ */
+function syncBaseMeta(session: EditingSession): ReduceResult {
+  const baseMeta = session.base.document.meta;
+  const workingMeta = session.working.meta;
+  if (
+    baseMeta.name === workingMeta.name &&
+    baseMeta.shortName === workingMeta.shortName &&
+    baseMeta.color === workingMeta.color &&
+    baseMeta.isActive === workingMeta.isActive &&
+    baseMeta.fareConfigId === workingMeta.fareConfigId
+  ) {
+    return openUnchanged(session);
+  }
+  const baseDocument = { ...session.base.document, meta: workingMeta };
+  return openResult({
+    ...session,
+    base: {
+      ...session.base,
+      document: baseDocument,
+      fingerprint: documentFingerprint(baseDocument),
+    },
+  });
+}
+
+/** L-21: gives a baseline captured without a Version its Direction Version. */
+function adoptBaseVersion(
+  session: EditingSession,
+  version: number,
+): ReduceResult {
+  if (session.base.document.version >= 1) return openUnchanged(session);
+  const baseDocument = { ...session.base.document, version };
+  return openResult({
+    ...session,
+    base: { ...session.base, document: baseDocument },
+  });
+}
+
+/**
+ * Adopts the server document's identity (direction id, version) and its
+ * detour/restriction halves for a dirty session seeded before the detail
+ * arrived (a new-route or overview-cache seed). The working stops, path and
+ * metadata stay as the operator left them; the base becomes the server
+ * document, so the draft is now dirty against its true ancestor.
+ */
+function adoptServerDocument(
+  session: EditingSession,
+  document: DirectionDocument,
+): ReduceResult {
+  const working: DirectionDocument = {
+    ...session.working,
+    id: document.id,
+    version: document.version,
+    label: document.label,
+    detours: document.detours,
+    restrictions: document.restrictions,
+  };
+  const history = session.history.map((entry, index) => {
+    const updated =
+      index === session.historyIndex
+        ? working
+        : {
+            ...entry.document,
+            id: document.id,
+            version: document.version,
+            label: document.label,
+            detours: document.detours,
+            restrictions: document.restrictions,
+          };
+    return { ...entry, document: updated };
+  });
+  const next: EditingSession = {
+    ...session,
+    documentId: document.id,
+    base: { document, fingerprint: documentFingerprint(document) },
+    working,
+    history,
+    snapOwner: null,
+  };
+  return openResult(next, draftEffects(session, next));
+}
+
+/** Restores a pre-session draft payload (the old plotting store shape). */
+function restoreLegacyDraft(
+  session: EditingSession,
+  document: DirectionDocument,
+  base: DirectionDocument | null,
+  pathStopIds: readonly EntityId[] | null,
+  at: number,
+): ReduceResult {
+  const baseDocument = base ?? document;
+  const baseFingerprint = documentFingerprint(baseDocument);
+  const chain = chainPath(document.connections, document.stops);
+  const validAssociation =
+    pathStopIds !== null &&
+    pathStopIds.length === chain.stopIds.length &&
+    pathStopIds.every((id, index) => sameEntityId(id, chain.stopIds[index]));
+  const association = validAssociation ? (pathStopIds as EntityId[]) : null;
+  const next: EditingSession = {
+    ...session,
+    documentId: document.id,
+    base: { document: baseDocument, fingerprint: baseFingerprint },
+    working: document,
+    history: [
+      {
+        document,
+        preview: emptyPreview(),
+        label: "Restore draft",
+        at,
+        selection: NONE_SELECTION,
+        pathStopIds: association,
+      },
+    ],
+    historyIndex: 0,
+    transaction: null,
+    selection: NONE_SELECTION,
+    preview: emptyPreview(),
+    pathStopIds: association,
+    snap: cancelledSnap(session),
+    snapOwner: null,
+  };
+  if (document.polyline.coordinates.length > 0 && association === null) {
+    return requestSnap(next);
+  }
+  return openResult(next);
+}
+
 function restoreSessionDraft(
   session: EditingSession,
   payload: SerializedSession,
@@ -2363,8 +2519,19 @@ function captureBaseline(
   const document = versionChanged
     ? { ...session.working, version }
     : session.working;
-  const fingerprint = documentFingerprint(document);
-  if (!versionChanged && fingerprint === session.base.fingerprint) {
+  // The Direction half saved; Route metadata is owned by the metadata save
+  // (SyncBaseMeta), so the base keeps the metadata it was loaded with. A
+  // metadata-only edit stays dirty after a Direction save (W7/H-A).
+  const baseDocument: DirectionDocument = {
+    ...document,
+    meta: session.base.document.meta,
+  };
+  const fingerprint = documentFingerprint(baseDocument);
+  if (
+    !versionChanged &&
+    documentFingerprint(document) === session.base.fingerprint &&
+    fingerprint === session.base.fingerprint
+  ) {
     return openUnchanged(session);
   }
   const history = versionChanged
@@ -2375,7 +2542,7 @@ function captureBaseline(
   const next: EditingSession = {
     ...session,
     working: document,
-    base: { document, fingerprint },
+    base: { document: baseDocument, fingerprint },
     history,
     snapOwner: null,
   };
@@ -2388,6 +2555,7 @@ function captureBaseline(
 function snapCoordinates(
   document: DirectionDocument,
   pathStopIds: readonly EntityId[] | null,
+  closingIntent: boolean,
 ): { coordinates: LonLat[]; waypointIds: EntityId[] } | null {
   const stops = document.stops;
   if (stops.length < 2) return null;
@@ -2406,6 +2574,7 @@ function snapCoordinates(
     if (stop) coordinates.push(stop.location);
   }
   const first = coordinates[0];
+  const last = coordinates[coordinates.length - 1];
   const trustedClosed =
     pathStopIds !== null &&
     first !== undefined &&
@@ -2416,7 +2585,17 @@ function snapCoordinates(
       },
       first,
     );
-  if (coordinates.length >= 3 && (chain.closed || trustedClosed)) {
+  // A placement that lands near the start closes the loop for this snap
+  // (the old `closingIntent`); a connection edit never re-closes one.
+  const placedNearStart =
+    closingIntent &&
+    first !== undefined &&
+    last !== undefined &&
+    coordsDistanceMeters(last, first) <= LOOP_CLOSE_TOLERANCE_METERS;
+  if (
+    coordinates.length >= 3 &&
+    (chain.closed || trustedClosed || placedNearStart)
+  ) {
     coordinates.push(coordinates[0]);
   }
   if (coordinates.length < 2) return null;
@@ -2426,7 +2605,12 @@ function snapCoordinates(
 function requestSnap(session: EditingSession): ReduceResult {
   if (session.save.status === "saving") return openUnchanged(session);
   const generation = session.snap.generation + 1;
-  const target = snapCoordinates(session.working, session.pathStopIds);
+  const entry = session.history[session.historyIndex];
+  const target = snapCoordinates(
+    session.working,
+    session.pathStopIds,
+    entry?.label === "Place stop",
+  );
   if (!target) {
     return openResult({
       ...session,
@@ -2752,6 +2936,24 @@ function dispatch(state: SessionState, intent: SessionIntent): ReduceResult {
       );
     case "SetSnapState":
       return setSnapState(session, intent.status);
+    case "SetSelection":
+      return setSelection(session, intent.selection);
+    case "ClearHistory":
+      return clearHistory(session);
+    case "AdoptBaseVersion":
+      return adoptBaseVersion(session, intent.version);
+    case "SyncBaseMeta":
+      return syncBaseMeta(session);
+    case "AdoptServerDocument":
+      return adoptServerDocument(session, intent.document);
+    case "RestoreLegacyDraft":
+      return restoreLegacyDraft(
+        session,
+        intent.document,
+        intent.base,
+        intent.pathStopIds,
+        intent.at,
+      );
     case "Undo":
       return stepHistory(session, -1);
     case "Redo":

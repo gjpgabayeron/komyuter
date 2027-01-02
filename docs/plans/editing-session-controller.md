@@ -279,7 +279,7 @@ is a preview source; SaveCycle consumes `diffDocuments(base, working)`; `plottin
 deleted; drafts persist `{ documentId, baseVersion, baseFingerprint, working, selection }`.
 
 - [x] T118 Plotting intents (stops, chain, polyline, meta, snap) + drag pipeline
-- [ ] T119 Migrate `RouteMap`, `PropertiesPanel`, `PlotActionBar`, `RouteWorkspaceProvider`
+- [x] T119 Migrate `RouteMap`, `PropertiesPanel`, `PlotActionBar`, `RouteWorkspaceProvider`
       save adapter to the patch; delete `plottingStore` and the old `session/` controller
 - [ ] T120 Optional: batch `PATCH` direction endpoint behind the patch seam (shared contract,
       server handler, ADR-0020 amendment, integration tests)
@@ -460,7 +460,15 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
   `editing/snapRunner.ts` debounces the network call and registers as a session
   effect runner (`sessionStore` now holds a runner set);
   `tests/editing-plotting-session.test.ts` (16 tests). Admin suite: 108 files /
-  1013 tests passed; tsc 0; eslint 0 errors; prettier clean. T119 next. tsc 0; eslint 0 errors; prettier clean.
+  1013 tests passed; tsc 0; eslint 0 errors; prettier clean. T119 next.
+- 2027-01-02: Phase 4 T119 - the plotting UI runs on the session: `plotting/store.ts`
+  is a facade over `editing/sessionStore` (`lib/plottingStore.ts` deleted; the interim
+  `workspace/session/` controller replaced by `workspace/plotting/{types,routing,index}`);
+  `RouteMap`, `PropertiesPanel`, `PlotActionBar` and `RouteWorkspaceProvider` translate
+  every action into session intents, the save plan diffs the session documents and the
+  adopted direction (RA-34) adopts the server document into the session. Admin suite:
+  108 files / 1013 tests passed; tsc 0; eslint 0 errors; prettier clean. Phase 5 (T121)
+  next.
 
 ## Handoff prompt (paste to the next agent)
 

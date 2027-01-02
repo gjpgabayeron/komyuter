@@ -7,7 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
 import { STOP_TYPE_LABELS } from "@/features/routes/stopLabels";
 import { getStopShape } from "@/lib/stopShapes";

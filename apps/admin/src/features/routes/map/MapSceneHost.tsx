@@ -17,7 +17,7 @@ import {
   useRestrictionsQuery,
 } from "@/features/routes/useRouteQueries";
 import { DEFAULT_ROUTE_COLOR } from "@/features/routes/routeColors";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   buildRouteScene,
   MapRenderController,

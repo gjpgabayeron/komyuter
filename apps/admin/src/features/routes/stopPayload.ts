@@ -1,4 +1,4 @@
-import type { DraftStop } from "../../lib/plottingStore";
+import type { DraftStop } from "@/features/routes/workspace/plotting";
 import type { SaveStopPayload, StopEntity } from "./routesApi";
 
 /**

@@ -14,7 +14,7 @@ import {
   seedSessionDocument,
 } from "@/features/routes/workspace/editing";
 import { loadDraft } from "@/lib/draft";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { getWorkspaceBridge } from "@/lib/workspaceBridge";
 import {
   renderWorkspaceHarness,

@@ -4,7 +4,10 @@ import type {
   RouteDetail,
   StopEntity,
 } from "@/features/routes/routesApi";
-import type { DraftStop, RouteMetaDraft } from "@/lib/plottingStore";
+import type {
+  DraftStop,
+  RouteMetaDraft,
+} from "@/features/routes/workspace/plotting";
 import {
   anchorLabel,
   anchorToDraftStop,

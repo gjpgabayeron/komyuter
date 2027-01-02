@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
 import { loadDetourDraftFor } from "@/lib/draft";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 
 interface Deferred {
   promise: Promise<unknown>;

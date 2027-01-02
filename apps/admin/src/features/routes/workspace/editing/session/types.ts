@@ -497,6 +497,22 @@ export type SessionIntent =
       readonly at: number;
     }
   | { readonly type: "SetSnapState"; readonly status: SnapStatus }
+  | { readonly type: "SetSelection"; readonly selection: Selection }
+  | { readonly type: "ClearHistory" }
+  | { readonly type: "AdoptBaseVersion"; readonly version: number }
+  | { readonly type: "SyncBaseMeta" }
+  | {
+      readonly type: "AdoptServerDocument";
+      readonly document: DirectionDocument;
+      readonly at: number;
+    }
+  | {
+      readonly type: "RestoreLegacyDraft";
+      readonly document: DirectionDocument;
+      readonly base: DirectionDocument | null;
+      readonly pathStopIds: readonly EntityId[] | null;
+      readonly at: number;
+    }
   | { readonly type: "Undo" }
   | { readonly type: "Redo" }
   | {

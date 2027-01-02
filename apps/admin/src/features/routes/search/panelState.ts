@@ -1,4 +1,4 @@
-import type { PoiSearchStatus } from "@/lib/plottingStore";
+import type { PoiSearchStatus } from "@/features/routes/workspace/plotting";
 
 /**
  * The five answers the results plate can show (frame spec, "Five states of the

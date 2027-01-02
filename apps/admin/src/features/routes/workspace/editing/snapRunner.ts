@@ -26,10 +26,22 @@ export type SnapFetcher = (
 const defaultFetcher: SnapFetcher = (coordinates) => snapPreview(coordinates);
 
 let fetcher: SnapFetcher = defaultFetcher;
+let bound = false;
 
 /** Test seam: pass `null` to restore the Mapbox fetcher. */
 export function bindSnapFetcher(next: SnapFetcher | null): void {
+  bound = next !== null;
   fetcher = next ?? defaultFetcher;
+}
+
+/** True once a fetcher (the real one or a test seam) was bound. */
+export function snapFetcherBound(): boolean {
+  return bound;
+}
+
+/** Cancels a scheduled (debounced) snap request without touching state. */
+export function cancelPendingSnap(): void {
+  clearPending();
 }
 
 let snapTimer: ReturnType<typeof setTimeout> | null = null;

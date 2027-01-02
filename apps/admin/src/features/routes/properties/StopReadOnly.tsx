@@ -1,6 +1,6 @@
 import { DetailRow, DetailSection } from "@/components/shared/DetailList";
 import { pathFromConnections } from "@/lib/connections";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { STOP_TYPE_LABELS } from "../stopLabels";
 import { formatAttributionName } from "../attribution";
 import type { StopShape } from "./types";

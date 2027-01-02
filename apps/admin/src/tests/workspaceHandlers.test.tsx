@@ -9,7 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
 import { ApiError } from "@/lib/api";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   renderWorkspaceHarness,
   resetWorkspaceHarness,

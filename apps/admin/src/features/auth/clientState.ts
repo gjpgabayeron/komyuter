@@ -1,4 +1,4 @@
-import { resetEditingSession } from "@/features/routes/workspace/session";
+import { resetEditingSession } from "@/features/routes/workspace/plotting";
 import { clearOverviewCache } from "@/lib/overviewCache";
 import { queryClient } from "@/lib/queryClient";
 

@@ -14,7 +14,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { usePlottingStore, type BaseMapStyle } from "@/lib/plottingStore";
+import {
+  usePlottingStore,
+  type BaseMapStyle,
+} from "@/features/routes/workspace/plotting";
 import {
   useDetourEditor,
   useRestrictionEditor,
@@ -24,7 +27,7 @@ import {
   exitRestrictions,
   startNewRestriction,
   useEditingSession,
-} from "@/features/routes/workspace/session";
+} from "@/features/routes/workspace/plotting";
 import { cn } from "@/lib/utils";
 import { Plate } from "@/components/shared/Plate";
 import { STOP_TYPE_LABELS } from "@/features/routes/stopLabels";

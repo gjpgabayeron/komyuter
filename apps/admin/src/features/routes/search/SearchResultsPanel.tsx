@@ -3,7 +3,10 @@ import type { GeocodeHit } from "@komyuter/shared";
 import { Plate } from "@/components/shared/Plate";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { usePlottingStore, type PoiSearchStatus } from "@/lib/plottingStore";
+import {
+  usePlottingStore,
+  type PoiSearchStatus,
+} from "@/features/routes/workspace/plotting";
 import {
   insertionAnchorLabel,
   poiAnchorFor,

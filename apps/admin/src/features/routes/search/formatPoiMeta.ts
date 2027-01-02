@@ -1,5 +1,5 @@
 import type { CoordinatePair, GeocodeHit } from "@komyuter/shared";
-import type { DraftStop } from "@/lib/plottingStore";
+import type { DraftStop } from "@/features/routes/workspace/plotting";
 import type { Selection } from "@/lib/selection";
 import { distanceMeters } from "../poiScope";
 

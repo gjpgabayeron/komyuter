@@ -8,8 +8,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { loadDraft, saveDraft } from "@/lib/draft";
-import { usePlottingStore } from "@/lib/plottingStore";
-import type { DraftStop } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
+import type { DraftStop } from "@/features/routes/workspace/plotting";
 import {
   renderWorkspaceHarness,
   resetWorkspaceHarness,

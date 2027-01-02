@@ -1,6 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Plate } from "@/components/shared/Plate";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   openSession,
   useDetourEditor,

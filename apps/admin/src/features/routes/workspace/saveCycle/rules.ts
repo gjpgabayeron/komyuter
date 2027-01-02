@@ -3,7 +3,10 @@ import type { GeoLineString } from "@komyuter/shared";
 import { pathFromConnections, type Connection } from "@/lib/connections";
 import { ROUTE_COLORS } from "@/features/routes/routeColors";
 import { toStopInput } from "@/features/routes/stopPayload";
-import type { DraftStop, RouteMetaDraft } from "@/lib/plottingStore";
+import type {
+  DraftStop,
+  RouteMetaDraft,
+} from "@/features/routes/workspace/plotting";
 import type { CreateDirectionPayload } from "@/features/routes/routesApi";
 
 /** The Route metadata fields the cycle reads, whatever the source shape. */

@@ -12,7 +12,7 @@ import {
   usePlottingStore,
   visibleStopsForLayers,
   type DraftStop,
-} from "@/lib/plottingStore";
+} from "@/features/routes/workspace/plotting";
 import {
   BasemapController,
   CameraPaddingController,
@@ -54,7 +54,7 @@ import {
   mapClickRoute,
   openDetourEdit,
   readSessionSnapshot,
-} from "@/features/routes/workspace/session";
+} from "@/features/routes/workspace/plotting";
 import { nearestVertexIndex } from "@/features/restrictions/restrictionHelpers";
 import {
   useDetourEditing,

@@ -15,7 +15,7 @@ import {
   type LayerVisibility,
   SNAP_DEBOUNCE_MS,
   usePlottingStore,
-} from "@/lib/plottingStore";
+} from "@/features/routes/workspace/plotting";
 describe("selection helpers", () => {
   it("selectStop creates a stop selection", () => {
     expect(selectStop("stop-1")).toEqual({ type: "stop", stopId: "stop-1" });
@@ -33,6 +33,7 @@ describe("selection helpers", () => {
 describe("plottingStore", () => {
   beforeEach(() => {
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
 
   it("addStop appends a draft stop with an auto-default name (FR-028)", () => {
@@ -98,13 +99,14 @@ describe("plottingStore", () => {
     ]);
   });
 
-  it("setSnap merges partial snap state", () => {
+  it("setSnap publishes the status the session owns", () => {
     const { setSnap } = usePlottingStore.getState();
     setSnap({ status: "pending" });
+    expect(usePlottingStore.getState().snap.status).toBe("pending");
+    // Snap geometry is session-owned: a partial patch cannot fabricate it.
     setSnap({ snapped: true });
     const { snap } = usePlottingStore.getState();
-    expect(snap.status).toBe("pending");
-    expect(snap.snapped).toBe(true);
+    expect(snap.snapped).toBe(false);
     expect(snap.polyline).toBeNull();
   });
 
@@ -726,6 +728,7 @@ describe("snap-preview orchestration (FR-008/FR-009/FR-028)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
 
   afterEach(() => {
@@ -924,6 +927,7 @@ describe("snap-preview orchestration (FR-008/FR-009/FR-028)", () => {
 describe("undo/redo history wiring (FR-013)", () => {
   beforeEach(() => {
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
 
   it("addStop pushes stop_placed; undo removes the stop; redo restores it", () => {
@@ -1052,6 +1056,7 @@ describe("undo/redo history wiring (FR-013)", () => {
 describe("save-baseline dirty tracking (undo hides the save button)", () => {
   beforeEach(() => {
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
 
   const baselineStop = (id: string) => ({
@@ -1104,15 +1109,20 @@ describe("save-baseline dirty tracking (undo hides the save button)", () => {
     expect(usePlottingStore.getState().draftDirty).toBe(false);
   });
 
-  it("an edit outside the history model stays dirty even after undo-all", () => {
+  it("a reorder is an undoable edit: undo back to the baseline clears dirty", () => {
     const store = usePlottingStore.getState();
     store.setStops([baselineStop("a"), baselineStop("b"), baselineStop("c")]);
     store.setPolyline(polyline());
     store.captureSavedBaseline();
-    store.reorderStop(0, 2); // [b, c, a] — reorder records no history entry
+    store.reorderStop(0, 2); // [b, a, c] - a history entry on the session
     expect(usePlottingStore.getState().draftDirty).toBe(true);
-    usePlottingStore.getState().undo(); // nothing to undo — must stay dirty
-    expect(usePlottingStore.getState().draftDirty).toBe(true);
+    usePlottingStore.getState().undo();
+    expect(usePlottingStore.getState().draftDirty).toBe(false);
+    expect(usePlottingStore.getState().stops.map((stop) => stop.id)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
   });
 
   it("draftMatchesBaseline compares stops and polyline by value", () => {
@@ -1167,6 +1177,7 @@ describe("save-baseline dirty tracking (undo hides the save button)", () => {
 describe("merged first-commit undo (null previous path)", () => {
   beforeEach(() => {
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
   it("undo of the first auto-committed placement clears the path entirely", async () => {
     vi.useFakeTimers();
@@ -1200,6 +1211,7 @@ describe("merged first-commit undo (null previous path)", () => {
 describe("stop property + connection undo (stop_props_changed)", () => {
   beforeEach(() => {
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
 
   it("undo/redo restores and re-applies a stop name edit", () => {
@@ -1366,6 +1378,7 @@ describe("loop closure (FR-004 / loop-close bug)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
 
   afterEach(() => {
@@ -1431,6 +1444,7 @@ describe("connection edits preserve road geometry (loop/None bug)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
 
   afterEach(() => {
@@ -1598,6 +1612,7 @@ describe("draft restore association race (rewired chain + stale path)", () => {
   beforeEach(() => {
     bindSnapFetcher(null);
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
     vi.useFakeTimers();
   });
 
@@ -1704,6 +1719,7 @@ describe("draft restore association race (rewired chain + stale path)", () => {
 describe("loop-end removal re-closes the chain", () => {
   beforeEach(() => {
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
 
   it("removing the LAST stop of a closed loop reconnects prev→first", () => {
@@ -1755,6 +1771,7 @@ describe("loop-end removal re-closes the chain", () => {
 describe("custom chain durability (no silent consecutive rebuild)", () => {
   beforeEach(() => {
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
 
   const edgeKey = (c: { from: string; to: string }) => `${c.from}->${c.to}`;
@@ -1849,6 +1866,7 @@ describe("custom chain durability (no silent consecutive rebuild)", () => {
   it("reorderStop refuses out-of-range indices and same-order moves without dirtying", () => {
     const s = usePlottingStore.getState();
     s.reset();
+    s.openRoute("route-test");
     s.addStop([122.5, 10.7]);
     s.addStop([122.51, 10.71]);
     s.addStop([122.52, 10.72]);
@@ -1907,6 +1925,7 @@ describe("cache seed (Phase 2 — instant edit paint)", () => {
 
   beforeEach(() => {
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
 
   it("seedFromOverview populates stops + polyline + baseline with directionId null", () => {
@@ -1940,6 +1959,7 @@ describe("cache seed (Phase 2 — instant edit paint)", () => {
   });
 
   it("seedFromOverview is a no-op with no route open", () => {
+    usePlottingStore.getState().reset();
     usePlottingStore.getState().seedFromOverview(seed);
     const state = usePlottingStore.getState();
     expect(state.seedSource).toBeNull();
@@ -2092,6 +2112,7 @@ describe("rewired chain and the clean predicate (M-13)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
   });
 
   afterEach(() => {
@@ -2140,6 +2161,11 @@ describe("rewired chain and the clean predicate (M-13)", () => {
 });
 
 describe("adding a place as a stop (L-6)", () => {
+  beforeEach(() => {
+    usePlottingStore.getState().reset();
+    usePlottingStore.getState().openRoute("route-test");
+  });
+
   const HIT = {
     id: "poi-1",
     name: "Iloilo Market",
@@ -2177,6 +2203,7 @@ describe("adding a place as a stop (L-6)", () => {
   it("refuses every stop mutator for an Account that may not edit routes", () => {
     const s = usePlottingStore.getState();
     s.reset();
+    s.openRoute("route-test");
     s.addStop([122.5, 10.7]);
     s.addStop([122.51, 10.71]);
     s.captureSavedBaseline();
@@ -2206,6 +2233,7 @@ describe("stale and no-op edit events (SM-005/SM-006)", () => {
   it("updateStop/removeStop/setStopLinks on an unknown stop change nothing", () => {
     const s = usePlottingStore.getState();
     s.reset();
+    s.openRoute("route-test");
     s.setEditAllowed(true);
     s.addStop([122.5, 10.7]);
     s.addStop([122.51, 10.71]);
@@ -2231,6 +2259,7 @@ describe("stale and no-op edit events (SM-005/SM-006)", () => {
   it("updateStop with an empty patch or unchanged location does not dirty a clean draft", () => {
     const s = usePlottingStore.getState();
     s.reset();
+    s.openRoute("route-test");
     s.setEditAllowed(true);
     s.addStop([122.5, 10.7]);
     s.addStop([122.51, 10.71]);

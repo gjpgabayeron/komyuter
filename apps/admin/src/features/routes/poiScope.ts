@@ -1,5 +1,8 @@
 import type { CoordinatePair, GeocodeHit } from "@komyuter/shared";
-import type { MapViewport, ViewportBounds } from "@/lib/plottingStore";
+import type {
+  MapViewport,
+  ViewportBounds,
+} from "@/features/routes/workspace/plotting";
 import type { CameraPadding } from "@/features/routes/workspace/geometry";
 import { normalisePlaceName } from "./poiConfidence";
 

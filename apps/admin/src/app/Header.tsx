@@ -19,7 +19,7 @@ import { CHANGE_PASSWORD_PATH } from "@/features/auth/forcedPasswordChange";
 import { getDisplayName, getInitials } from "@/features/auth/session";
 import { getSectionByPath, canSeeSection } from "@/lib/sections";
 import { useCapabilities } from "@/features/auth/useCapabilities";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { useRouteQuery } from "@/features/routes/useRouteQueries";
 import { getWorkspaceBridge } from "@/lib/workspaceBridge";
 import { RouteHeader } from "./RouteHeader";

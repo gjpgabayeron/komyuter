@@ -1,5 +1,8 @@
 import type { DraftBase } from "@/lib/draft";
-import type { DraftStop, RouteMetaDraft } from "@/lib/plottingStore";
+import type {
+  DraftStop,
+  RouteMetaDraft,
+} from "@/features/routes/workspace/plotting";
 import {
   chainConnections,
   chainStops,

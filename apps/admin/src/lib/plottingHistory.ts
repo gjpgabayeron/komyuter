@@ -1,7 +1,7 @@
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
 import type { Connection } from "./connections";
 import { connectionsFromStops } from "./connections";
-import type { DraftStop } from "./plottingStore";
+import type { DraftStop } from "@/features/routes/workspace/plotting";
 
 /** Non-location stop attributes that are undoable as property edits. */
 export type StopPropsPatch = Partial<

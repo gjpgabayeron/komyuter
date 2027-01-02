@@ -9,7 +9,7 @@ import {
   setStopLink,
   type Connection,
 } from "@/lib/connections";
-import type { DraftStop } from "@/lib/plottingStore";
+import type { DraftStop } from "@/features/routes/workspace/plotting";
 
 const stop = (id: string, location: CoordinatePair): DraftStop => ({
   id,

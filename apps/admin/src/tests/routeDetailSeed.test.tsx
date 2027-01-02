@@ -2,7 +2,7 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CoordinatePair } from "@komyuter/shared";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { useRouteDetailSeed } from "@/features/routes/useRouteDetailSeed";
 import type { RouteDetail } from "@/features/routes/routesApi";
 

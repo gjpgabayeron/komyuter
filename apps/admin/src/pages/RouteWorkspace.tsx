@@ -3,7 +3,7 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { SaveIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { dialogOwnsKeyboard } from "@/lib/keyboardGate";
 import { RouteMap } from "@/features/routes/RouteMap";
 import { MapProvider } from "react-map-gl/maplibre";
@@ -45,7 +45,7 @@ import {
   runEscape,
   undoEditing,
   useEditingSession,
-} from "@/features/routes/workspace/session";
+} from "@/features/routes/workspace/plotting";
 
 /** The focus layout a clicked route is framed into (overview → focus). */
 const FOCUS_LAYOUT = deriveWorkspaceLayout({

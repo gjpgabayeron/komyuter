@@ -14,3 +14,4 @@ export * from "./detourEditor";
 export * from "./detourValidation";
 export * from "./plottingEditor";
 export * from "./savePlan";
+export * from "./snapRunner";

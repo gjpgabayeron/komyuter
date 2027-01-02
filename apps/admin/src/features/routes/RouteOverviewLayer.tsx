@@ -8,7 +8,7 @@ import type {
 import type { GeoLineString } from "@komyuter/shared";
 import { useOverviewQuery } from "./useRouteQueries";
 import { QueryError } from "@/components/shared/QueryError";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   ensureGeoJsonSource,
   lineLayerSpec,

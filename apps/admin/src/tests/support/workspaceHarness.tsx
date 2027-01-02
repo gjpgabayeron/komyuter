@@ -17,7 +17,7 @@ import {
   resetSessionStore,
 } from "@/features/routes/workspace/editing";
 import { useDetourPreviewStore } from "@/features/detours/detourPreview";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   RouteWorkspaceProvider,
   useRouteWorkspace,

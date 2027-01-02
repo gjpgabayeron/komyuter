@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { Link } from "react-router-dom";
 import { queryClient } from "@/lib/queryClient";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   Probe,
   renderWorkspaceHarness,

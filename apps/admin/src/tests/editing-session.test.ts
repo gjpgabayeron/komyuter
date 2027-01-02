@@ -2,7 +2,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistoryEntry } from "@/lib/plottingHistory";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   beginDetourEdit,
   closeDetourEditor,
@@ -44,7 +44,7 @@ import {
   undoEditing,
   useEditingSession,
   type SessionSnapshot,
-} from "@/features/routes/workspace/session";
+} from "@/features/routes/workspace/plotting";
 
 function snapshot(overrides: Partial<SessionSnapshot> = {}): SessionSnapshot {
   return {

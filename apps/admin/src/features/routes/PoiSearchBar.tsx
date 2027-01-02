@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { MapPinned, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { usePlottingStore, type PoiSearchStatus } from "@/lib/plottingStore";
+import {
+  usePlottingStore,
+  type PoiSearchStatus,
+} from "@/features/routes/workspace/plotting";
 import type { CameraPadding } from "@/features/routes/workspace/geometry";
 import { WORKSPACE_GEOMETRY } from "@/features/routes/workspace/geometry";
 import { searchPlaces } from "./geocodeApi";

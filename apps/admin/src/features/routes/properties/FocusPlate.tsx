@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { DetailRow, DetailSection } from "@/components/shared/DetailList";
 import { QueryError } from "@/components/shared/QueryError";
 import { Plate } from "@/components/shared/Plate";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
 import { useOverviewQuery, useRoutesQuery } from "../useRouteQueries";
 

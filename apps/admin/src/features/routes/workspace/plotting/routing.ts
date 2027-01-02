@@ -1,15 +1,39 @@
+import { clearSelection } from "@/lib/selection";
+import { usePlottingStore } from "./store";
+import { hideDetourPreview } from "@/features/detours/detourPreview";
+import type { Restriction } from "@komyuter/shared";
 import {
+  beginDetourEdit,
+  beginDetourNew,
+  canRedo as sessionCanRedo,
+  canUndo as sessionCanUndo,
+  closeDetourEditor,
   detourEditor,
+  detourEditorEditId,
   detourUi,
+  dispatchSession,
+  enterRestrictions as enterRestrictionsEditor,
+  leaveRestrictionEditor as leaveRestrictionEditorCommand,
+  openSession,
+  requestExitRestriction,
+  requestSelectRestriction as requestSelectRestrictionCommand,
+  requestStartNewRestriction,
+  resetDetourUi,
+  resetRestrictionEditor,
+  resetSessionStore,
   restrictionEditor,
+  useDetourEditor,
+  useDetourUiStore,
+  useRestrictionEditor,
+  useSessionStore,
 } from "@/features/routes/workspace/editing";
-import { usePlottingStore } from "@/lib/plottingStore";
 
 /**
- * The editing session: the live flags of the four stores that decide "which
- * editor is live". Every routing decision (map clicks, Esc, undo/redo, save
- * gating, reset) is a pure function of this snapshot — the single place the
- * precedence between the editors is written down.
+ * The editing-session routing layer: the live flags of the stores that decide
+ * "which editor is live", and the commands that act on that answer. Every
+ * routing decision (map clicks, Esc, undo/redo, save gating, reset) is a pure
+ * function of `SessionSnapshot` — the single place the precedence between the
+ * editors is written down.
  */
 export interface SessionSnapshot {
   routeId: string | null;
@@ -52,7 +76,6 @@ export function readSessionSnapshot(): SessionSnapshot {
     restrictionDetourId: restriction.detourId,
     restrictionSaving: restriction.saving,
     restrictionDirty: restriction.editing && restriction.dirty,
-    // (view.dirty is the open transaction's dirtiness; see restrictionEditor)
   };
 }
 
@@ -171,7 +194,7 @@ export function escapeAction(
   return { kind: "ignore" };
 }
 
-/** True while any of the four stores has a write in flight. */
+/** True while any of the stores has a write in flight. */
 export function isSessionSaving(snapshot: SavingFlags): boolean {
   return snapshot.saving || snapshot.detourSaving || snapshot.restrictionSaving;
 }
@@ -190,4 +213,183 @@ export function isSessionDirty(
     snapshot.detourTouched ||
     snapshot.restrictionDirty
   );
+}
+
+export interface EditingSession {
+  activeEditor: ActiveEditor;
+  saving: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  undo: () => void;
+  redo: () => void;
+}
+
+/**
+ * Reactive view of the editing session for components that render from it
+ * (the toolbar's undo/redo readiness, the save button's disabled state). It
+ * subscribes to primitives only, so it never re-renders on unrelated store
+ * changes, and every decision comes from the snapshot above.
+ */
+export function useEditingSession(): EditingSession {
+  const routeId = usePlottingStore((s) => s.routeId);
+  const saving = usePlottingStore((s) => s.saving);
+  const history = usePlottingStore((s) => s.history);
+  const detour = useDetourEditor();
+  const detourSaving = useDetourUiStore((s) => s.saving);
+  const session = useSessionStore((s) => openSession(s.session));
+  const restriction = useRestrictionEditor();
+  const restrictionEditing = restriction.editing;
+  const restrictionSaving = restriction.saving;
+  const detourOpen = detour !== null;
+  const detourInTransaction = session !== null && session.transaction !== null;
+
+  const flags: Pick<
+    SessionSnapshot,
+    | "routeId"
+    | "saving"
+    | "detourOpen"
+    | "detourSaving"
+    | "restrictionEditing"
+    | "restrictionSaving"
+  > = {
+    routeId,
+    saving,
+    detourOpen,
+    detourSaving,
+    restrictionEditing,
+    restrictionSaving,
+  };
+  const editor = activeEditor(flags);
+  const busy = isSessionSaving(flags);
+  const canUndo =
+    !busy &&
+    (editor === "detour"
+      ? detourInTransaction && sessionCanUndo(session)
+      : editor === "plotting"
+        ? history.past.length > 0
+        : false);
+  const canRedo =
+    !busy &&
+    (editor === "detour"
+      ? detourInTransaction && sessionCanRedo(session)
+      : editor === "plotting"
+        ? history.future.length > 0
+        : false);
+
+  return {
+    activeEditor: editor,
+    saving: busy,
+    canUndo,
+    canRedo,
+    undo: undoEditing,
+    redo: redoEditing,
+  };
+}
+
+/** Leaves the restriction editor through its discard guard, then runs `after`. */
+export function leaveRestrictionEditor(after?: () => void): boolean {
+  return leaveRestrictionEditorCommand(after);
+}
+
+export function openDetourEdit(detourId: string): void {
+  leaveRestrictionEditor(() => {
+    usePlottingStore.getState().setSelection(clearSelection);
+    beginDetourEdit(detourId);
+  });
+}
+
+export function openDetourNew(): void {
+  leaveRestrictionEditor(() => {
+    usePlottingStore.getState().setSelection(clearSelection);
+    beginDetourNew();
+  });
+}
+
+export function closeDetour(): void {
+  closeDetourEditor();
+}
+
+export function enterRestrictions(): void {
+  usePlottingStore.getState().setTool("select");
+  enterRestrictionsEditor(detourEditorEditId() ?? null);
+}
+
+export function exitRestrictions(): void {
+  usePlottingStore.getState().setTool("select");
+  requestExitRestriction();
+}
+
+export function startNewRestriction(): void {
+  requestStartNewRestriction();
+}
+
+export function requestSelectRestriction(restriction: Restriction): void {
+  requestSelectRestrictionCommand(restriction);
+}
+
+export function undoEditing(): void {
+  const snapshot = readSessionSnapshot();
+  switch (undoTarget(snapshot)) {
+    case "detour":
+      dispatchSession({ type: "Undo" });
+      break;
+    case "plotting":
+      usePlottingStore.getState().undo();
+      break;
+    case "none":
+      break;
+  }
+}
+
+export function redoEditing(): void {
+  const snapshot = readSessionSnapshot();
+  switch (redoTarget(snapshot)) {
+    case "detour":
+      dispatchSession({ type: "Redo" });
+      break;
+    case "plotting":
+      usePlottingStore.getState().redo();
+      break;
+    case "none":
+      break;
+  }
+}
+
+export function runEscape(context: EscapeContext): EscapeAction["kind"] {
+  const action = escapeAction(readSessionSnapshot(), context);
+  switch (action.kind) {
+    case "exitRestriction":
+      requestExitRestriction();
+      break;
+    case "clearStopSelection":
+      usePlottingStore.getState().setSelection(clearSelection);
+      break;
+    case "closeDetour":
+      closeDetourEditor();
+      break;
+    case "clearSearch":
+      usePlottingStore.getState().clearSearchSession();
+      break;
+    case "clearFocus":
+      usePlottingStore.getState().setFocusedRouteId(null);
+      break;
+    case "closeRoute":
+    case "ignore":
+      break;
+  }
+  return action.kind;
+}
+
+export function closeAllEditors(): void {
+  if (detourEditorEditId() !== undefined) closeDetourEditor();
+  hideDetourPreview();
+  resetRestrictionEditor();
+}
+
+export function resetEditingSession(): void {
+  usePlottingStore.getState().reset();
+  resetDetourUi(false);
+  hideDetourPreview();
+  resetRestrictionEditor(true);
+  resetSessionStore();
 }

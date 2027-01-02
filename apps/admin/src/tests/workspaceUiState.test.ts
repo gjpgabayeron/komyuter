@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deriveUiState } from "@/lib/plottingStore";
+import { deriveUiState } from "@/features/routes/workspace/plotting";
 
 /** The four-state machine (empty / overview / focus / edit) — pure derivation. */
 describe("deriveUiState (workspace state machine)", () => {

@@ -1,3 +1,4 @@
+import { diffDocuments } from "../document/diff";
 import { documentFingerprint } from "../document/fingerprint";
 import {
   sameEntityId,
@@ -13,7 +14,7 @@ import type {
   SessionState,
 } from "./types";
 
-/** Derived questions about a session — never stored as flags. */
+/** Derived questions about a session â€” never stored as flags. */
 
 export function openSession(state: SessionState): EditingSession | null {
   return state.status === "open" ? state.session : null;
@@ -22,6 +23,23 @@ export function openSession(state: SessionState): EditingSession | null {
 /** The single answer to "is the working copy different from the base?". */
 export function isDirty(session: EditingSession): boolean {
   return documentFingerprint(session.working) !== session.base.fingerprint;
+}
+
+/**
+ * Whether the Direction itself (stops, polyline, connections, label) changed,
+ * ignoring Route metadata, detours and restrictions. This is what the old
+ * store called `draftDirty`: a metadata-only edit must not trigger a Direction
+ * write (W7/H-A).
+ */
+export function isDirectionDirty(session: EditingSession): boolean {
+  const patch = diffDocuments(session.base.document, session.working);
+  return (
+    patch.direction !== null ||
+    patch.stops.reordered ||
+    patch.stops.creates.length > 0 ||
+    patch.stops.updates.length > 0 ||
+    patch.stops.deletes.length > 0
+  );
 }
 
 /** Canonical key of a preview restriction draft (fixed field order). */

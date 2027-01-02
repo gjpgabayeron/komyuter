@@ -1,6 +1,6 @@
 import type { GeocodeHit } from "@komyuter/shared";
 import { Marker } from "react-map-gl/maplibre";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { SIGNBOARD_BLUE } from "./constants";
 import { PoiPin } from "./PoiPin";
 import { candidatesToDraw, pinSizeForZoom } from "../poiScope";

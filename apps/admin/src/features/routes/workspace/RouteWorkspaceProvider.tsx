@@ -15,11 +15,12 @@ import {
   bindSnapFetcher,
   cancelPendingSnap,
   deriveUiState,
+  syncBaseMeta,
   usePlottingStore,
   type RouteMetaDraft,
   type SnapState,
   type WorkspaceUiState,
-} from "@/lib/plottingStore";
+} from "@/features/routes/workspace/plotting";
 import { clearSelection } from "@/lib/selection";
 import {
   clearDraft,
@@ -33,18 +34,19 @@ import { useAuth } from "@/features/auth/auth";
 import { useCapabilities } from "@/features/auth/useCapabilities";
 import {
   dispatchSession,
+  documentFromRouteDetail,
   isDetourEditing,
   openSession,
   serializeSession,
   sessionState,
   useDetourEditor,
 } from "@/features/routes/workspace/editing";
-import { closeAllEditors, isSessionDirty } from "./session";
+import { closeAllEditors, isSessionDirty } from "./plotting";
 import { useDetourSave } from "@/features/detours/useDetourSave";
 import { useRestrictionEditor } from "@/features/routes/workspace/editing";
 import { useRestrictionSave } from "@/features/restrictions/useRestrictionSave";
 import type { DraftBase, DraftPayload, DraftSummary } from "@/lib/draft";
-import type { DraftStop } from "@/lib/plottingStore";
+import type { DraftStop } from "@/features/routes/workspace/plotting";
 import { connectionsFromStops } from "@/lib/connections";
 import type {
   DirectionEntity,
@@ -432,6 +434,9 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     if (storeMeta === null || !sameRouteMeta(storeMeta, loaded)) {
       usePlottingStore.getState().setRouteMeta(loaded);
     }
+    // The loaded metadata is the metadata baseline of the session document
+    // (ADR-0039): a refetch is not a local edit.
+    syncBaseMeta();
   }, [routeQuery.data, routeId]);
 
   // Persist the Draft whenever there are unsaved changes and a route is open.
@@ -450,11 +455,11 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       const seedKey = `${state.routeId}/${state.directionId}`;
       const cycle = cycleRef.current;
       const baseMeta = cycle?.state().baseMeta ?? null;
-      if (
-        state.savedBaseline &&
-        cycle &&
-        cycle.state().baseSeedKey !== seedKey
-      ) {
+      if (state.savedBaseline && cycle) {
+        // The session's base IS the frozen ancestor (a clean re-seed only ever
+        // replaces it with the same content, and a dirty session keeps it), so
+        // the cycle follows the session base instead of freezing its own copy.
+        // A base the cycle adopted for this same Route/Direction (RA-34) stays.
         cycle.update({
           baseSeedKey: seedKey,
           base: {
@@ -1155,17 +1160,24 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         await usePlottingStore.getState().resolvePendingSnap();
       },
     },
-    // Temporary bridge (T119): the direction/stops/meta halves still come from
-    // the plotting store, the detour/restriction halves from the session.
+    // The save plan diffs the session's own document pair (base → working):
+    // stops, chain, path, metadata, detours and restrictions in one patch.
     documents: () => {
       const session = openSession(sessionState());
+      if (session) {
+        return {
+          base: session.base.document,
+          working: session.working,
+          pathStopIds: session.pathStopIds
+            ? session.pathStopIds.map((id) => id.value)
+            : null,
+        };
+      }
       const cycle = cycleRef.current;
       return documentsFromStore(
         liveSaveState(),
         cycle?.getBase() ?? null,
-        session
-          ? { base: session.base.document, working: session.working }
-          : null,
+        null,
         cycle?.state().baseMeta ?? null,
       );
     },
@@ -1289,6 +1301,8 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
   ): void => {
     if (usePlottingStore.getState().routeId === startRouteId) {
       usePlottingStore.getState().setRouteMeta(metadata.meta);
+      // The persisted metadata is now the metadata baseline.
+      syncBaseMeta();
     }
     // M4: the metadata-only slot is now the persisted content.
     if (metadata.kind === "written" && userId && startRouteId) {
@@ -1345,6 +1359,16 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
           return;
         }
         usePlottingStore.getState().setDirectionId(directionId);
+        if (routeQuery.data) {
+          const adopted = documentFromRouteDetail(routeQuery.data, directionId);
+          if (adopted) {
+            dispatchSession({
+              type: "AdoptServerDocument",
+              document: adopted,
+              at: Date.now(),
+            });
+          }
+        }
         if (userId && startRouteId) clearDraft(userId, startRouteId, null);
         toast.message(
           "This route already has a direction. Your draft is now attached to it — review and save again.",

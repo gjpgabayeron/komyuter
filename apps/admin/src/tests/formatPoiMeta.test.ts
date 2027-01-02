@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DraftStop } from "@/lib/plottingStore";
+import type { DraftStop } from "@/features/routes/workspace/plotting";
 import { clearSelection } from "@/lib/selection";
 import {
   formatDistance,

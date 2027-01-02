@@ -1,5 +1,5 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
-import type { WorkspaceUiState } from "@/lib/plottingStore";
+import type { WorkspaceUiState } from "@/features/routes/workspace/plotting";
 import { WORKSPACE_GEOMETRY, type WorkspaceLayout } from "./geometry";
 import { REVEAL_DURATION_MS, REVEAL_EASING_CSS } from "./motion";
 

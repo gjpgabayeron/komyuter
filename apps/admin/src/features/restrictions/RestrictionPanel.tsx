@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Plate } from "@/components/shared/Plate";
 import { DetailRow, DetailSection } from "@/components/shared/DetailList";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { formatAttributionName } from "@/features/routes/attribution";
 import {
   useDetoursQuery,

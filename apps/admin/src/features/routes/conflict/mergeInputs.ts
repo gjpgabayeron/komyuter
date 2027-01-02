@@ -1,7 +1,10 @@
 import type { GeoLineString } from "@komyuter/shared";
 import type { DraftBase } from "@/lib/draft";
 import type { MergeAnchor, MergePolyline, MergeSnapshot } from "@/lib/merge";
-import type { DraftStop, RouteMetaDraft } from "@/lib/plottingStore";
+import type {
+  DraftStop,
+  RouteMetaDraft,
+} from "@/features/routes/workspace/plotting";
 import type { DirectionEntity, RouteDetail, StopEntity } from "../routesApi";
 
 /**

@@ -8,7 +8,10 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GeocodeHit } from "@komyuter/shared";
-import { usePlottingStore, type MapViewport } from "@/lib/plottingStore";
+import {
+  usePlottingStore,
+  type MapViewport,
+} from "@/features/routes/workspace/plotting";
 import { PoiSearchBar } from "@/features/routes/PoiSearchBar";
 import type { SearchResponse } from "@/features/routes/geocodeApi";
 import { searchPlaces } from "@/features/routes/geocodeApi";

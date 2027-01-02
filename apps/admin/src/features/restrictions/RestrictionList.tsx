@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Plate } from "@/components/shared/Plate";
 import { QueryError } from "@/components/shared/QueryError";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   useDetoursQuery,
   useDirectionsQuery,

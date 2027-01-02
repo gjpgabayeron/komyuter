@@ -20,7 +20,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isStopSelected, clearSelection, selectStop } from "@/lib/selection";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { projectPointOnPolyline } from "@komyuter/shared";
 import { getStopShape, type StopShape } from "@/lib/stopShapes";
 import { SHAPE_CLASS } from "./map/constants";

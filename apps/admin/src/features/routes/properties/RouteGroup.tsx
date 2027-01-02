@@ -4,7 +4,7 @@ import { DetailRow, DetailSection } from "@/components/shared/DetailList";
 import { SectionLabel } from "@/components/shared/SectionLabel";
 import { polylineDistanceMeters } from "@komyuter/shared";
 import { formatDistance } from "@/lib/coords";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { useFareConfigsQuery } from "@/features/fares/queries";
 import { formatAttributionName } from "../attribution";
 import { FareConfigSelect } from "../FareConfigSelect";

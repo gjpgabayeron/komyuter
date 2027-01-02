@@ -8,7 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { ApiError } from "@/lib/api";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { queryClient } from "@/lib/queryClient";
 import {
   deferred,

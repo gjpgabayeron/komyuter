@@ -10,7 +10,7 @@ import {
 } from "@/features/routes/useRouteQueries";
 import { useAuth } from "@/features/auth/auth";
 import { ApiError } from "@/lib/api";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { routeKeys } from "@/lib/queryKeys";
 import {
   detourDraft,

@@ -1,7 +1,10 @@
 import type { GeoLineString } from "@komyuter/shared";
 import type { SerializedSession } from "@/features/routes/workspace/editing/session/types";
 import type { Connection } from "./connections";
-import type { DraftStop, RouteMetaDraft } from "./plottingStore";
+import type {
+  DraftStop,
+  RouteMetaDraft,
+} from "@/features/routes/workspace/plotting";
 import type { HistoryStack } from "./plottingHistory";
 
 /**

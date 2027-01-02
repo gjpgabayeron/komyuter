@@ -3,7 +3,7 @@ import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DetailRow, DetailSection } from "@/components/shared/DetailList";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { formatAttributionName } from "../attribution";
 import { StopEditor } from "./StopEditor";
 import { StopReadOnly } from "./StopReadOnly";

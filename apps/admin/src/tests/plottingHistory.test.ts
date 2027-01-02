@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CoordinatePair, GeoLineString } from "@komyuter/shared";
-import type { DraftStop } from "@/lib/plottingStore";
+import type { DraftStop } from "@/features/routes/workspace/plotting";
 import { edgeId } from "@/lib/connections";
 import {
   canRedo,

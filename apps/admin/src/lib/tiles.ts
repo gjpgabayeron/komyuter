@@ -1,4 +1,4 @@
-import type { BaseMapStyle } from "./plottingStore";
+import type { BaseMapStyle } from "@/features/routes/workspace/plotting";
 
 /** Default map center: Iloilo City proper (lng, lat). */
 export const ILOILO_CITY: [number, number] = [122.5645, 10.693];

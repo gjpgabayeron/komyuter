@@ -9,7 +9,7 @@ import {
   seedSessionDocument,
   setDetourLabel,
 } from "@/features/routes/workspace/editing";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { queryClient } from "@/lib/queryClient";
 import { routeKeys } from "@/lib/queryKeys";
 import type { RouteDetail, StopEntity } from "@/features/routes/routesApi";

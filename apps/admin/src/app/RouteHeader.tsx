@@ -28,7 +28,7 @@ import { toast } from "sonner";
 import { QueryError } from "@/components/shared/QueryError";
 import { cn } from "@/lib/utils";
 import { filterDetours, filterRoutes } from "@/lib/headerSearch";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { getWorkspaceBridge } from "@/lib/workspaceBridge";
 import { useWorkspaceAccess } from "@/features/auth/useCapabilities";
 import {
@@ -42,7 +42,7 @@ import {
   closeDetour,
   openDetourEdit,
   openDetourNew,
-} from "@/features/routes/workspace/session";
+} from "@/features/routes/workspace/plotting";
 import {
   useDeleteDetourMutation,
   useDetoursQuery,

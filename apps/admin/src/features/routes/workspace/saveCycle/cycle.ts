@@ -233,7 +233,7 @@ export class SaveCycle {
 
     let savedDirection:
       import("@/features/routes/routesApi").DirectionSaveResult | undefined;
-    if (initial.draftDirty) {
+    if (initial.draftDirty || plan.hasDirectionChanges) {
       const dirResult = await this.saveDirectionHalf(context, false);
       if (dirResult.kind === "stop") {
         if (dirResult.direction) applied.direction = dirResult.direction;

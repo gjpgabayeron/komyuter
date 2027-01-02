@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { ApiError } from "@/lib/api";
 import {
   useCreateRestrictionMutation,

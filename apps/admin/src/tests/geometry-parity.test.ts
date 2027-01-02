@@ -10,7 +10,7 @@ import {
   type DetourStop,
 } from "@/features/routes/workspace/editing";
 import { validateDirectionSave } from "@/features/routes/workspace/saveCycle/rules";
-import type { DraftStop } from "@/lib/plottingStore";
+import type { DraftStop } from "@/features/routes/workspace/plotting";
 
 const anchor = (coordinate: CoordinatePair): DetourAnchor => ({
   coordinate,

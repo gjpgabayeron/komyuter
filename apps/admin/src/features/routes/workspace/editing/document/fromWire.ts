@@ -89,8 +89,8 @@ export interface WireDirectionDetail {
   readonly is_active: boolean;
   readonly version: number;
   readonly stops: readonly WireStop[];
-  readonly detours: readonly WireDetour[];
-  readonly restrictions: readonly WireRestriction[];
+  readonly detours?: readonly WireDetour[];
+  readonly restrictions?: readonly WireRestriction[];
 }
 
 export interface WireRouteDetail {
@@ -125,11 +125,11 @@ function stopFromWire(stop: WireStop): StopLink {
     name: stop.name,
     type: stop.type,
     location: pointCoordinates(stop.location),
-    isGuaranteedService: stop.is_guaranteed_service,
-    arMarkerEnabled: stop.ar_marker_enabled,
-    landmarkHint: stop.landmark_hint,
-    notes: stop.notes,
-    isActive: stop.is_active,
+    isGuaranteedService: stop.is_guaranteed_service ?? false,
+    arMarkerEnabled: stop.ar_marker_enabled ?? false,
+    landmarkHint: stop.landmark_hint ?? null,
+    notes: stop.notes ?? null,
+    isActive: stop.is_active ?? true,
   };
 }
 
@@ -178,18 +178,18 @@ export function documentFromRouteDetail(
     id: direction.direction_id,
     version: direction.version,
     routeId: route.route_id,
-    label: direction.label,
+    label: direction.label ?? "",
     meta: {
-      name: route.name,
-      shortName: route.short_name,
+      name: route.name ?? "",
+      shortName: route.short_name ?? "",
       color: route.color ?? "",
-      isActive: route.is_active,
-      fareConfigId: route.fare_config_id,
+      isActive: route.is_active ?? true,
+      fareConfigId: route.fare_config_id ?? null,
     },
     polyline,
     stops,
     connections: chainConnections(stops, polyline),
-    detours: direction.detours.map(detourFromWire),
-    restrictions: direction.restrictions.map(restrictionFromWire),
+    detours: (direction.detours ?? []).map(detourFromWire),
+    restrictions: (direction.restrictions ?? []).map(restrictionFromWire),
   };
 }

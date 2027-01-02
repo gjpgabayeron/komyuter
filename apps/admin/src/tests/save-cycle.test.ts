@@ -7,7 +7,10 @@ import {
 } from "@komyuter/shared/contracts";
 import { api, ApiError, AUTH_TOKEN_KEY } from "@/lib/api";
 import type { DraftBase } from "@/lib/draft";
-import type { DraftStop, RouteMetaDraft } from "@/lib/plottingStore";
+import type {
+  DraftStop,
+  RouteMetaDraft,
+} from "@/features/routes/workspace/plotting";
 import {
   replaceDirection,
   saveDirection,

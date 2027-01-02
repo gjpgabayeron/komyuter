@@ -9,7 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadDraft } from "@/lib/draft";
 import { queryClient } from "@/lib/queryClient";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   Probe,
   renderWorkspaceHarness,

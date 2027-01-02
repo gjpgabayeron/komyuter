@@ -17,7 +17,7 @@ import {
   setStoredToken,
 } from "@/lib/api";
 import { queryClient } from "@/lib/queryClient";
-import { usePlottingStore } from "@/lib/plottingStore";
+import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import {
   resetDetourUi,
   resetRestrictionEditor,
