@@ -26,6 +26,7 @@ import {
   validateDirectionSave,
   type MetadataWriteRequest,
   type SaveCycleContext,
+  documentsFromStore,
   type SaveCycleDeps,
   type SaveCycleStoreState,
 } from "@/features/routes/workspace/saveCycle";
@@ -180,11 +181,19 @@ function makeCycle(
 ) {
   const live = options.live ?? storeState();
   const context = options.context ?? contextState();
+  const cycleRef: { current?: SaveCycle } = {};
   const deps: SaveCycleDeps = {
     store: {
       read: vi.fn(() => live),
       resolvePendingSnap: vi.fn(async () => {}),
     },
+    documents: vi.fn(() => {
+      const state = cycleRef.current?.state();
+      const cycleBase = state?.base
+        ? { ...state.base, routeMeta: state.baseMeta ?? state.base.routeMeta }
+        : base;
+      return documentsFromStore(live, cycleBase, null);
+    }),
     context: vi.fn(() => context),
     persistDirection: vi.fn(async () => savedResult),
     persistMetadata: vi.fn(async () => summary),
@@ -214,6 +223,7 @@ function makeCycle(
           baseSeedKey: "r1/d1",
         },
   );
+  cycleRef.current = cycle;
   return { cycle, deps, live, context };
 }
 

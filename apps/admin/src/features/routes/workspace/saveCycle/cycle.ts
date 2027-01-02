@@ -11,11 +11,11 @@ import type {
   SaveReason,
 } from "./index";
 import {
-  isRouteMetaDirty,
-  metaFromRoute,
-  routeMetaPatch,
-  validateDirectionSave,
-} from "./rules";
+  buildDirectionWrite,
+  buildSavePlan,
+} from "@/features/routes/workspace/editing";
+import { isRouteMetaDirty, metaFromRoute } from "./rules";
+import type { MetadataPatch } from "./rules";
 
 type StopOutcome = Pick<
   SaveOutcome,
@@ -117,6 +117,14 @@ export class SaveCycle {
     const deps = this.deps;
     const context = deps.context();
     const initial = deps.store.read();
+    // The save plan (ADR-0039 §6): what this Save writes, from the document
+    // diff — not from each editor's own dirty flag.
+    const initialDocuments = deps.documents();
+    const plan = buildSavePlan(
+      initialDocuments.base,
+      initialDocuments.working,
+      initialDocuments.pathStopIds,
+    );
     const startRouteId = initial.routeId;
     const startEpoch = initial.routeVisit;
     const stillOwned = (): boolean => {
@@ -136,7 +144,7 @@ export class SaveCycle {
     // The universal Save owns the detour half too: validate/save the open
     // alternative first, so a route save can never leave a dirty detour
     // silently behind.
-    if (context.detourOpen) {
+    if (context.detourOpen || plan.hasDetourChanges) {
       if (directionVersion === null || directionVersion < 1) {
         return this.finish(
           { status: "refused", reason: "base-version-missing" },
@@ -178,7 +186,7 @@ export class SaveCycle {
       }
     }
 
-    if (context.restrictionDirty) {
+    if (context.restrictionDirty || plan.hasRestrictionChanges) {
       if (directionVersion === null || directionVersion < 1) {
         return this.finish(
           { status: "refused", reason: "base-version-missing" },
@@ -256,7 +264,7 @@ export class SaveCycle {
         // H-A: send only the fields this batch changed, so a re-base at the
         // winner's version cannot overwrite fields the other Administrator
         // changed while this draft touched different ones (ADR-0020).
-        const patch = routeMetaPatch(meta, this.baseMeta, current);
+        const patch: MetadataPatch = plan.meta ?? {};
         if (Object.keys(patch).length > 0) {
           try {
             const updated = await deps.persistMetadata({
@@ -368,7 +376,7 @@ export class SaveCycle {
     // auto-committed the moment they land, so the draft polyline already is
     // the road-following path - never straight lines (FR-009).
     const store = deps.store.read();
-    const { stops, connections, polyline, directionId: editingId } = store;
+    const { directionId: editingId } = store;
     const routeQuery = context.routeQuery;
 
     // Creating is not a save (W1, ADR-0020 §amendment). A null directionId is
@@ -405,14 +413,13 @@ export class SaveCycle {
       }
     }
 
-    const validation = validateDirectionSave({
-      stops,
-      connections,
-      polyline,
-      pathStopIds: store.pathStopIds,
-    });
-    if (!validation.ok) return stop("refused", validation.code);
-    const { payload } = validation;
+    const documents = deps.documents();
+    const direction = buildDirectionWrite(
+      documents.working,
+      documents.pathStopIds,
+    );
+    if (!direction.ok) return stop("refused", direction.code);
+    const { payload } = direction;
 
     // The Direction Version this save is based on (ADR-0020). A replace
     // without it would be last-write-wins; W5: the base is frozen at

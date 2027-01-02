@@ -33,6 +33,8 @@ import { useAuth } from "@/features/auth/auth";
 import { useCapabilities } from "@/features/auth/useCapabilities";
 import {
   isDetourEditing,
+  openSession,
+  sessionState,
   useDetourEditor,
 } from "@/features/routes/workspace/editing";
 import { closeAllEditors, isSessionDirty } from "./session";
@@ -51,6 +53,7 @@ import { getRoute, snapPreview } from "@/features/routes/routesApi";
 import { toDraftStops } from "@/features/routes/stopPayload";
 import {
   isRouteMetaDirty,
+  documentsFromStore,
   SaveCycle,
   type MetadataApplied,
   type SaveCycleContext,
@@ -1137,6 +1140,20 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       resolvePendingSnap: async () => {
         await usePlottingStore.getState().resolvePendingSnap();
       },
+    },
+    // Temporary bridge (T119): the direction/stops/meta halves still come from
+    // the plotting store, the detour/restriction halves from the session.
+    documents: () => {
+      const session = openSession(sessionState());
+      const cycle = cycleRef.current;
+      return documentsFromStore(
+        liveSaveState(),
+        cycle?.getBase() ?? null,
+        session
+          ? { base: session.base.document, working: session.working }
+          : null,
+        cycle?.state().baseMeta ?? null,
+      );
     },
     context: (): SaveCycleContext => ({
       routeQuery: {

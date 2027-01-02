@@ -422,6 +422,19 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
   `tests/editing-plotting.test.ts` (6 tests). Still on `plottingStore`: the UI and the
   drag pipeline (T119). Admin suite: 104 files / 977 tests passed; tsc 0; eslint 0
   errors; prettier clean.
+- 2027-01-02: Phase 4 T119 in progress - the save plan now comes from the documents:
+  `editing/savePlan.ts` (`buildSavePlan`, `buildDirectionWrite`, `metaPatch`,
+  `directionLabel`) replaces `validateDirectionSave` / `routeMetaPatch` inside
+  `SaveCycle.save()`, keeping the refusal codes, the detour → restriction → direction →
+  meta order and the metadata adopt branch; `SaveCycleDeps` gained `documents()`, and
+  `saveCycle/documents.ts` (`documentsFromStore`) is the temporary bridge that reads the
+  direction/stops/meta halves from the plotting store (with `baseMeta` as the metadata
+  baseline) and the detour/restriction halves from the session. `tests/editing-save-plan.test.ts`
+  (7 tests) covers the plan, the refusals and the bridge; `save-cycle.test.ts` and
+  `detourSaveOwnership.test.tsx` harnesses supply `documents`. Admin suite: 105 files /
+  985 tests passed; tsc 0; eslint 0 errors; prettier clean. Still on `plottingStore`: the
+  plotting UI and drag pipeline, the session draft persistence and the deletion of
+  `plottingStore` + the interim `session/` controller.
 
 ## Handoff prompt (paste to the next agent)
 

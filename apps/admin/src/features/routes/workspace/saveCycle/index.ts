@@ -10,6 +10,7 @@ import type {
   RouteSummary,
 } from "@/features/routes/routesApi";
 import type { MetadataPatch } from "./rules";
+import type { SavePlanDocuments } from "./documents";
 
 /**
  * The Save Cycle interface.
@@ -100,6 +101,8 @@ export interface SaveCycleDeps {
     read(): SaveCycleStoreState;
     resolvePendingSnap(): Promise<void>;
   };
+  /** The document pair the save plan diffs (`diffDocuments(base, working)`). */
+  documents(): SavePlanDocuments;
   context(): SaveCycleContext;
   persistDirection(
     request: DirectionWriteRequest,
@@ -160,6 +163,8 @@ export interface SaveOutcome {
 }
 
 export { SaveCycle } from "./cycle";
+export { documentsFromStore } from "./documents";
+export type { SavePlanDocuments } from "./documents";
 export {
   isRouteMetaDirty,
   metaFromRoute,
