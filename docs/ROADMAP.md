@@ -400,9 +400,11 @@ is not checked in; these entries are the record.
 5. **One editing-session controller for the four stores** (in-process). "Which editor is live" spans
    the plotting, detour, detour-preview and restriction stores, with the header, page and provider
    each writing them directly. Deepening: one module owns opening, closing, Esc order and undo/redo
-   routing. **In progress** — ADR-0039 replaces this with one editing session over one direction
-   document; `docs/plans/editing-session-controller.md` is the plan and progress record (restriction
-   editor, render controller and detour editor core landed; plotting and the detour UI remain).
+   routing. **Completed** — ADR-0039 replaced this with one editing session over one direction
+   document; `docs/plans/editing-session-controller.md` is the plan and progress record (phases 0–5
+   landed; only optional T120, the batch `PATCH` direction endpoint, remains open). The surrounding
+   systems and follow-up candidates are surveyed in
+   `docs/plans/editing-session-post-redesign-survey.md`.
 6. **One child-write save protocol** (in-process). Detour and restriction saves each carry their own
    outcome, ownership check and conflict mapping, and the Save Cycle repeats re-base and warning
    union for both. Deepening: one protocol, two thin adapters, one outcome shape (ADR-0020 §M2d).
@@ -420,6 +422,34 @@ is not checked in; these entries are the record.
    persistence differently, the `StorageLike` seam is copied verbatim, and two barrels re-export
    nothing. Deepening: one storage adapter over `StorageLike`, one draft store for all three key
    families, and the pass-through barrels deleted.
+
+## Post-redesign survey of the editing stack (2027-01-02)
+
+After ADR-0039 phases 0–5 the editing core is settled, so
+`docs/plans/editing-session-post-redesign-survey.md` inventories the systems around it — the
+plotting facade, editor adapters and draft persistence, Save Cycle, provider glue, routing
+precedence, map scene, wire/query layer and the three storage families — and records ten gaps
+and dual paths with a set of candidate follow-ups. It is a facts-and-candidates survey, not a
+milestone and not an ADR. The candidates overlap existing items above (candidate 6 child-write
+protocol, candidate 9 storage seam) and optional T120.
+
+The sharpest candidates, in suggested order:
+
+- **A. Diff-driven child saves.** Persist detour and restriction halves from
+  `buildSavePlan`'s diff rather than the open editor view, retiring the committed-change dead
+  end where the cycle refuses `child-save-failed` because no dirty editor is open.
+- **B. Delete the dead reducer save/draft/Escape machine.** `SaveState`, save effects/intents and
+  Escape intents have no production runner; the live paths are the Save Cycle, the provider
+  draft writer and `plotting/routing.ts`.
+- **C. Unify draft persistence on one session payload.** Collapse the legacy `DraftPayload` and
+  the separate detour/restriction slots into one `SerializedSession` restore path, deciding
+  whether a restored preview reopens its editor.
+- **H. Provider-level integration tests.** Cover `applyDraft` → restore, detour-only save and
+  the `child-save-failed` guard at the provider seam.
+
+The remaining candidates (provider decomposition, session-owned routing precedence, one scene
+path for overview/conflict, splitting `reduce.ts`, doc refresh, T120) are recorded with their
+trade-offs in the survey.
 
 ## Deferred and out of scope
 
