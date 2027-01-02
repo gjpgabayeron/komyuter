@@ -47,6 +47,7 @@ import {
   type RestrictionDraft,
   type SaveOutcome,
   type Selection,
+  type SerializedSession,
   type SnapStatus,
   type StopPatch,
   type SessionEffect,
@@ -1655,6 +1656,53 @@ function restoreDetourDraft(
   return result;
 }
 
+/**
+ * Puts a stored draft back into the open session (Phase 4). The draft is
+ * adopted only for its own document and base: a stored copy whose base moved
+ * on the server is stale and is ignored, leaving the live session untouched.
+ */
+function restoreSessionDraft(
+  session: EditingSession,
+  payload: SerializedSession,
+  at: number,
+): ReduceResult {
+  if (payload.documentId !== session.documentId) return openUnchanged(session);
+  if (payload.baseFingerprint !== session.base.fingerprint) {
+    return openUnchanged(session);
+  }
+  if (session.transaction) return openUnchanged(session);
+  if (
+    documentFingerprint(payload.working) ===
+    documentFingerprint(session.working)
+  ) {
+    return openUnchanged(session);
+  }
+  const next: EditingSession = {
+    ...session,
+    working: payload.working,
+    history: [
+      {
+        document: session.base.document,
+        preview: emptyPreview(),
+        label: "Open document",
+        at: session.history[0]?.at ?? at,
+        selection: NONE_SELECTION,
+      },
+      {
+        document: payload.working,
+        preview: payload.preview,
+        label: "Restore draft",
+        at,
+        selection: payload.selection,
+      },
+    ],
+    historyIndex: 1,
+    selection: payload.selection,
+    preview: payload.preview,
+  };
+  return openResult(next, NO_EFFECTS);
+}
+
 /** D6: the saved detour was deleted elsewhere; keep the composition as a new one. */
 function detourKeepAsNew(session: EditingSession, at: number): ReduceResult {
   const draft = detourDraftOf(session);
@@ -2133,6 +2181,8 @@ function dispatch(state: SessionState, intent: SessionIntent): ReduceResult {
       return markDetourSaved(session, intent.detour, intent.at);
     case "RestoreDetourDraft":
       return restoreDetourDraft(session, intent.draft, intent.at);
+    case "RestoreSessionDraft":
+      return restoreSessionDraft(session, intent.payload, intent.at);
     case "DetourKeepAsNew":
       return detourKeepAsNew(session, intent.at);
     case "SetSessionError":

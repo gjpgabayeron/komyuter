@@ -120,10 +120,52 @@ describe("save/load round-trip", () => {
     expect(loaded?.polyline).toEqual(basePayload.polyline);
     expect(loaded?.connections).toEqual(basePayload.connections);
     expect(loaded?.history).toEqual({ past: [], future: [] });
-    expect(loaded?.schemaVersion).toBe(2);
+    expect(loaded?.schemaVersion).toBe(3);
     expect(loaded?.base?.version).toBe(3);
     expect(loaded?.base?.stops).toEqual(basePayload.stops);
     expect(typeof loaded?.savedAt).toBe("number");
+  });
+
+  it("persists the session serialization alongside the plotting draft", () => {
+    const session = {
+      documentId: "d1",
+      baseVersion: 3,
+      baseFingerprint: "fp",
+      working: {
+        id: "d1",
+        version: 3,
+        routeId: "r1",
+        label: "",
+        meta: {
+          name: "Route",
+          shortName: "R",
+          color: "#000000",
+          isActive: true,
+          fareConfigId: null,
+        },
+        polyline: { coordinates: [] },
+        stops: [],
+        detours: [],
+        restrictions: [],
+      },
+      selection: { kind: "none" as const },
+      preview: {
+        restrictionDraft: null,
+        pendingRange: null,
+        detourDraft: null,
+      },
+    };
+    saveDraft(USER, { ...basePayload, session }, storage);
+    expect(loadDraft(USER, "r1", "d1", storage)?.session).toEqual(session);
+
+    // A draft written before Phase 4 reads back with no session half.
+    const legacy = JSON.stringify({
+      ...basePayload,
+      schemaVersion: 2,
+      savedAt: Date.now(),
+    });
+    storage.setItem(draftKey(USER, "r1", "d1"), legacy);
+    expect(loadDraft(USER, "r1", "d1", storage)?.session).toBeNull();
   });
 
   it("keeps two Accounts' drafts apart", () => {

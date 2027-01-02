@@ -32,8 +32,10 @@ import { writesDraft } from "@/lib/capabilities";
 import { useAuth } from "@/features/auth/auth";
 import { useCapabilities } from "@/features/auth/useCapabilities";
 import {
+  dispatchSession,
   isDetourEditing,
   openSession,
+  serializeSession,
   sessionState,
   useDetourEditor,
 } from "@/features/routes/workspace/editing";
@@ -485,6 +487,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         refreshDrafts();
       }
       if (dirtyNow) {
+        const session = openSession(sessionState());
         writer.save({
           routeId: state.routeId,
           directionId: state.directionId,
@@ -496,6 +499,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
           pathStopIds: state.pathStopIds,
           schemaVersion: DRAFT_SCHEMA_VERSION,
           base: cycle?.getBase() ?? null,
+          session: session ? serializeSession(session) : null,
         });
         return;
       }
@@ -557,6 +561,16 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       cycleRef.current?.update({ baseMeta: draft.base.routeMeta });
     }
     usePlottingStore.getState().restoreDraft(draft);
+    if (draft.session) {
+      // Phase 4: the session's half of the draft (detours/restrictions and the
+      // open preview) comes back the same way; a stale base is ignored by the
+      // reducer.
+      dispatchSession({
+        type: "RestoreSessionDraft",
+        payload: draft.session,
+        at: Date.now(),
+      });
+    }
     clearDraft(userId, draft.routeId, draft.directionId);
     refreshDrafts();
     setDraftRestored(true);

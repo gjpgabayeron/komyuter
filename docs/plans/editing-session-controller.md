@@ -435,6 +435,14 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
   985 tests passed; tsc 0; eslint 0 errors; prettier clean. Still on `plottingStore`: the
   plotting UI and drag pipeline, the session draft persistence and the deletion of
   `plottingStore` + the interim `session/` controller.
+- 2027-01-02: Phase 4 T119 - the plotting draft now persists the session serialization:
+  `DraftPayload.session` carries `SerializedSession` (schema version 3, legacy slots read
+  back with `null`), the provider writes it with each autosave and `applyDraft` restores
+  it through the new `RestoreSessionDraft` intent (adopted only on a matching document id
+  and base fingerprint, refused over an open transaction, undoable back to the server
+  document). `tests/editing-session-draft.test.ts` (5 tests) covers the reducer; the
+  `draft.test.ts` round-trip covers the slot. Admin suite: 106 files / 991 tests passed;
+  tsc 0; eslint 0 errors; prettier clean.
 
 ## Handoff prompt (paste to the next agent)
 

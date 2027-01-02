@@ -1,4 +1,5 @@
 import type { GeoLineString } from "@komyuter/shared";
+import type { SerializedSession } from "@/features/routes/workspace/editing/session/types";
 import type { Connection } from "./connections";
 import type { DraftStop, RouteMetaDraft } from "./plottingStore";
 import type { HistoryStack } from "./plottingHistory";
@@ -24,7 +25,7 @@ import type { HistoryStack } from "./plottingHistory";
 export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 export const DRAFT_KEY_PREFIX = "komyuter.draft";
 export const DRAFT_INDEX_PREFIX = "komyuter.draft-index";
-export const DRAFT_SCHEMA_VERSION = 2;
+export const DRAFT_SCHEMA_VERSION = 3;
 const DEBOUNCE_MS = 500;
 
 /** The state a Draft was loaded from — the ancestor of a Save Conflict. */
@@ -50,6 +51,12 @@ export interface DraftPayload {
   pathStopIds: string[] | null;
   /** Null on a legacy draft, which degrades to the two-way choice. */
   base: DraftBase | null;
+  /**
+   * The editing session's serialization (ADR-0039): what the session held
+   * when the draft was written. Absent on a draft written before Phase 4 or
+   * while no session is open for the direction.
+   */
+  session?: SerializedSession | null;
 }
 
 export type DraftDraft = Omit<DraftPayload, "savedAt">;
@@ -129,6 +136,7 @@ function normalize(
     routeMeta: parsed.routeMeta ?? null,
     pathStopIds: parsed.pathStopIds ?? null,
     base: parsed.base ?? null,
+    session: parsed.session ?? null,
   };
 }
 

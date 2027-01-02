@@ -373,6 +373,11 @@ export type SessionIntent =
       readonly draft: DetourDraft;
       readonly at: number;
     }
+  | {
+      readonly type: "RestoreSessionDraft";
+      readonly payload: SerializedSession;
+      readonly at: number;
+    }
   | { readonly type: "DetourKeepAsNew"; readonly at: number }
   | { readonly type: "SetSessionError"; readonly message: string | null }
   | {
