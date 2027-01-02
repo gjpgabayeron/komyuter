@@ -10,6 +10,7 @@ import type {
   Restriction,
   RestrictionScope,
   RouteMeta,
+  StopConnection,
   StopLink,
 } from "../document/types";
 
@@ -143,9 +144,39 @@ export interface PreviewState {
 
 export type SnapStatus = "idle" | "pending" | "applied" | "failed";
 
+/** The road-snap state of the working polyline. */
 export interface SnapState {
   readonly status: SnapStatus;
+  /** The snapped path of the last applied result (null otherwise). */
+  readonly polyline: Polyline | null;
+  readonly distanceMeters: number | null;
+  readonly snapped: boolean;
+  readonly warning: string | null;
+  /** Bumped by every request; a result carries it back and a stale generation
+   *  is dropped. */
+  readonly generation: number;
+  /** The stop sequence the request snapped for. */
+  readonly stopIds: readonly EntityId[];
 }
+
+export const EMPTY_SNAP: SnapState = {
+  status: "idle",
+  polyline: null,
+  distanceMeters: null,
+  snapped: false,
+  warning: null,
+  generation: 0,
+  stopIds: [],
+};
+
+/** The answer of one snap request (a straight-line fallback is `snapped: false`). */
+export type SnapOutcome =
+  | {
+      readonly snapped: true;
+      readonly polyline: Polyline;
+      readonly distanceMeters: number;
+    }
+  | { readonly snapped: false; readonly warning: string | null };
 
 export type SaveState =
   | { readonly status: "idle" }
@@ -179,6 +210,9 @@ export interface HistoryEntry {
   readonly coalesceKey?: string;
   readonly at: number;
   readonly selection: Selection;
+  /** The stop sequence this entry's polyline was snapped for, restored on
+   *  undo/redo so a stale path never passes the save guard. */
+  readonly pathStopIds?: readonly EntityId[] | null;
 }
 
 export interface SessionBase {
@@ -202,6 +236,11 @@ export interface EditingSession {
   readonly preview: PreviewState;
   readonly lastError: string | null;
   readonly snap: SnapState;
+  /** Ordered stop ids the working polyline was snapped for; null = unknown. */
+  readonly pathStopIds: readonly EntityId[] | null;
+  /** History index of the edit that owns the next snap result (its polyline
+   *  merges into that entry instead of pushing a new one). */
+  readonly snapOwner: number | null;
   readonly save: SaveState;
 }
 
@@ -218,6 +257,7 @@ export type SaveOutcome =
 /** A patch to one base stop (the plotting editor's stop fields). */
 export interface StopPatch {
   readonly name?: string;
+  readonly location?: LonLat;
   readonly type?: StopLink["type"];
   readonly isGuaranteedService?: boolean;
   readonly arMarkerEnabled?: boolean;
@@ -421,6 +461,41 @@ export type SessionIntent =
       readonly patch: Partial<RouteMeta>;
       readonly at: number;
     }
+  | {
+      readonly type: "PlaceStop";
+      readonly stop: StopLink;
+      readonly at: number;
+    }
+  | {
+      readonly type: "SetStopLinks";
+      readonly id: EntityId;
+      readonly patch: {
+        readonly from?: EntityId | null;
+        readonly to?: EntityId | null;
+      };
+      readonly at: number;
+    }
+  | {
+      readonly type: "ReplaceStops";
+      readonly stops: readonly StopLink[];
+      readonly connections: readonly StopConnection[];
+      readonly polyline: Polyline;
+      readonly pathStopIds: readonly EntityId[] | null;
+      readonly at: number;
+    }
+  | {
+      readonly type: "CaptureBaseline";
+      readonly version: number | null;
+      readonly at: number;
+    }
+  | { readonly type: "RequestSnap"; readonly at: number }
+  | {
+      readonly type: "SnapResult";
+      readonly epoch: number;
+      readonly generation: number;
+      readonly outcome: SnapOutcome;
+      readonly at: number;
+    }
   | { readonly type: "SetSnapState"; readonly status: SnapStatus }
   | { readonly type: "Undo" }
   | { readonly type: "Redo" }
@@ -450,6 +525,13 @@ export type SessionEffect =
     }
   | { readonly type: "clearDraft"; readonly documentId: string }
   | {
+      readonly type: "snap";
+      readonly documentId: string;
+      readonly generation: number;
+      readonly coordinates: readonly LonLat[];
+    }
+  | { readonly type: "cancelSnap"; readonly documentId: string }
+  | {
       readonly type: "save";
       readonly documentId: string;
       readonly patch: DocumentPatch;
@@ -476,6 +558,8 @@ export interface SerializedSession {
   readonly working: DirectionDocument;
   readonly selection: Selection;
   readonly preview: PreviewState;
+  /** The path association of the restored draft (absent on old drafts). */
+  readonly pathStopIds?: readonly EntityId[] | null;
 }
 
 export const DEFAULT_RESTRICTION_KIND: RestrictionKind = "both";

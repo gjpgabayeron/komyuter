@@ -4,7 +4,24 @@
   projectPointOnPolyline,
   type GeoLineString,
 } from "@komyuter/shared";
-import { replacedArcLengthMeters } from "@/lib/coords";
+import {
+  LOOP_CLOSE_TOLERANCE_METERS,
+  coordsDistanceMeters,
+} from "@komyuter/shared";
+import {
+  inferDetourFlanks,
+  polylineClosesOn,
+  replacedArcLengthMeters,
+} from "@/lib/coords";
+import {
+  chainConnections,
+  chainPath,
+  chainStopIds,
+  connectionId,
+  rewireChain,
+  sameConnections,
+  unlinkStop,
+} from "../document/chain";
 import { diffDocuments } from "../document/diff";
 import { documentFingerprint } from "../document/fingerprint";
 import {
@@ -20,6 +37,7 @@ import {
   type Restriction,
   type RestrictionScope,
   type RouteMeta,
+  type StopConnection,
   type StopLink,
 } from "../document/types";
 import { acceptsResult, serializeSession } from "./effects";
@@ -33,6 +51,7 @@ import {
 } from "./selectors";
 import {
   DEFAULT_RESTRICTION_KIND,
+  EMPTY_SNAP,
   HISTORY_LIMIT,
   TEXT_COALESCE_MS,
   type DetourAnchor,
@@ -48,6 +67,8 @@ import {
   type SaveOutcome,
   type Selection,
   type SerializedSession,
+  type SnapOutcome,
+  type SnapState,
   type SnapStatus,
   type StopPatch,
   type SessionEffect,
@@ -69,6 +90,40 @@ import {
 const NO_EFFECTS: readonly SessionEffect[] = [];
 const NONE_SELECTION: Selection = { kind: "none" };
 
+function sameIdList(
+  a: readonly EntityId[] | null,
+  b: readonly EntityId[] | null,
+): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a.length !== b.length) return false;
+  return a.every((id, index) => sameEntityId(id, b[index]));
+}
+
+function samePolyline(a: Polyline, b: Polyline): boolean {
+  if (a.coordinates === b.coordinates) return true;
+  if (a.coordinates.length !== b.coordinates.length) return false;
+  return a.coordinates.every(
+    (point, index) =>
+      point[0] === b.coordinates[index][0] &&
+      point[1] === b.coordinates[index][1],
+  );
+}
+
+/** The path association a document opens with: the chain order of its stops
+ *  when it has a path, otherwise unknown. */
+function initialPathStopIds(document: DirectionDocument): EntityId[] | null {
+  if (document.polyline.coordinates.length === 0) return null;
+  return chainStopIds(document.connections, document.stops);
+}
+
+function cancelledSnap(session: EditingSession): SnapState {
+  return { ...EMPTY_SNAP, generation: session.snap.generation + 1 };
+}
+
+function cancelSnapEffect(session: EditingSession): SessionEffect {
+  return { type: "cancelSnap", documentId: session.documentId };
+}
+
 function openResult(
   session: EditingSession,
   effects: readonly SessionEffect[] = NO_EFFECTS,
@@ -85,7 +140,11 @@ function draftEffects(
   next: EditingSession,
 ): readonly SessionEffect[] {
   if (documentFingerprint(prev.working) === documentFingerprint(next.working)) {
-    return NO_EFFECTS;
+    // Capturing the baseline changes the base, not the content: the stored
+    // draft must still be dropped when the session stops being dirty.
+    return !isDirty(next) && isDirty(prev)
+      ? [{ type: "clearDraft", documentId: next.documentId }]
+      : NO_EFFECTS;
   }
   return isDirty(next)
     ? [
@@ -108,6 +167,8 @@ interface ChangeOptions {
   readonly at: number;
   readonly coalesceKey?: string;
   readonly selection?: Selection;
+  /** The path association after the change; `undefined` keeps the current one. */
+  readonly pathStopIds?: readonly EntityId[] | null;
 }
 
 /**
@@ -132,9 +193,14 @@ function pushChange(
   const change: PushTarget = isDocument(target) ? { document: target } : target;
   const document = change.document ?? session.working;
   const preview = change.preview ?? session.preview;
+  const pathStopIds =
+    options.pathStopIds !== undefined
+      ? options.pathStopIds
+      : session.pathStopIds;
   const unchanged =
     documentFingerprint(document) === documentFingerprint(session.working) &&
-    previewKey(preview) === previewKey(session.preview);
+    previewKey(preview) === previewKey(session.preview) &&
+    sameIdList(pathStopIds, session.pathStopIds);
   if (unchanged) {
     return {
       session:
@@ -161,6 +227,7 @@ function pushChange(
       preview,
       at: options.at,
       selection,
+      pathStopIds,
     };
     historyIndex = session.historyIndex;
   } else {
@@ -172,6 +239,7 @@ function pushChange(
       coalesceKey: options.coalesceKey,
       at: options.at,
       selection,
+      pathStopIds,
     });
     let dropped = 0;
     if (history.length > HISTORY_LIMIT) {
@@ -194,6 +262,8 @@ function pushChange(
     historyIndex,
     transaction,
     selection,
+    pathStopIds,
+    snapOwner: null,
     lastError: null,
   };
   return { session: next, effects: draftEffects(session, next) };
@@ -218,6 +288,7 @@ function openDocument(
 ): ReduceResult {
   const epoch =
     (state.status === "closed" ? state.epoch : state.session.epoch) + 1;
+  const pathStopIds = initialPathStopIds(document);
   const session: EditingSession = {
     documentId: document.id,
     epoch,
@@ -230,6 +301,7 @@ function openDocument(
         label: "Open document",
         at,
         selection: NONE_SELECTION,
+        pathStopIds,
       },
     ],
     historyIndex: 0,
@@ -239,7 +311,9 @@ function openDocument(
     selection: NONE_SELECTION,
     preview: emptyPreview(),
     lastError: null,
-    snap: { status: "idle" },
+    snap: EMPTY_SNAP,
+    pathStopIds,
+    snapOwner: null,
     save: { status: "idle" },
   };
   return openResult(session);
@@ -705,11 +779,18 @@ function cancelTransaction(session: EditingSession): ReduceResult {
     focused: null,
     selection: NONE_SELECTION,
     preview: startEntry.preview,
+    pathStopIds:
+      startEntry.pathStopIds !== undefined
+        ? startEntry.pathStopIds
+        : session.pathStopIds,
+    snap: cancelledSnap(session),
+    snapOwner: null,
     lastError: null,
   };
   return openResult(next, [
     ...draftEffects(session, next),
     ...pendingLoopEffects(next),
+    cancelSnapEffect(session),
   ]);
 }
 
@@ -734,10 +815,15 @@ function stepHistory(session: EditingSession, delta: -1 | 1): ReduceResult {
       : entry.preview,
     selection: entry.selection,
     focused: reconcileFocus(entry.document, session.focused),
+    pathStopIds:
+      entry.pathStopIds !== undefined ? entry.pathStopIds : session.pathStopIds,
+    snap: cancelledSnap(session),
+    snapOwner: null,
   };
   return openResult(next, [
     ...draftEffects(session, next),
     ...pendingLoopEffects(next),
+    cancelSnapEffect(session),
   ]);
 }
 
@@ -1677,6 +1763,18 @@ function restoreSessionDraft(
   ) {
     return openUnchanged(session);
   }
+  // The stored association is adopted only when it still names the chain's
+  // own stop order; a draft whose association does not match is unknown
+  // (null) and re-snaps, exactly like the old store's restoreDraft.
+  const chain = chainPath(payload.working.connections, payload.working.stops);
+  const stored = payload.pathStopIds;
+  const validAssociation =
+    stored !== undefined &&
+    stored !== null &&
+    stored.length === chain.stopIds.length &&
+    stored.every((id, index) => sameEntityId(id, chain.stopIds[index]));
+  const pathStopIds = validAssociation ? (stored as EntityId[]) : null;
+  const basePathStopIds = initialPathStopIds(session.base.document);
   const next: EditingSession = {
     ...session,
     working: payload.working,
@@ -1687,6 +1785,7 @@ function restoreSessionDraft(
         label: "Open document",
         at: session.history[0]?.at ?? at,
         selection: NONE_SELECTION,
+        pathStopIds: basePathStopIds,
       },
       {
         document: payload.working,
@@ -1694,12 +1793,19 @@ function restoreSessionDraft(
         label: "Restore draft",
         at,
         selection: payload.selection,
+        pathStopIds,
       },
     ],
     historyIndex: 1,
     selection: payload.selection,
     preview: payload.preview,
+    pathStopIds,
+    snap: cancelledSnap(session),
+    snapOwner: null,
   };
+  if (payload.working.polyline.coordinates.length > 0 && pathStopIds === null) {
+    return requestSnap(next);
+  }
   return openResult(next, NO_EFFECTS);
 }
 
@@ -1837,11 +1943,181 @@ function insertStopAfter(
     return openUnchanged(session);
   }
   const next = [...stops.slice(0, index), stop, ...stops.slice(index)];
-  const changed = pushChange(session, withStops(session.working, next), {
-    label: "Add stop",
-    at,
-  });
+  // An inserted stop is a placement: the chain is rebuilt as consecutive
+  // pairs (single-mode plotting) and the new stop becomes the selection.
+  const connections = chainConnections(next, session.working.polyline);
+  const changed = pushChange(
+    session,
+    { ...session.working, stops: next, connections },
+    {
+      label: "Add stop",
+      at,
+      selection: { kind: "stop", id: stop.id },
+      pathStopIds: null,
+    },
+  );
   return openResult(changed.session, changed.effects);
+}
+
+/**
+ * Places a stop (the old `addStop`): mid-route placements slot between the
+ * flanking stops the detour tool infers, a placement near the chain's first
+ * stop closes the loop, and an append preserves a custom chain by extending it
+ * from the chain's last stop (breaking and re-closing a loop edge).
+ */
+function placeStop(
+  session: EditingSession,
+  stop: StopLink,
+  at: number,
+): ReduceResult {
+  const working = session.working;
+  const stops = working.stops;
+  if (stops.some((candidate) => sameEntityId(candidate.id, stop.id))) {
+    return openUnchanged(session);
+  }
+  const polyline = working.polyline;
+  const chain = chainPath(working.connections, stops);
+  const first =
+    stops.find((candidate) =>
+      chain.stopIds.length >= 2
+        ? sameEntityId(candidate.id, chain.stopIds[0])
+        : false,
+    ) ?? stops[0];
+  const closesLoop =
+    chain.stopIds.length >= 2 &&
+    first !== undefined &&
+    coordsDistanceMeters(stop.location, first.location) <=
+      LOOP_CLOSE_TOLERANCE_METERS;
+  let insertIndex = stops.length;
+  if (!closesLoop && polyline.coordinates.length > 0 && stops.length >= 2) {
+    const flanks = inferDetourFlanks(
+      { type: "LineString", coordinates: [...polyline.coordinates] },
+      stops.map((candidate) => ({
+        stop_id: entityIdKey(candidate.id),
+        name: candidate.name,
+        location: candidate.location,
+      })),
+      stop.location,
+    );
+    if (flanks.ok) {
+      const beforeIdx = stops.findIndex(
+        (candidate) => entityIdKey(candidate.id) === flanks.before.stop_id,
+      );
+      const afterIdx = stops.findIndex(
+        (candidate) => entityIdKey(candidate.id) === flanks.after.stop_id,
+      );
+      if (beforeIdx !== -1 && afterIdx !== -1) {
+        // Loop wrap (last -> first neighbours): inserting after the chain's
+        // last member lands the new stop between them on the loop.
+        insertIndex = afterIdx < beforeIdx ? stops.length : beforeIdx + 1;
+      }
+    }
+  }
+  const midRoute = insertIndex < stops.length;
+  const nextStops = [
+    ...stops.slice(0, insertIndex),
+    stop,
+    ...stops.slice(insertIndex),
+  ];
+  const lastId =
+    chain.stopIds.length >= 2
+      ? chain.stopIds[chain.stopIds.length - 1]
+      : stops[stops.length - 1]?.id;
+  const firstId = chain.stopIds[0];
+  let connections = working.connections;
+  if (midRoute) {
+    connections = chainConnections(nextStops, polyline);
+  } else if (lastId) {
+    const closing = connections.find(
+      (edge) =>
+        sameEntityId(edge.from, lastId) &&
+        firstId !== undefined &&
+        sameEntityId(edge.to, firstId),
+    );
+    if (closing) {
+      connections = connections.filter((edge) => edge.id !== closing.id);
+    }
+    connections = [
+      ...connections,
+      { id: connectionId(lastId, stop.id), from: lastId, to: stop.id },
+    ];
+    if (closing && firstId) {
+      connections = [
+        ...connections,
+        { id: connectionId(stop.id, firstId), from: stop.id, to: firstId },
+      ];
+    }
+  }
+  const changed = pushChange(
+    session,
+    { ...working, stops: nextStops, connections },
+    { label: "Place stop", at, pathStopIds: null },
+  );
+  return openResult(changed.session, changed.effects);
+}
+
+function setStopLinks(
+  session: EditingSession,
+  id: EntityId,
+  patch: {
+    readonly from?: EntityId | null;
+    readonly to?: EntityId | null;
+  },
+  at: number,
+): ReduceResult {
+  const working = session.working;
+  // A stale id must not mint chain edges to a stop that is not in the draft.
+  if (!working.stops.some((candidate) => sameEntityId(candidate.id, id))) {
+    return openUnchanged(session);
+  }
+  const connections = rewireChain(
+    working.connections,
+    working.stops,
+    id,
+    patch,
+  );
+  if (connections === working.connections) return openUnchanged(session);
+  // Structural edit: the association is nulled (the old path no longer matches
+  // the new chain) and the committed road path is kept until a re-snap lands.
+  const changed = pushChange(
+    session,
+    { ...working, connections },
+    { label: "Stop links", at, pathStopIds: null },
+  );
+  return openResult(changed.session, changed.effects);
+}
+
+function replaceStops(
+  session: EditingSession,
+  stops: readonly StopLink[],
+  connections: readonly StopConnection[],
+  polyline: Polyline,
+  pathStopIds: readonly EntityId[] | null,
+  at: number,
+): ReduceResult {
+  const document: DirectionDocument = {
+    ...session.working,
+    stops,
+    connections,
+    polyline,
+  };
+  if (
+    documentFingerprint(document) === documentFingerprint(session.working) &&
+    sameIdList(session.pathStopIds, pathStopIds)
+  ) {
+    return openUnchanged(session);
+  }
+  const changed = pushChange(session, document, {
+    label: "Replace stops",
+    at,
+    pathStopIds,
+  });
+  const next: EditingSession = {
+    ...changed.session,
+    snap: cancelledSnap(session),
+    snapOwner: null,
+  };
+  return openResult(next, [...changed.effects, cancelSnapEffect(session)]);
 }
 
 function updateStop(
@@ -1855,6 +2131,10 @@ function updateStop(
   );
   if (index === -1) return openUnchanged(session);
   const stop = session.working.stops[index];
+  const locationChanged =
+    patch.location !== undefined &&
+    (stop.location[0] !== patch.location[0] ||
+      stop.location[1] !== patch.location[1]);
   const nextStop: StopLink = {
     ...stop,
     ...(patch.name !== undefined ? { name: patch.name } : {}),
@@ -1870,6 +2150,7 @@ function updateStop(
       : {}),
     ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
     ...(patch.isActive !== undefined ? { isActive: patch.isActive } : {}),
+    ...(locationChanged ? { location: patch.location! } : {}),
   };
   const textField =
     patch.name !== undefined
@@ -1881,12 +2162,19 @@ function updateStop(
           : undefined;
   const coalesceKey = textField
     ? `stop:${entityIdKey(id)}:${textField}`
-    : undefined;
+    : locationChanged
+      ? `stop:${entityIdKey(id)}:move`
+      : undefined;
   const stops = session.working.stops.map((candidate, i) =>
     i === index ? nextStop : candidate,
   );
   const changed = pushChange(session, withStops(session.working, stops), {
-    label: "Stop details",
+    label:
+      textField !== undefined
+        ? "Stop details"
+        : locationChanged
+          ? "Move stop"
+          : "Stop details",
     at,
     coalesceKey,
   });
@@ -1899,19 +2187,7 @@ function moveStop(
   location: LonLat,
   at: number,
 ): ReduceResult {
-  const stops = session.working.stops;
-  if (!stops.some((candidate) => sameEntityId(candidate.id, id))) {
-    return openUnchanged(session);
-  }
-  const next = stops.map((candidate) =>
-    sameEntityId(candidate.id, id) ? { ...candidate, location } : candidate,
-  );
-  const changed = pushChange(session, withStops(session.working, next), {
-    label: "Move stop",
-    at,
-    coalesceKey: `stop:${entityIdKey(id)}:move`,
-  });
-  return openResult(changed.session, changed.effects);
+  return updateStop(session, id, { location }, at);
 }
 
 function reorderStop(
@@ -1938,10 +2214,25 @@ function reorderStop(
   // therefore shifts the destination index by one.
   const target = to > from ? to - 1 : to;
   next.splice(target, 0, moved);
-  const changed = pushChange(session, withStops(session.working, next), {
-    label: "Reorder stops",
-    at,
-  });
+  if (next.every((stop, i) => sameEntityId(stop.id, stops[i].id))) {
+    return openUnchanged(session);
+  }
+  // Keep the chain in sync with the new placement order ONLY when it currently
+  // IS the consecutive pairs of the old order — rebuilding unconditionally
+  // would silently destroy a custom chain.
+  const consecutive = chainConnections(stops, session.working.polyline);
+  const isConsecutive = sameConnections(
+    session.working.connections,
+    consecutive,
+  );
+  const connections = isConsecutive
+    ? chainConnections(next, session.working.polyline)
+    : session.working.connections;
+  const changed = pushChange(
+    session,
+    { ...session.working, stops: next, connections },
+    { label: "Reorder stops", at, pathStopIds: null },
+  );
   return openResult(changed.session, changed.effects);
 }
 
@@ -1964,15 +2255,51 @@ function removeStop(
     sameEntityId(session.focused.id, id)
       ? null
       : session.focused;
+  // Preserve the existing chain: drop the removed stop's edges and reconnect
+  // its predecessor -> successor (skip it). In a closed chain the last stop's
+  // successor is the first stop, so removing the last stop re-closes
+  // prev -> first.
+  const chain = chainPath(session.working.connections, stops);
+  const index = chain.stopIds.findIndex((candidate) =>
+    sameEntityId(candidate, id),
+  );
+  const prevId = index > 0 ? chain.stopIds[index - 1] : null;
+  const nextId =
+    index >= 0 && index < chain.stopIds.length - 1
+      ? chain.stopIds[index + 1]
+      : chain.closed && index === chain.stopIds.length - 1
+        ? chain.stopIds[0]
+        : null;
+  let connections = unlinkStop(session.working.connections, id);
+  if (prevId && nextId) {
+    const edge = connectionId(prevId, nextId);
+    connections = [
+      ...connections.filter(
+        (candidate) =>
+          !(
+            sameEntityId(candidate.from, prevId) &&
+            sameEntityId(candidate.to, nextId)
+          ),
+      ),
+      { id: edge, from: prevId, to: nextId },
+    ];
+  }
   const changed = pushChange(
     { ...session, focused },
-    withStops(
-      session.working,
-      stops.filter((candidate) => !sameEntityId(candidate.id, id)),
-    ),
-    { label: "Remove stop", at, selection },
+    {
+      ...session.working,
+      stops: stops.filter((candidate) => !sameEntityId(candidate.id, id)),
+      connections,
+    },
+    { label: "Remove stop", at, selection, pathStopIds: null },
   );
-  return openResult(changed.session, changed.effects);
+  // A stale preview no longer matches the new stop sequence.
+  const next: EditingSession = {
+    ...changed.session,
+    snap: cancelledSnap(session),
+    snapOwner: null,
+  };
+  return openResult(next, [...changed.effects, cancelSnapEffect(session)]);
 }
 
 function setPolyline(
@@ -1980,15 +2307,7 @@ function setPolyline(
   polyline: Polyline,
   at: number,
 ): ReduceResult {
-  const current = session.working.polyline.coordinates;
-  if (
-    current.length === polyline.coordinates.length &&
-    current.every(
-      (point, index) =>
-        point[0] === polyline.coordinates[index][0] &&
-        point[1] === polyline.coordinates[index][1],
-    )
-  ) {
+  if (samePolyline(session.working.polyline, polyline)) {
     return openUnchanged(session);
   }
   const changed = pushChange(
@@ -2027,7 +2346,208 @@ function setSnapState(
   status: SnapStatus,
 ): ReduceResult {
   if (session.snap.status === status) return openUnchanged(session);
-  return openResult({ ...session, snap: { status } });
+  return openResult({ ...session, snap: { ...session.snap, status } });
+}
+
+/**
+ * Captures the working document as the saved base (the old
+ * `captureSavedBaseline`): the draft is clean afterwards and a save starts
+ * from this version.
+ */
+function captureBaseline(
+  session: EditingSession,
+  version: number | null,
+): ReduceResult {
+  const versionChanged =
+    version !== null && session.working.version !== version;
+  const document = versionChanged
+    ? { ...session.working, version }
+    : session.working;
+  const fingerprint = documentFingerprint(document);
+  if (!versionChanged && fingerprint === session.base.fingerprint) {
+    return openUnchanged(session);
+  }
+  const history = versionChanged
+    ? session.history.map((entry, index) =>
+        index === session.historyIndex ? { ...entry, document } : entry,
+      )
+    : session.history;
+  const next: EditingSession = {
+    ...session,
+    working: document,
+    base: { document, fingerprint },
+    history,
+    snapOwner: null,
+  };
+  return openResult(next, draftEffects(session, next));
+}
+
+/** The coordinates a snap request asks for: the chain order (placement order
+ *  when the chain has fewer than two stops), with the start re-appended when
+ *  the chain is closed or the committed path already loops on it. */
+function snapCoordinates(
+  document: DirectionDocument,
+  pathStopIds: readonly EntityId[] | null,
+): { coordinates: LonLat[]; waypointIds: EntityId[] } | null {
+  const stops = document.stops;
+  if (stops.length < 2) return null;
+  const chain = chainPath(document.connections, stops);
+  const chainIds =
+    chain.stopIds.length >= 2
+      ? chain.stopIds.filter((id) =>
+          stops.some((stop) => sameEntityId(stop.id, id)),
+        )
+      : [];
+  const waypointIds =
+    chainIds.length >= 2 ? chainIds : stops.map((stop) => stop.id);
+  const coordinates: LonLat[] = [];
+  for (const id of waypointIds) {
+    const stop = stops.find((candidate) => sameEntityId(candidate.id, id));
+    if (stop) coordinates.push(stop.location);
+  }
+  const first = coordinates[0];
+  const trustedClosed =
+    pathStopIds !== null &&
+    first !== undefined &&
+    polylineClosesOn(
+      {
+        type: "LineString",
+        coordinates: [...document.polyline.coordinates],
+      },
+      first,
+    );
+  if (coordinates.length >= 3 && (chain.closed || trustedClosed)) {
+    coordinates.push(coordinates[0]);
+  }
+  if (coordinates.length < 2) return null;
+  return { coordinates, waypointIds };
+}
+
+function requestSnap(session: EditingSession): ReduceResult {
+  if (session.save.status === "saving") return openUnchanged(session);
+  const generation = session.snap.generation + 1;
+  const target = snapCoordinates(session.working, session.pathStopIds);
+  if (!target) {
+    return openResult({
+      ...session,
+      snap: { ...EMPTY_SNAP, generation },
+      snapOwner: null,
+    });
+  }
+  const next: EditingSession = {
+    ...session,
+    snap: {
+      ...EMPTY_SNAP,
+      status: "pending",
+      generation,
+      stopIds: target.waypointIds,
+    },
+    // This edit owns the next snap result: it merges into its history entry.
+    snapOwner: session.historyIndex,
+  };
+  return openResult(next, [
+    {
+      type: "snap",
+      documentId: session.documentId,
+      generation,
+      coordinates: target.coordinates,
+    },
+  ]);
+}
+
+function snapResult(
+  session: EditingSession,
+  epoch: number,
+  generation: number,
+  outcome: SnapOutcome,
+  at: number,
+): ReduceResult {
+  if (!acceptsResult(session.epoch, { epoch })) return openUnchanged(session);
+  if (generation !== session.snap.generation) return openUnchanged(session);
+  const stopIds = session.snap.stopIds;
+  if (!outcome.snapped) {
+    // Straight-line fallback: warn but never commit it as route data.
+    return openResult({
+      ...session,
+      snap: {
+        ...EMPTY_SNAP,
+        status: "idle",
+        generation,
+        warning: outcome.warning,
+      },
+    });
+  }
+  const polyline = outcome.polyline;
+  const samePath =
+    samePolyline(session.working.polyline, polyline) &&
+    sameIdList(session.pathStopIds, stopIds);
+  const applied: SnapState = {
+    status: "applied",
+    polyline,
+    distanceMeters: outcome.distanceMeters,
+    snapped: true,
+    warning: null,
+    generation,
+    stopIds,
+  };
+  if (samePath) {
+    return openResult({ ...session, snap: applied, pathStopIds: stopIds });
+  }
+  const document = { ...session.working, polyline };
+  const owner = session.snapOwner;
+  const top =
+    owner !== null && owner === session.historyIndex
+      ? session.history[owner]
+      : undefined;
+  const mergeable =
+    top !== undefined &&
+    top.label !== "Snap applied" &&
+    (session.transaction === null || session.transaction.startIndex !== owner);
+  let history: HistoryEntry[];
+  let historyIndex: number;
+  let transaction = session.transaction;
+  if (mergeable) {
+    history = session.history.slice();
+    history[owner!] = {
+      ...top!,
+      document,
+      pathStopIds: stopIds,
+    };
+    historyIndex = owner!;
+  } else {
+    history = session.history.slice(0, session.historyIndex + 1);
+    history.push({
+      document,
+      preview: session.preview,
+      label: "Snap applied",
+      at,
+      selection: session.selection,
+      pathStopIds: stopIds,
+    });
+    let dropped = 0;
+    if (history.length > HISTORY_LIMIT) {
+      dropped = history.length - HISTORY_LIMIT;
+      history = history.slice(dropped);
+    }
+    historyIndex = history.length - 1;
+    if (dropped > 0 && transaction) {
+      transaction = {
+        ...transaction,
+        startIndex: Math.max(0, transaction.startIndex - dropped),
+      };
+    }
+  }
+  const next: EditingSession = {
+    ...session,
+    working: document,
+    history,
+    historyIndex,
+    transaction,
+    pathStopIds: stopIds,
+    snap: applied,
+    snapOwner: mergeable ? owner : null,
+  };
+  return openResult(next, draftEffects(session, next));
 }
 
 export function reduce(
@@ -2205,6 +2725,31 @@ function dispatch(state: SessionState, intent: SessionIntent): ReduceResult {
       return setPolyline(session, intent.polyline, intent.at);
     case "SetRouteMeta":
       return setRouteMeta(session, intent.patch, intent.at);
+    case "PlaceStop":
+      return placeStop(session, intent.stop, intent.at);
+    case "SetStopLinks":
+      return setStopLinks(session, intent.id, intent.patch, intent.at);
+    case "ReplaceStops":
+      return replaceStops(
+        session,
+        intent.stops,
+        intent.connections,
+        intent.polyline,
+        intent.pathStopIds,
+        intent.at,
+      );
+    case "CaptureBaseline":
+      return captureBaseline(session, intent.version);
+    case "RequestSnap":
+      return requestSnap(session);
+    case "SnapResult":
+      return snapResult(
+        session,
+        intent.epoch,
+        intent.generation,
+        intent.outcome,
+        intent.at,
+      );
     case "SetSnapState":
       return setSnapState(session, intent.status);
     case "Undo":

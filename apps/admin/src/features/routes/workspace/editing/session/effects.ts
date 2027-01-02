@@ -46,5 +46,6 @@ export function serializeSession(session: EditingSession): SerializedSession {
     working: session.working,
     selection: session.selection,
     preview: session.preview,
+    pathStopIds: session.pathStopIds,
   };
 }

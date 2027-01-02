@@ -78,6 +78,7 @@ function makeDocument(
     polyline: POLYLINE,
     stops: [stop("s1"), stop("s2")],
     detours: [],
+    connections: [],
     restrictions: [restriction("r1")],
     ...overrides,
   };
@@ -245,7 +246,9 @@ describe("new restriction transaction", () => {
       dialogOpen: false,
       formField: false,
     });
-    expect(cleanEscape.effects).toEqual([]);
+    expect(cleanEscape.effects).toEqual([
+      { type: "cancelSnap", documentId: "dir-1" },
+    ]);
     expect(sessionOf(cleanEscape.state).transaction).toBeNull();
     expect(sessionOf(cleanEscape.state).preview.restrictionDraft).toBeNull();
 
@@ -269,7 +272,9 @@ describe("new restriction transaction", () => {
     expect(sessionOf(cancelled.state).transaction).toBeNull();
     expect(sessionOf(cancelled.state).preview.restrictionDraft).toBeNull();
     expect(isDirty(sessionOf(cancelled.state))).toBe(false);
-    expect(cancelled.effects).toEqual([]);
+    expect(cancelled.effects).toEqual([
+      { type: "cancelSnap", documentId: "dir-1" },
+    ]);
   });
 });
 
@@ -326,6 +331,7 @@ describe("existing restriction transaction", () => {
     expect(isDirty(session)).toBe(false);
     expect(cancel.effects).toEqual([
       { type: "clearDraft", documentId: "dir-1" },
+      { type: "cancelSnap", documentId: "dir-1" },
     ]);
   });
 
@@ -444,13 +450,19 @@ describe("undo/redo after a commit", () => {
     state = undo.state;
     expect(sessionOf(state).working.restrictions).toHaveLength(1);
     expect(isDirty(sessionOf(state))).toBe(false);
-    expect(undo.effects).toEqual([{ type: "clearDraft", documentId: "dir-1" }]);
+    expect(undo.effects).toEqual([
+      { type: "clearDraft", documentId: "dir-1" },
+      { type: "cancelSnap", documentId: "dir-1" },
+    ]);
     expect(canRedo(sessionOf(state))).toBe(true);
 
     const redo = reduce(state, { type: "Redo" });
     expect(sessionOf(redo.state).working.restrictions).toHaveLength(2);
     expect(isDirty(sessionOf(redo.state))).toBe(true);
-    expect(redo.effects.map((effect) => effect.type)).toEqual(["persistDraft"]);
+    expect(redo.effects.map((effect) => effect.type)).toEqual([
+      "persistDraft",
+      "cancelSnap",
+    ]);
   });
 });
 
@@ -518,6 +530,7 @@ describe("save and ownership", () => {
     const savedEntity = sessionOf(state).working.restrictions[1];
     const savedDocument = makeDocument({
       version: 2,
+      connections: [],
       restrictions: [restriction("r1"), savedEntity],
     });
     const saving = reduce(state, { type: "SaveRequested" }).state;
@@ -543,12 +556,18 @@ describe("save and ownership", () => {
     const undone = sessionOf(undo.state);
     expect(undone.working.restrictions).toHaveLength(1);
     expect(isDirty(undone)).toBe(true);
-    expect(undo.effects.map((effect) => effect.type)).toEqual(["persistDraft"]);
+    expect(undo.effects.map((effect) => effect.type)).toEqual([
+      "persistDraft",
+      "cancelSnap",
+    ]);
 
     const redo = reduce(undo.state, { type: "Redo" });
     const redone = sessionOf(redo.state);
     expect(isDirty(redone)).toBe(false);
-    expect(redo.effects).toEqual([{ type: "clearDraft", documentId: "dir-1" }]);
+    expect(redo.effects).toEqual([
+      { type: "clearDraft", documentId: "dir-1" },
+      { type: "cancelSnap", documentId: "dir-1" },
+    ]);
   });
 
   it("keeps edits made while the save was in flight", () => {
@@ -568,6 +587,7 @@ describe("save and ownership", () => {
     const savedEntity = sessionOf(state).working.restrictions[1];
     const savedDocument = makeDocument({
       version: 2,
+      connections: [],
       restrictions: [restriction("r1"), savedEntity],
     });
     const applied = reduce(state, {
@@ -636,6 +656,7 @@ describe("effect ownership and serialization", () => {
       working: session.working,
       selection: { kind: "none" },
       preview: session.preview,
+      pathStopIds: session.pathStopIds,
     });
     expect("history" in payload).toBe(false);
   });

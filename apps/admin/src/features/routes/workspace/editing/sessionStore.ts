@@ -30,10 +30,17 @@ export type SessionEffectRunner = (
   epoch: number,
 ) => void;
 
-let effectRunner: SessionEffectRunner | null = null;
+const effectRunners = new Set<SessionEffectRunner>();
+
+/** Registers a runner for one kind of effect (each effect module registers
+ *  its own, so the detour loop and the road snap coexist). */
+export function addSessionEffectRunner(runner: SessionEffectRunner): void {
+  effectRunners.add(runner);
+}
 
 export function setSessionEffectRunner(next: SessionEffectRunner | null): void {
-  effectRunner = next;
+  effectRunners.clear();
+  if (next) effectRunners.add(next);
 }
 
 export const useSessionStore = create<SessionStoreState>((set, get) => ({
@@ -42,9 +49,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const current = get().session;
     const result = reduce(current, intent);
     if (result.state !== current) set({ session: result.state });
-    if (effectRunner) {
-      const epoch = sessionEpoch(result.state);
-      for (const effect of result.effects) effectRunner(effect, epoch);
+    const epoch = sessionEpoch(result.state);
+    for (const effect of result.effects) {
+      for (const runner of effectRunners) runner(effect, epoch);
     }
     return result.effects;
   },

@@ -278,7 +278,7 @@ Exit criteria: stops, polyline, snap and route meta are intents on the session; 
 is a preview source; SaveCycle consumes `diffDocuments(base, working)`; `plottingStore` is
 deleted; drafts persist `{ documentId, baseVersion, baseFingerprint, working, selection }`.
 
-- [ ] T118 Plotting intents (stops, chain, polyline, meta, snap) + drag pipeline
+- [x] T118 Plotting intents (stops, chain, polyline, meta, snap) + drag pipeline
 - [ ] T119 Migrate `RouteMap`, `PropertiesPanel`, `PlotActionBar`, `RouteWorkspaceProvider`
       save adapter to the patch; delete `plottingStore` and the old `session/` controller
 - [ ] T120 Optional: batch `PATCH` direction endpoint behind the patch seam (shared contract,
@@ -442,7 +442,25 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
   and base fingerprint, refused over an open transaction, undoable back to the server
   document). `tests/editing-session-draft.test.ts` (5 tests) covers the reducer; the
   `draft.test.ts` round-trip covers the slot. Admin suite: 106 files / 991 tests passed;
-  tsc 0; eslint 0 errors; prettier clean.
+
+- 2027-01-02: Phase 4 T118 - the stop chain is part of the document model:
+  `document/types.ts` gained `connections: StopConnection[]`;
+  `editing/document/chain.ts` wraps the keyed graph helpers (`chainConnections`,
+  `chainPath`, `chainStopIds`, `chainStops`, `rewireChain`, `linkStops`,
+  `unlinkStop`); fingerprint, diff, `fromWire`, the save plan and
+  `saveCycle/documents.ts` read and write the chain (the saved stop order is the
+  chain's main path); `tests/editing-chain.test.ts` (6 tests).
+- 2027-01-02: Phase 4 T118 - road-snap and plotting chain intents: `PlaceStop`
+  (mid-route flank insertion, loop-close heuristic, custom-chain append),
+  `SetStopLinks`, `ReplaceStops`, `CaptureBaseline`, `RequestSnap`/`SnapResult`
+  (generation + epoch ownership, merge into the owning edit, straight-line
+  fallback never commits), `UpdateStop` location + drag coalescing, chain-aware
+  `RemoveStop`/`ReorderStop`; `session.snap` carries polyline/distance/warning/
+  generation/stopIds and `session.pathStopIds` the path association;
+  `editing/snapRunner.ts` debounces the network call and registers as a session
+  effect runner (`sessionStore` now holds a runner set);
+  `tests/editing-plotting-session.test.ts` (16 tests). Admin suite: 108 files /
+  1013 tests passed; tsc 0; eslint 0 errors; prettier clean. T119 next. tsc 0; eslint 0 errors; prettier clean.
 
 ## Handoff prompt (paste to the next agent)
 
