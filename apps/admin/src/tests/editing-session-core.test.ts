@@ -1,5 +1,4 @@
 ﻿import { describe, expect, it } from "vitest";
-import { MAP_LAYER_ORDER } from "@/lib/mapLayers";
 import {
   acceptsResult,
   buildScene,
@@ -664,7 +663,18 @@ describe("effect ownership and serialization", () => {
 
 describe("scene contract", () => {
   it("declares the same layer ids and order as the current stack", () => {
-    expect(orderedLayerIds()).toEqual([...MAP_LAYER_ORDER]);
+    expect(orderedLayerIds()).toEqual([
+      "route-line-connecting",
+      "route-line-draft",
+      "route-line-replaced",
+      "detour-line",
+      "detour-draft-line",
+      "restriction-band",
+      "restriction-band-selected",
+      "restriction-line",
+      "restriction-draft-band",
+      "restriction-draft-line",
+    ]);
     const priorities = LAYER_STACK.map((layer) => layer.priority);
     expect(new Set(priorities).size).toBe(priorities.length);
     expect([...priorities].sort((a, b) => a - b)).toEqual(priorities);

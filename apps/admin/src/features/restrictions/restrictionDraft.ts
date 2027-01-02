@@ -1,11 +1,19 @@
 import type { RestrictionKind } from "@komyuter/shared";
 import {
-  dispatchSession,
+  beginRestrictionEditExisting,
+  beginRestrictionEditNew,
+  beginRestrictionRerange,
+  cancelRestrictionEdit,
   localId,
+  pickRestrictionVertex,
   restrictionEditor,
   sameEntityId,
   serverId,
   sessionState,
+  setRestrictionActive,
+  setRestrictionKind,
+  setRestrictionNote,
+  setRestrictionRange,
   useRestrictionUiStore,
 } from "@/features/routes/workspace/editing";
 
@@ -60,34 +68,13 @@ export function takeRestrictionDraft(
 
 function applyRestoredValues(saved: SavedRestrictionDraft): void {
   if (saved.fromIndex !== null && saved.toIndex !== null) {
-    dispatchSession({
-      type: "SetRestrictionRange",
-      fromIndex: saved.fromIndex,
-      toIndex: saved.toIndex,
-      at: Date.now(),
-    });
+    setRestrictionRange(saved.fromIndex, saved.toIndex);
   } else if (saved.fromIndex !== null) {
-    dispatchSession({
-      type: "PickRestrictionVertex",
-      index: saved.fromIndex,
-      at: Date.now(),
-    });
+    pickRestrictionVertex(saved.fromIndex);
   }
-  dispatchSession({
-    type: "SetRestrictionKind",
-    kind: saved.kind as RestrictionKind,
-    at: Date.now(),
-  });
-  dispatchSession({
-    type: "SetRestrictionNote",
-    note: saved.note,
-    at: Date.now(),
-  });
-  dispatchSession({
-    type: "SetRestrictionActive",
-    isActive: saved.isActive,
-    at: Date.now(),
-  });
+  setRestrictionKind(saved.kind as RestrictionKind);
+  setRestrictionNote(saved.note);
+  setRestrictionActive(saved.isActive);
 }
 
 /**
@@ -113,7 +100,7 @@ export function restoreRestrictionDraft(
   if (state.status !== "open") return false;
   const session = state.session;
   if (session.transaction) {
-    dispatchSession({ type: "CancelRestrictionEdit" });
+    cancelRestrictionEdit();
   }
   const scopeDetourId = detourGone ? null : saved.detourId;
   useRestrictionUiStore.setState({
@@ -128,36 +115,17 @@ export function restoreRestrictionDraft(
       sameEntityId(restriction.id, id),
     );
     if (!exists) return false;
-    dispatchSession({
-      type: "BeginRestrictionEdit",
-      target: { kind: "existing", id },
-      at: Date.now(),
-    });
+    beginRestrictionEditExisting(id);
     if (saved.fromIndex === null || saved.toIndex === null) {
-      dispatchSession({ type: "BeginRestrictionRerange", at: Date.now() });
+      beginRestrictionRerange();
       if (saved.fromIndex !== null) {
-        dispatchSession({
-          type: "PickRestrictionVertex",
-          index: saved.fromIndex,
-          at: Date.now(),
-        });
+        pickRestrictionVertex(saved.fromIndex);
       }
     }
     applyRestoredValues(saved);
     return true;
   }
-  dispatchSession({
-    type: "BeginRestrictionEdit",
-    target: {
-      kind: "new",
-      id: localId(crypto.randomUUID()),
-      scope:
-        scopeDetourId === null
-          ? { kind: "route" }
-          : { kind: "detour", detourId: serverId(scopeDetourId) },
-    },
-    at: Date.now(),
-  });
+  beginRestrictionEditNew(localId(crypto.randomUUID()), scopeDetourId);
   applyRestoredValues(saved);
   return true;
 }

@@ -5,6 +5,7 @@ import { reduce } from "./session/reduce";
 import { sessionEpoch } from "./session/effects";
 import { isDirty } from "./session/selectors";
 import type {
+  SerializedSession,
   SessionEffect,
   SessionIntent,
   SessionState,
@@ -70,6 +71,16 @@ export function dispatchSession(
 /** Closes the session (bumping the epoch) — sign-out and route teardown. */
 export function resetSessionStore(): void {
   dispatchSession({ type: "CloseDocument" });
+}
+
+/** Restores the session half of a persisted draft (same document + base). */
+export function restoreSessionDraft(payload: SerializedSession): void {
+  dispatchSession({ type: "RestoreSessionDraft", payload, at: Date.now() });
+}
+
+/** Adopts a server Direction into the session after an RA-34 adoption. */
+export function adoptServerDocument(document: DirectionDocument): void {
+  dispatchSession({ type: "AdoptServerDocument", document, at: Date.now() });
 }
 
 /**

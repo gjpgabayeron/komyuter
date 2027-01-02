@@ -292,8 +292,8 @@ Exit criteria: old stores, controller and layer components are gone; harness tes
 reducer and the render controller; an import-boundary check forbids UI code from importing
 store mutators; docs updated.
 
-- [ ] T121 Delete the remaining old modules and `MAP_LAYER_ORDER`; import-boundary check
-- [ ] T122 Update `docs/ADMIN.md`, `docs/audits/classes.md`; close the audit findings as
+- [x] T121 Delete the remaining old modules and `MAP_LAYER_ORDER`; import-boundary check
+- [x] T122 Update `docs/ADMIN.md`, `docs/audits/classes.md`; close the audit findings as
       superseded
 
 ## Dependencies and blockers
@@ -469,6 +469,19 @@ tsc --noEmit` exit 0, root `lint` and `format:check` green, progress recorded he
   adopted direction (RA-34) adopts the server document into the session. Admin suite:
   108 files / 1013 tests passed; tsc 0; eslint 0 errors; prettier clean. Phase 5 (T121)
   next.
+- 2027-01-02: Phase 5 T121 - `MAP_LAYER_ORDER`, `applyLayerOrder`'s default order and
+  `useLayerGroup` are deleted from `lib/mapLayers.ts`; `applyLayerOrder` now lives in
+  `editing/scene/layerStack.ts` and takes the controller's declared order (the overview and
+  conflict layers keep the low-level draw primitives, per the plan's non-scope).
+  `tests/scene-layer-order.test.ts` replaces the old `mapLayers.test.ts` ordering/group
+  cases. `sessionStore` exposes `restoreSessionDraft` and `adoptServerDocument` commands and
+  `restrictionEditor` exposes the edit/range commands so the provider and the restriction
+  draft no longer import `dispatchSession`; `tests/importBoundary.test.ts` fails on any UI
+  import of the session mutators, the session store/reducer or a legacy store module.
+- 2027-01-02: Phase 5 T122 - `docs/ADMIN.md` describes the editing session, the plotting
+  facade and the snap/history seams; `docs/audits/classes.md` updates the map-layer row to
+  the render controller and adds the import-boundary row; the editing-session and
+  plotting-store audits are closed as superseded by ADR-0039. Admin suite: 109 files / 1009 tests passed; tsc 0; eslint 0 errors; prettier clean. T120 remains optional.
 
 ## Handoff prompt (paste to the next agent)
 

@@ -1,12 +1,12 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
-import {
-  applyLayerOrder,
-  ensureGeoJsonSource,
-  setSourceData,
-} from "@/lib/mapLayers";
+import { ensureGeoJsonSource, setSourceData } from "@/lib/mapLayers";
 import { fadeLineLayers, fadeOutLayers, mapIsUsable } from "@/lib/overviewFade";
 import { DRAFT_FADE_OUT_MS } from "@/features/routes/map/constants";
-import { COMMITTED_SOURCES, PREVIEW_SOURCES } from "./layerStack";
+import {
+  applyLayerOrder,
+  COMMITTED_SOURCES,
+  PREVIEW_SOURCES,
+} from "./layerStack";
 import { buildMapLayers, type MapLayerSpec } from "./layerSpecs";
 import type { Scene, SceneFeature } from "./scene";
 

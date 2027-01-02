@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 date: 2027-01-01
 ---
 
@@ -9,11 +9,14 @@ date: 2027-01-01
 > Findings: 0 open — 3 medium, 3 low and 1 test found, all closed by the
 > fixes recorded at the end of this report.
 >
-> **Superseded in part (2027-01-01, ADR-0039):** the interim session controller audited here is
-> being replaced by the editing core (`features/routes/workspace/editing/`); `restrictionStore` is
-> deleted and the restriction editor runs on the session. The findings stay closed; the new suites
-> (`editing-session-core.test.ts`, `restriction-editor.test.ts`, `detour-editor.test.ts`,
-> `mapRenderController.test.ts`) now pin the transitions.
+> **Superseded (2027-01-02, ADR-0039, plan `editing-session-controller` T117/T119/T121):** the
+> interim session controller audited here and every store it routed (`plottingStore`,
+> `detourStore`, `detourPreviewStore`, `restrictionStore`) are deleted; the editing core
+> (`features/routes/workspace/editing/`) owns the direction document, the session reducer, the
+> history and the editor precedence, with the plotting module a facade over it. The findings stay
+> closed; the suites (`editing-session-core.test.ts`, `restriction-editor.test.ts`,
+> `detour-editor.test.ts`, `mapRenderController.test.ts`, `importBoundary.test.ts`) now pin the
+> transitions and the import seam.
 
 ```text
 High   wrong data, wrong authorization, wrong money formula, or data loss or

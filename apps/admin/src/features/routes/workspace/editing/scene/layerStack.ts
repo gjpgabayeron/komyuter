@@ -1,5 +1,6 @@
+﻿import type { Map as MapLibreMap } from "maplibre-gl";
 /**
- * The declared map layer stack (ADR-0039 §7).
+ * The declared map layer stack (ADR-0039 Â§7).
  *
  * Adding a layer is one entry here: its source, whether it is committed
  * geometry or a preview, and its stacking priority. The render controller
@@ -12,7 +13,7 @@ export interface LayerDeclaration {
   readonly id: string;
   readonly source: string;
   readonly kind: LayerKind;
-  /** Ascending — lower is drawn first (bottom). */
+  /** Ascending â€” lower is drawn first (bottom). */
   readonly priority: number;
 }
 
@@ -34,7 +35,7 @@ export const PREVIEW_SOURCES = {
 
 /**
  * Parity with today's `MAP_LAYER_ORDER`: the same layer ids, in the same
- * bottom→top order, now carrying their source and kind.
+ * bottomâ†’top order, now carrying their source and kind.
  */
 export const LAYER_STACK: readonly LayerDeclaration[] = [
   {
@@ -109,4 +110,35 @@ export function orderedLayerIds(
   stack: readonly LayerDeclaration[] = LAYER_STACK,
 ): readonly string[] {
   return orderedLayers(stack).map((layer) => layer.id);
+}
+
+/**
+ * Reorders the layers of `order` that exist on the map so their relative
+ * stacking matches `order` (bottom -> top). Layers not named in `order` are
+ * left exactly where they are: each moved layer is placed immediately after
+ * the previous existing layer of the order, never on top of the whole style.
+ */
+export function applyLayerOrder(
+  map: MapLibreMap,
+  order: readonly string[],
+): void {
+  const ids = (map.getStyle()?.layers ?? []).map((layer) => layer.id);
+  let anchor: string | null = null;
+  for (const id of order) {
+    const index = ids.indexOf(id);
+    if (index === -1) continue;
+    if (anchor === null) {
+      anchor = id;
+      continue;
+    }
+    const anchorIndex = ids.indexOf(anchor);
+    if (anchorIndex < index) {
+      anchor = id;
+      continue;
+    }
+    map.moveLayer(id, ids[anchorIndex + 1]);
+    ids.splice(index, 1);
+    ids.splice(ids.indexOf(anchor) + 1, 0, id);
+    anchor = id;
+  }
 }

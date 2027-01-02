@@ -5,6 +5,12 @@ date: 2026-12-25
 
 # Plotting store editing/history state machine audit
 
+> **Superseded (2027-01-02, ADR-0039, plan `editing-session-controller` T119):** the audited
+> `apps/admin/src/lib/plottingStore.ts` is deleted; plotting now runs on the editing session
+> (`features/routes/workspace/editing/`) through the `workspace/plotting` facade, and the history,
+> dirty baseline and snap transitions are pinned by `editing-session-core.test.ts`,
+> `editing-plotting-session.test.ts`, `plotting-store.test.ts` and `saveLifecycle.test.tsx`.
+
 > **Overall result: CONDITIONAL**
 > Findings: 0 critical · 0 high · 3 medium · 5 low · 1 info
 

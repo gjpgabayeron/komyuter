@@ -2,7 +2,12 @@
 import { create } from "zustand";
 import type { RestrictionKind } from "@komyuter/shared";
 import { restrictionFromWire, type WireRestriction } from "./document/fromWire";
-import { localId, sameEntityId, serverId } from "./document/types";
+import {
+  localId,
+  sameEntityId,
+  serverId,
+  type EntityId,
+} from "./document/types";
 import { focusedRestriction, isTransactionDirty } from "./session/selectors";
 import { DEFAULT_RESTRICTION_KIND, type SessionState } from "./session/types";
 import { dispatchSession, sessionState, useSessionStore } from "./sessionStore";
@@ -303,6 +308,42 @@ export function confirmDiscard(): void {
 
 export function cancelDiscard(): void {
   useRestrictionUiStore.setState({ discardPrompt: null, pendingAction: null });
+}
+
+export function cancelRestrictionEdit(): void {
+  dispatchSession({ type: "CancelRestrictionEdit" });
+}
+
+export function beginRestrictionEditExisting(id: EntityId): void {
+  dispatchSession({
+    type: "BeginRestrictionEdit",
+    target: { kind: "existing", id },
+    at: Date.now(),
+  });
+}
+
+export function beginRestrictionEditNew(
+  id: EntityId,
+  scopeDetourId: string | null,
+): void {
+  dispatchSession({
+    type: "BeginRestrictionEdit",
+    target: {
+      kind: "new",
+      id,
+      scope: scopeFromDetourId(scopeDetourId),
+    },
+    at: Date.now(),
+  });
+}
+
+export function setRestrictionRange(fromIndex: number, toIndex: number): void {
+  dispatchSession({
+    type: "SetRestrictionRange",
+    fromIndex,
+    toIndex,
+    at: Date.now(),
+  });
 }
 
 export function beginRestrictionRerange(): void {

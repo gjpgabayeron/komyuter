@@ -33,10 +33,11 @@ import { writesDraft } from "@/lib/capabilities";
 import { useAuth } from "@/features/auth/auth";
 import { useCapabilities } from "@/features/auth/useCapabilities";
 import {
-  dispatchSession,
+  adoptServerDocument,
   documentFromRouteDetail,
   isDetourEditing,
   openSession,
+  restoreSessionDraft,
   serializeSession,
   sessionState,
   useDetourEditor,
@@ -570,11 +571,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
       // Phase 4: the session's half of the draft (detours/restrictions and the
       // open preview) comes back the same way; a stale base is ignored by the
       // reducer.
-      dispatchSession({
-        type: "RestoreSessionDraft",
-        payload: draft.session,
-        at: Date.now(),
-      });
+      restoreSessionDraft(draft.session);
     }
     clearDraft(userId, draft.routeId, draft.directionId);
     refreshDrafts();
@@ -1362,11 +1359,7 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
         if (routeQuery.data) {
           const adopted = documentFromRouteDetail(routeQuery.data, directionId);
           if (adopted) {
-            dispatchSession({
-              type: "AdoptServerDocument",
-              document: adopted,
-              at: Date.now(),
-            });
+            adoptServerDocument(adopted);
           }
         }
         if (userId && startRouteId) clearDraft(userId, startRouteId, null);
