@@ -401,6 +401,34 @@ describe("restriction editor over the editing session", () => {
     });
   });
 
+  it("clears the open transaction preview and focus when history collapses", () => {
+    enterRestrictions();
+    startNewRestriction();
+    pickRestrictionVertex(0);
+    dispatchSession({ type: "ClearHistory" });
+    const session = openSession();
+    expect(session.transaction).toBeNull();
+    expect(session.preview.restrictionDraft).toBeNull();
+    expect(session.preview.pendingRange).toBeNull();
+    expect(session.focused).toBeNull();
+  });
+
+  it("adopts the direction version of the saved restriction", () => {
+    enterRestrictions();
+    startNewRestriction();
+    pickRestrictionVertex(1);
+    pickRestrictionVertex(2);
+    markRestrictionSaved(
+      wireRestriction({
+        restriction_id: "r-versioned",
+        from_coord_index: 1,
+        to_coord_index: 2,
+      }),
+      9,
+    );
+    expect(openSession().base.document.version).toBe(9);
+  });
+
   it("shows the validation error the save hook sets", () => {
     requestSelectRestriction(wireRestriction());
     setRestrictionError("Pick both restriction points on the route.");

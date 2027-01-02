@@ -13,6 +13,7 @@ import type {
 import {
   buildDirectionWrite,
   buildSavePlan,
+  diffDocuments,
 } from "@/features/routes/workspace/editing";
 import { isRouteMetaDirty, metaFromRoute } from "./rules";
 import type { MetadataPatch } from "./rules";
@@ -131,6 +132,19 @@ export class SaveCycle {
       const live = deps.store.read();
       return live.routeId === startRouteId && live.routeVisit === startEpoch;
     };
+    // A child half that reported `ok` must actually have cleared its diff: a
+    // hook with no open dirty editor returns `ok` without writing, and the
+    // route half must not mark a still-pending detour/restriction as saved.
+    const pendingChanges = (kind: "detour" | "restriction"): boolean => {
+      const docs = deps.documents();
+      const patch = diffDocuments(docs.base, docs.working);
+      const changes = kind === "detour" ? patch.detours : patch.restrictions;
+      return (
+        changes.creates.length > 0 ||
+        changes.updates.length > 0 ||
+        changes.deletes.length > 0
+      );
+    };
     const applied: AppliedEffects = {};
 
     // WP7: every positional write bumps the aggregate Direction Version. The
@@ -173,6 +187,12 @@ export class SaveCycle {
           applied,
         );
       }
+      if (pendingChanges("detour")) {
+        return this.finish(
+          { status: "refused", reason: "child-save-failed" },
+          applied,
+        );
+      }
       directionVersion = result.directionVersion;
       detourWarnings = result.warningsAdded ?? [];
       if (this.base) {
@@ -210,6 +230,12 @@ export class SaveCycle {
             applied,
           );
         }
+        return this.finish(
+          { status: "refused", reason: "child-save-failed" },
+          applied,
+        );
+      }
+      if (pendingChanges("restriction")) {
         return this.finish(
           { status: "refused", reason: "child-save-failed" },
           applied,

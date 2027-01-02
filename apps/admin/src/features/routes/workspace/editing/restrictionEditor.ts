@@ -395,10 +395,14 @@ export function setRestrictionError(message: string | null): void {
 }
 
 /** Applies the saved wire restriction to the session (base + working). */
-export function markRestrictionSaved(wire: WireRestriction): void {
+export function markRestrictionSaved(
+  wire: WireRestriction,
+  directionVersion?: number,
+): void {
   dispatchSession({
     type: "MarkRestrictionSaved",
     restriction: restrictionFromWire(wire),
+    directionVersion,
     at: Date.now(),
   });
   useRestrictionUiStore.setState({ scopeDetourId: wire.detour_id });

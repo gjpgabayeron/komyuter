@@ -507,6 +507,6 @@ export interface PlottingState {
     stops: DraftStop[];
   }) => void;
   /** Restores a client-side draft exactly (stops/path/chain/history). */
-  restoreDraft: (payload: DraftDraft) => void;
+  restoreDraft: (payload: DraftDraft, preserveBase?: boolean) => void;
   reset: () => void;
 }

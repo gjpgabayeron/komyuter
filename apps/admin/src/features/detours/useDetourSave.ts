@@ -130,14 +130,18 @@ export function useDetourSave() {
     );
   };
 
-  const finishAfterSave = (expected: SaveIdentity, detour: Detour) => {
+  const finishAfterSave = (
+    expected: SaveIdentity,
+    detour: Detour,
+    directionVersion: number,
+  ) => {
     const sameSession = ownsEditor(expected);
     // R6/M-2: only the session that still owns the editor may clear its draft.
     if (sameSession && userId) {
       clearDetourSessionDraft(userId, expected.directionId, expected.editId);
     }
     if (!sameSession) return;
-    markDetourSaved(detour);
+    markDetourSaved(detour, directionVersion);
   };
 
   const validate = (draft: DetourDraft | null) => {
@@ -219,10 +223,11 @@ export function useDetourSave() {
         await queryClient.invalidateQueries({
           queryKey: routeKeys.detours(expected.directionId),
         });
-        finishAfterSave(expected, detourFromWire(saved));
+        const directionVersion = saved.direction_version ?? baseVersion;
+        finishAfterSave(expected, detourFromWire(saved), directionVersion);
         return {
           ok: true,
-          directionVersion: saved.direction_version ?? baseVersion,
+          directionVersion,
           restrictionWarnings: saved.restriction_warnings ?? [],
         };
       } catch (error) {
@@ -264,10 +269,11 @@ export function useDetourSave() {
       await queryClient.invalidateQueries({
         queryKey: routeKeys.detours(expected.directionId),
       });
-      finishAfterSave(expected, detourFromWire(saved));
+      const directionVersion = saved.direction_version ?? baseVersion;
+      finishAfterSave(expected, detourFromWire(saved), directionVersion);
       return {
         ok: true,
-        directionVersion: saved.direction_version ?? baseVersion,
+        directionVersion,
         // A create response carries no restriction warnings (only an update does).
         restrictionWarnings: [],
       };

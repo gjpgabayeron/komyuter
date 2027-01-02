@@ -124,6 +124,58 @@ describe("restoring a session draft (Phase 4)", () => {
     expect(session()?.transaction).not.toBeNull();
   });
 
+  it("preserves the live base when a legacy draft restores under a matching session half", () => {
+    const payload = storedDraft();
+    seed();
+    const live = session()!;
+    const legacy = { ...makeDocument(), label: "", stops: [] };
+    dispatchSession({
+      type: "RestoreLegacyDraft",
+      document: legacy,
+      base: null,
+      pathStopIds: null,
+      preserveBase: true,
+      at: 5,
+    });
+    dispatchSession({
+      type: "RestoreSessionDraft",
+      payload,
+      at: 10,
+    });
+    const restored = session();
+    expect(restored?.base.document).toEqual(live.base.document);
+    expect(restored?.base.fingerprint).toBe(payload.baseFingerprint);
+    expect(restored?.working.stops.map((s) => s.name)).toEqual(["A"]);
+  });
+
+  it("restores a preview-only draft when the working copy already matches", () => {
+    const payload = storedDraft();
+    seed();
+    dispatchSession({ type: "RestoreSessionDraft", payload, at: 10 });
+    const withPreview: SerializedSession = {
+      ...payload,
+      selection: { kind: "stop", id: { kind: "local", value: "a" } },
+      preview: {
+        ...payload.preview,
+        pendingRange: { fromIndex: 0, toIndex: 1 },
+      },
+    };
+    dispatchSession({
+      type: "RestoreSessionDraft",
+      payload: withPreview,
+      at: 20,
+    });
+    const restored = session();
+    expect(restored?.preview.pendingRange).toEqual({
+      fromIndex: 0,
+      toIndex: 1,
+    });
+    expect(restored?.selection).toEqual({
+      kind: "stop",
+      id: { kind: "local", value: "a" },
+    });
+  });
+
   it("leaves a session alone when the draft equals the working copy", () => {
     const payload = storedDraft();
     dispatchSession({

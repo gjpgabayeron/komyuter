@@ -33,6 +33,7 @@ import {
   type SaveCycleDeps,
   type SaveCycleStoreState,
 } from "@/features/routes/workspace/saveCycle";
+import type { DirectionDocument } from "@/features/routes/workspace/editing";
 
 const A: CoordinatePair = [122.5, 10.7];
 const B: CoordinatePair = [122.6, 10.8];
@@ -736,6 +737,54 @@ describe("SaveCycle controller", () => {
       expect(cycle.state().base?.version).toBe(3);
       expect(cycle.state().baseSeedKey).toBe("r1/d1");
     });
+  });
+
+  it("refuses when a child half reports ok without clearing its diff", async () => {
+    const doc: DirectionDocument = {
+      id: "d1",
+      version: 3,
+      routeId: "r1",
+      label: "To Two",
+      meta,
+      polyline: { coordinates: [A, B] },
+      stops: [],
+      detours: [],
+      connections: [],
+      restrictions: [],
+    };
+    const working: DirectionDocument = {
+      ...doc,
+      detours: [
+        {
+          id: { kind: "local", value: "det-new" },
+          label: "Market bypass",
+          entry: A,
+          exit: B,
+          polyline: { coordinates: [A, B] },
+          stops: [],
+          commuterInstruction: "Take the bypass",
+          driverInstruction: null,
+          isActive: true,
+        },
+      ],
+    };
+    const { cycle, deps } = makeCycle({
+      live: storeState({ draftDirty: false }),
+      context: contextState({ detourOpen: true }),
+      deps: {
+        documents: vi.fn(() => ({
+          base: doc,
+          working,
+          pathStopIds: ["s1", "s2"],
+        })),
+      },
+    });
+    const outcome = await cycle.save();
+    expect(outcome).toMatchObject({
+      status: "refused",
+      reason: "child-save-failed",
+    });
+    expect(deps.persistDirection).not.toHaveBeenCalled();
   });
 
   it("maps a metadata response that fails the route contract to a generic save failure", async () => {

@@ -309,8 +309,16 @@ export function cancelDetourEdit(): void {
 }
 
 /** Applies a saved detour from the server, closing the transaction. */
-export function markDetourSaved(detour: Detour): void {
-  dispatchWithEffects({ type: "MarkDetourSaved", detour, at: now() });
+export function markDetourSaved(
+  detour: Detour,
+  directionVersion?: number,
+): void {
+  dispatchWithEffects({
+    type: "MarkDetourSaved",
+    detour,
+    directionVersion,
+    at: now(),
+  });
   resetDetourUi();
 }
 

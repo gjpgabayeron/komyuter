@@ -678,9 +678,16 @@ function markRestrictionSaved(
   session: EditingSession,
   restriction: Restriction,
   at: number,
+  directionVersion?: number,
 ): ReduceResult {
-  const working = upsertRestriction(session.working, restriction);
-  const baseDocument = upsertRestriction(session.base.document, restriction);
+  const withVersion = (document: DirectionDocument): DirectionDocument =>
+    directionVersion != null && document.version !== directionVersion
+      ? { ...document, version: directionVersion }
+      : document;
+  const working = withVersion(upsertRestriction(session.working, restriction));
+  const baseDocument = withVersion(
+    upsertRestriction(session.base.document, restriction),
+  );
   const selection: Selection = { kind: "restriction", id: restriction.id };
   const cleared: EditingSession = {
     ...session,
@@ -1664,12 +1671,13 @@ function markDetourSaved(
   session: EditingSession,
   detour: Detour,
   at: number,
+  directionVersion?: number,
 ): ReduceResult {
   const upsert = (document: DirectionDocument): DirectionDocument => {
     const exists = document.detours.some((candidate) =>
       sameEntityId(candidate.id, detour.id),
     );
-    return {
+    const updated: DirectionDocument = {
       ...document,
       detours: exists
         ? document.detours.map((candidate) =>
@@ -1677,6 +1685,9 @@ function markDetourSaved(
           )
         : [...document.detours, detour],
     };
+    return directionVersion != null && updated.version !== directionVersion
+      ? { ...updated, version: directionVersion }
+      : updated;
   };
   const working = upsert(session.working);
   const baseDocument = upsert(session.base.document);
@@ -1720,13 +1731,19 @@ function restoreDetourDraft(
 ): ReduceResult {
   const current = detourDraftOf(session);
   if (!current) return openUnchanged(session);
-  const usable =
-    draft.loopState.status === "ready" || draft.loopState.status === "error";
-  const loopState: DetourLoopState = usable
-    ? draft.loopState
+  const stored = draft.loopState;
+  const usableStored =
+    (stored.status === "ready" || stored.status === "error") &&
+    draft.entry !== null &&
+    draft.exit !== null &&
+    stored.entryKey === anchorKey(draft.entry) &&
+    stored.exitKey === anchorKey(draft.exit) &&
+    stored.stopsKey === stopsKey(draft.stops);
+  const loopState: DetourLoopState = usableStored
+    ? stored
     : draft.entry && draft.exit
       ? buildingLoop(draft.entry, draft.exit, draft.stops)
-      : draft.loopState;
+      : { status: "none" };
   const next: DetourDraft = {
     ...draft,
     startIndex: current.startIndex,
@@ -1763,13 +1780,27 @@ function setSelection(
 }
 
 function clearHistory(session: EditingSession): ReduceResult {
-  if (session.history.length <= 1) return openUnchanged(session);
+  const collapse = session.history.length > 1;
+  const previewEmpty =
+    session.preview.restrictionDraft === null &&
+    session.preview.pendingRange === null &&
+    session.preview.detourDraft === null;
+  const alreadyCleared =
+    !collapse &&
+    session.transaction === null &&
+    previewEmpty &&
+    session.focused === null &&
+    session.armedTool === "select";
+  if (alreadyCleared) return openUnchanged(session);
   const entry = session.history[session.historyIndex];
   return openResult({
     ...session,
-    history: [entry],
-    historyIndex: 0,
+    history: collapse ? [entry] : session.history,
+    historyIndex: collapse ? 0 : session.historyIndex,
     transaction: null,
+    preview: emptyPreview(),
+    focused: null,
+    armedTool: "select",
   });
 }
 
@@ -1865,9 +1896,14 @@ function restoreLegacyDraft(
   base: DirectionDocument | null,
   pathStopIds: readonly EntityId[] | null,
   at: number,
+  preserveBase = false,
 ): ReduceResult {
-  const baseDocument = base ?? document;
-  const baseFingerprint = documentFingerprint(baseDocument);
+  const baseDocument = preserveBase
+    ? session.base.document
+    : (base ?? document);
+  const baseFingerprint = preserveBase
+    ? session.base.fingerprint
+    : documentFingerprint(baseDocument);
   const chain = chainPath(document.connections, document.stops);
   const validAssociation =
     pathStopIds !== null &&
@@ -1913,12 +1949,6 @@ function restoreSessionDraft(
     return openUnchanged(session);
   }
   if (session.transaction) return openUnchanged(session);
-  if (
-    documentFingerprint(payload.working) ===
-    documentFingerprint(session.working)
-  ) {
-    return openUnchanged(session);
-  }
   // The stored association is adopted only when it still names the chain's
   // own stop order; a draft whose association does not match is unknown
   // (null) and re-snaps, exactly like the old store's restoreDraft.
@@ -1929,6 +1959,43 @@ function restoreSessionDraft(
     stored !== null &&
     stored.length === chain.stopIds.length &&
     stored.every((id, index) => sameEntityId(id, chain.stopIds[index]));
+  if (
+    documentFingerprint(payload.working) ===
+    documentFingerprint(session.working)
+  ) {
+    // Same working copy: the preview, selection and path association can
+    // still differ (a draft whose only edit is an uncommitted preview).
+    const pathStopIds = validAssociation
+      ? (stored as EntityId[])
+      : session.pathStopIds;
+    const samePath =
+      JSON.stringify(pathStopIds ?? null) ===
+      JSON.stringify(session.pathStopIds ?? null);
+    const samePreview =
+      JSON.stringify(payload.preview) === JSON.stringify(session.preview);
+    const sameSelection =
+      JSON.stringify(payload.selection) === JSON.stringify(session.selection);
+    if (samePath && samePreview && sameSelection) {
+      return openUnchanged(session);
+    }
+    const history = session.history.map((entry, index) =>
+      index === session.historyIndex
+        ? {
+            ...entry,
+            preview: payload.preview,
+            selection: payload.selection,
+            pathStopIds,
+          }
+        : entry,
+    );
+    return openResult({
+      ...session,
+      history,
+      preview: payload.preview,
+      selection: payload.selection,
+      pathStopIds,
+    });
+  }
   const pathStopIds = validAssociation ? (stored as EntityId[]) : null;
   const basePathStopIds = initialPathStopIds(session.base.document);
   const next: EditingSession = {
@@ -2836,7 +2903,12 @@ function dispatch(state: SessionState, intent: SessionIntent): ReduceResult {
     case "SyncRestriction":
       return syncRestriction(session, intent.restriction);
     case "MarkRestrictionSaved":
-      return markRestrictionSaved(session, intent.restriction, intent.at);
+      return markRestrictionSaved(
+        session,
+        intent.restriction,
+        intent.at,
+        intent.directionVersion,
+      );
     case "CommitRestrictionEdit":
       return commitRestrictionEdit(session, intent.at);
     case "CancelRestrictionEdit":
@@ -2882,7 +2954,12 @@ function dispatch(state: SessionState, intent: SessionIntent): ReduceResult {
     case "CancelDetourEdit":
       return cancelTransaction(session);
     case "MarkDetourSaved":
-      return markDetourSaved(session, intent.detour, intent.at);
+      return markDetourSaved(
+        session,
+        intent.detour,
+        intent.at,
+        intent.directionVersion,
+      );
     case "RestoreDetourDraft":
       return restoreDetourDraft(session, intent.draft, intent.at);
     case "RestoreSessionDraft":
@@ -2953,6 +3030,7 @@ function dispatch(state: SessionState, intent: SessionIntent): ReduceResult {
         intent.base,
         intent.pathStopIds,
         intent.at,
+        intent.preserveBase ?? false,
       );
     case "Undo":
       return stepHistory(session, -1);

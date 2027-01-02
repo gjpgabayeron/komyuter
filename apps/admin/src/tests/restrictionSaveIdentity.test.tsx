@@ -7,11 +7,13 @@ import { usePlottingStore } from "@/features/routes/workspace/plotting";
 import { useRestrictionSave } from "@/features/restrictions/useRestrictionSave";
 import {
   enterRestrictions,
+  openSession,
   pickRestrictionVertex,
   resetRestrictionEditor,
   resetSessionStore,
   restrictionEditor,
   seedSessionDocument,
+  sessionState,
   startNewRestriction,
   type DirectionDocument,
 } from "@/features/routes/workspace/editing";
@@ -117,6 +119,24 @@ describe("Restriction save identity", () => {
     expect(after.selectedId).toBeNull();
     expect(after.fromIndex).toBeNull();
     expect(after.editing).toBe(true);
+  });
+
+  it("does not apply a late create onto a reopened session (epoch ownership)", async () => {
+    const { result } = renderHook(() => useRestrictionSave(), { wrapper });
+    const saving = result.current.saveRestriction(3);
+    await vi.waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+    // Reopen the same direction in a fresh session epoch with the same draft.
+    resetSessionStore();
+    seedSessionDocument(makeDocument("dir-1"));
+    enterRestrictions();
+    startNewRestriction();
+    pickRestrictionVertex(0);
+    pickRestrictionVertex(1);
+    mocks.resolveCreate(CREATED);
+    await expect(saving).resolves.toMatchObject({ ok: true });
+    const after = openSession(sessionState());
+    expect(after?.base.document.restrictions).toHaveLength(0);
+    expect(after?.working.restrictions).toHaveLength(0);
   });
 
   it("keeps the editors closed until the write it started settles (L-15, L-16)", async () => {

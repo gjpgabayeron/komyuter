@@ -7,7 +7,9 @@ import {
 } from "@/features/routes/useRouteQueries";
 import {
   markRestrictionSaved,
+  openSession,
   restrictionEditor,
+  sessionState,
   setRestrictionError,
   setRestrictionSaving,
 } from "@/features/routes/workspace/editing";
@@ -49,6 +51,19 @@ export function useRestrictionSave() {
       setRestrictionError("Open a direction before saving restrictions.");
       return { ok: false };
     }
+    const session = openSession(sessionState());
+    if (!session || session.documentId !== directionId) {
+      return { ok: false };
+    }
+    const expected = { documentId: session.documentId, epoch: session.epoch };
+    const ownsSession = () => {
+      const liveSession = openSession(sessionState());
+      return (
+        liveSession !== null &&
+        liveSession.documentId === expected.documentId &&
+        liveSession.epoch === expected.epoch
+      );
+    };
     if (live.fromIndex === null || live.toIndex === null) {
       setRestrictionError("Pick both restriction points on the route.");
       return { ok: false };
@@ -78,6 +93,8 @@ export function useRestrictionSave() {
     const stillSameDraft = () => {
       const now = restrictionEditor();
       return (
+        ownsSession() &&
+        now.editing &&
         now.selectedId === savingDraft.selectedId &&
         now.fromIndex === savingDraft.fromIndex &&
         now.toIndex === savingDraft.toIndex &&
@@ -95,7 +112,9 @@ export function useRestrictionSave() {
             patch: payload,
           })
         : await createMutation.mutateAsync(payload);
-      if (stillSameDraft()) markRestrictionSaved(saved);
+      if (stillSameDraft()) {
+        markRestrictionSaved(saved, saved.direction_version ?? baseVersion);
+      }
       return {
         ok: true,
         directionVersion: saved.direction_version ?? baseVersion,

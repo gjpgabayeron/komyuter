@@ -867,7 +867,7 @@ function seedFromOverview(payload: {
   requestFit();
 }
 
-function restoreDraft(payload: DraftDraft): void {
+function restoreDraft(payload: DraftDraft, preserveBase = false): void {
   const current = view();
   const routeId = payload.routeId ?? current.routeId ?? "";
   const documentId = payload.directionId ?? "new";
@@ -947,6 +947,7 @@ function restoreDraft(payload: DraftDraft): void {
     document,
     base: baseDocument,
     pathStopIds,
+    preserveBase,
     at: now(),
   });
 }

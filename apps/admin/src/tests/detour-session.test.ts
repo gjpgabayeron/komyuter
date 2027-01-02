@@ -11,6 +11,7 @@ import {
   detourUi,
   dispatchSession,
   keepDetourAsNew,
+  markDetourSaved,
   moveDetourStop,
   openSession,
   removeDetourStop,
@@ -189,6 +190,38 @@ describe("restoring a detour draft onto a moved route (L-14)", () => {
     expect(restored?.entry).toMatchObject({ index: 1 });
     expect(restored?.exit).toMatchObject({ index: 2 });
     expect(restored?.mode).toBe("waypoint");
+  });
+
+  it("rebuilds a stored loop whose keys no longer match the anchors", async () => {
+    await placedNew();
+    const session = openSession(sessionState())!;
+    const payload = JSON.parse(JSON.stringify(serializeSession(session)));
+
+    closeDetourEditor();
+    resetSessionStore();
+    seedSessionDocument(makeDocument([]));
+    const draft = payload.preview.detourDraft;
+    const stale = {
+      ...payload,
+      preview: {
+        ...payload.preview,
+        detourDraft: {
+          ...draft,
+          loopState: { ...draft.loopState, entryKey: "stale" },
+        },
+      },
+    };
+    expect(restoreDetourSessionDraft(stale)).toBe(true);
+    expect(detourEditor()?.loopStatus).toBe("building");
+    await whenDetourLoopsSettled();
+    expect(detourEditor()?.loopStatus).toBe("ready");
+  });
+
+  it("adopts the saved direction version with the detour", () => {
+    markDetourSaved(existingDetour(), 8);
+    const session = openSession(sessionState());
+    expect(session?.base.document.version).toBe(8);
+    expect(session?.working.version).toBe(8);
   });
 
   it("drops a node the new path no longer reaches and returns to its phase", async () => {

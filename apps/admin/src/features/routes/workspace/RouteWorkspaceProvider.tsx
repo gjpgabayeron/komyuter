@@ -566,7 +566,14 @@ export function RouteWorkspaceProvider({ children }: { children: ReactNode }) {
     if (draft.base?.routeMeta) {
       cycleRef.current?.update({ baseMeta: draft.base.routeMeta });
     }
-    usePlottingStore.getState().restoreDraft(draft);
+    const liveSession = openSession(sessionState());
+    const preserveBase =
+      draft.session !== null &&
+      draft.session !== undefined &&
+      liveSession !== null &&
+      liveSession.documentId === draft.session.documentId &&
+      liveSession.base.fingerprint === draft.session.baseFingerprint;
+    usePlottingStore.getState().restoreDraft(draft, preserveBase);
     if (draft.session) {
       // Phase 4: the session's half of the draft (detours/restrictions and the
       // open preview) comes back the same way; a stale base is ignored by the

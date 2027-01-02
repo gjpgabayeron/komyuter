@@ -330,6 +330,7 @@ export type SessionIntent =
   | {
       readonly type: "MarkRestrictionSaved";
       readonly restriction: Restriction;
+      readonly directionVersion?: number;
       readonly at: number;
     }
   | { readonly type: "CommitRestrictionEdit"; readonly at: number }
@@ -406,6 +407,7 @@ export type SessionIntent =
   | {
       readonly type: "MarkDetourSaved";
       readonly detour: Detour;
+      readonly directionVersion?: number;
       readonly at: number;
     }
   | {
@@ -511,6 +513,8 @@ export type SessionIntent =
       readonly document: DirectionDocument;
       readonly base: DirectionDocument | null;
       readonly pathStopIds: readonly EntityId[] | null;
+      /** Keeps the live session base (a session half restores on top of it). */
+      readonly preserveBase?: boolean;
       readonly at: number;
     }
   | { readonly type: "Undo" }
