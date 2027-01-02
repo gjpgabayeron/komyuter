@@ -146,6 +146,7 @@ describe("save/load round-trip", () => {
         polyline: { coordinates: [] },
         stops: [],
         detours: [],
+        connections: [],
         restrictions: [],
       },
       selection: { kind: "none" as const },

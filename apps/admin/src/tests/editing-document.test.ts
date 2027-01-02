@@ -94,6 +94,7 @@ function makeDocument(
     polyline: POLYLINE,
     stops: [stop("s1"), stop("s2")],
     detours: [detour("d1")],
+    connections: [],
     restrictions: [restriction("r1")],
     ...overrides,
   };
@@ -146,6 +147,7 @@ describe("documentFingerprint", () => {
     const a = makeDocument();
     const b = makeDocument({
       stops: [stop("s1"), stop("s2")],
+      connections: [],
       restrictions: [restriction("r1")],
       detours: [detour("d1")],
       meta: { ...META },
@@ -246,6 +248,7 @@ describe("diffDocuments", () => {
     const newDetour = detour("local-d", { id: localId("local-d") });
     const working = makeDocument({
       detours: [detour("d1", { label: "Renamed" }), newDetour],
+      connections: [],
       restrictions: [
         restriction("r1", {
           scope: { kind: "detour", detourId: serverId("d1") },
@@ -293,8 +296,16 @@ describe("diffDocuments", () => {
     const patch = diffDocuments(base, working);
     expect(patch.meta).toEqual({ from: META, to: nextMeta });
     expect(patch.direction).toEqual({
-      from: { label: "Base", polyline: POLYLINE },
-      to: { label: "Return", polyline: nextPolyline },
+      from: {
+        label: "Base",
+        polyline: POLYLINE,
+        stopOrder: ["server:s1", "server:s2"],
+      },
+      to: {
+        label: "Return",
+        polyline: nextPolyline,
+        stopOrder: ["server:s1", "server:s2"],
+      },
     });
     expect(patch.isEmpty).toBe(false);
   });

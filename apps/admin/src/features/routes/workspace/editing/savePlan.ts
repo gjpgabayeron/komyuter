@@ -7,6 +7,7 @@ import type {
   CreateDirectionPayload,
   SaveStopPayload,
 } from "@/features/routes/routesApi";
+import { chainStops } from "./document/chain";
 import { diffDocuments } from "./document/diff";
 import type {
   Detour,
@@ -85,15 +86,16 @@ function stopPayload(stop: StopLink): SaveStopPayload {
 
 /**
  * Builds and validates the direction write from the working document. Same
- * rules and refusal order as the old `validateDirectionSave`, but the stops
- * are the document's chain (already ordered and filtered by the adapter) and
- * `pathStopIds` is the stop sequence the polyline was snapped for.
+ * rules and refusal order as the old `validateDirectionSave`; the stops are
+ * the document's chain (main path in route order, placement order when the
+ * chain is too short) and `pathStopIds` is the stop sequence the polyline was
+ * snapped for.
  */
 export function buildDirectionWrite(
   working: DirectionDocument,
   pathStopIds: readonly string[] | null,
 ): DirectionPlan {
-  const stops = working.stops;
+  const stops = chainStops(working.connections, working.stops);
   if (stops.length < 2) return { ok: false, code: "too-few-stops" };
   const coordinates: readonly CoordinatePair[] = working.polyline.coordinates;
   if (coordinates.length === 0) return { ok: false, code: "no-polyline" };

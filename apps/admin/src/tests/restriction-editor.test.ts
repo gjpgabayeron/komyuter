@@ -63,6 +63,7 @@ function makeDocument(): DirectionDocument {
     polyline: POLYLINE,
     stops: [],
     detours: [],
+    connections: [],
     restrictions: [restriction("r1")],
   };
 }

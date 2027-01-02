@@ -54,6 +54,7 @@ export function makeDocument(
     polyline: { coordinates: LINE },
     stops: [],
     detours,
+    connections: [],
     restrictions: [],
   };
 }

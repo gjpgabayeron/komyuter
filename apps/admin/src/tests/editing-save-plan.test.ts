@@ -3,6 +3,7 @@ import type { CoordinatePair } from "@komyuter/shared";
 import {
   buildDirectionWrite,
   buildSavePlan,
+  chainStops,
   directionLabel,
   metaPatch,
   type DirectionDocument,
@@ -47,6 +48,7 @@ function doc(overrides: Partial<DirectionDocument> = {}): DirectionDocument {
     polyline: { coordinates: [A, B] },
     stops: [stop("s1", "One", A), stop("s2", "Two", B)],
     detours: [],
+    connections: [],
     restrictions: [],
     ...overrides,
   };
@@ -88,6 +90,7 @@ describe("save plan (ADR-0039 §6)", () => {
         meta: { ...META, name: "Route Renamed" },
         polyline: { coordinates: [A, [122.55, 10.75], B] },
         detours: [detour],
+        connections: [],
         restrictions: [restriction],
       }),
       ["s1", "s2"],
@@ -251,7 +254,7 @@ describe("documentsFromStore adapter (T119 bridge)", () => {
     ).toBe(true);
   });
 
-  it("drops disconnected stops from the chain and reads session detours", () => {
+  it("keeps a disconnected stop in the draft but not in the saved chain, and reads session detours", () => {
     const detour = {
       id: { kind: "server" as const, value: "det-1" },
       label: "Bypass",
@@ -278,13 +281,28 @@ describe("documentsFromStore adapter (T119 bridge)", () => {
     expect(documents.working.stops.map((s) => s.id.value)).toEqual([
       "s1",
       "s2",
+      "s3",
     ]);
+    expect(
+      chainStops(documents.working.connections, documents.working.stops).map(
+        (s) => s.id.value,
+      ),
+    ).toEqual(["s1", "s2"]);
     const plan = buildSavePlan(
       documents.base,
       documents.working,
       documents.pathStopIds,
     );
     expect(plan.hasDetourChanges).toBe(true);
-    expect(plan.hasDirectionChanges).toBe(false);
+    // The added stop is still a stop change, so the save rewrites the
+    // direction — with the chain only, exactly like the old save cycle.
+    expect(plan.hasDirectionChanges).toBe(true);
+    expect(plan.direction?.ok).toBe(true);
+    if (plan.direction?.ok) {
+      expect(plan.direction.payload.stops.map((s) => s.stop_id)).toEqual([
+        "s1",
+        "s2",
+      ]);
+    }
   });
 });

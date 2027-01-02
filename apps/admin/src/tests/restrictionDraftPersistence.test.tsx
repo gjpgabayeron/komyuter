@@ -59,6 +59,7 @@ function makeDocument(restrictions: DirectionDocument["restrictions"]) {
     },
     stops: [],
     detours: [],
+    connections: [],
     restrictions,
   } satisfies DirectionDocument;
 }

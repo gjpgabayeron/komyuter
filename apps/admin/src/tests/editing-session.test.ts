@@ -314,6 +314,7 @@ function seedDocument(
     },
     stops: [],
     detours,
+    connections: [],
     restrictions,
   });
 }

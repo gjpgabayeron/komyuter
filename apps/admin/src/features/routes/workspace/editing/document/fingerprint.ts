@@ -6,6 +6,7 @@ import type {
   Restriction,
   RestrictionScope,
   RouteMeta,
+  StopConnection,
   StopLink,
 } from "./types";
 
@@ -46,6 +47,20 @@ function stopKey(stop: StopLink): unknown {
     stop.notes,
     stop.isActive,
   ];
+}
+
+/** The edge id is incidental (derived from the endpoints by the chain
+ *  helpers), so only the directed endpoints are content. */
+function connectionKey(edge: StopConnection): unknown {
+  return [edge.from.kind, edge.from.value, edge.to.kind, edge.to.value];
+}
+
+/** Connections are an unordered set: the same links in another array order
+ *  are the same chain. Sorted so the key is canonical. */
+function sortedConnectionKeys(
+  connections: readonly StopConnection[],
+): string[] {
+  return connections.map((edge) => JSON.stringify(connectionKey(edge))).sort();
 }
 
 function detourStopKey(stop: DetourStop): unknown {
@@ -102,6 +117,7 @@ function documentKey(document: DirectionDocument): unknown {
     metaKey(document.meta),
     document.polyline.coordinates,
     document.stops.map(stopKey),
+    sortedConnectionKeys(document.connections),
     document.detours.map(detourKey),
     document.restrictions.map(restrictionKey),
   ];
@@ -139,6 +155,12 @@ export function polylineContentKey(polyline: Polyline): string {
 
 export function stopContentKey(stop: StopLink): string {
   return JSON.stringify(stopKey(stop));
+}
+
+export function connectionsContentKey(
+  connections: readonly StopConnection[],
+): string {
+  return JSON.stringify(sortedConnectionKeys(connections));
 }
 
 export function detourContentKey(detour: Detour): string {

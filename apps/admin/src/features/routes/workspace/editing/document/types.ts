@@ -59,7 +59,7 @@ export interface RouteMeta {
   readonly fareConfigId: string | null;
 }
 
-/** One stop on the base chain. Chain order is the array order, not a field. */
+/** One stop in the draft. `document.stops` is the placement order. */
 export interface StopLink {
   readonly id: EntityId;
   readonly name: string;
@@ -70,6 +70,17 @@ export interface StopLink {
   readonly landmarkHint: string | null;
   readonly notes: string | null;
   readonly isActive: boolean;
+}
+
+/**
+ * One directed link of the draft's stop chain (`from` → `to`). The chain is
+ * the graph the road path and the saved stop order follow: a rewired or
+ * disconnected stop changes the chain without changing the placement order.
+ */
+export interface StopConnection {
+  readonly id: string;
+  readonly from: EntityId;
+  readonly to: EntityId;
 }
 
 /** A stop owned by a detour (never part of the base chain). */
@@ -118,7 +129,10 @@ export interface DirectionDocument {
   readonly label: string;
   readonly meta: RouteMeta;
   readonly polyline: Polyline;
+  /** Placement order; the chain (`connections`) decides the saved order. */
   readonly stops: readonly StopLink[];
+  /** The stop chain: the saved stop order and the snap waypoints follow it. */
+  readonly connections: readonly StopConnection[];
   readonly detours: readonly Detour[];
   readonly restrictions: readonly Restriction[];
 }
@@ -127,6 +141,8 @@ export interface DirectionDocument {
 export interface DirectionFields {
   readonly label: string;
   readonly polyline: Polyline;
+  /** Stop ids in saved order (the chain's main component). */
+  readonly stopOrder: readonly string[];
 }
 
 export interface EntityChanges<T> {

@@ -4,6 +4,7 @@ import type {
   RestrictionKind,
   StopType,
 } from "@komyuter/shared";
+import { chainConnections } from "./chain";
 import {
   serverId,
   type Detour,
@@ -169,6 +170,10 @@ export function documentFromRouteDetail(
     (candidate) => candidate.direction_id === directionId,
   );
   if (!direction) return null;
+  const polyline = { coordinates: direction.base_polyline.coordinates };
+  const stops = [...direction.stops]
+    .sort((a, b) => a.stop_order - b.stop_order)
+    .map(stopFromWire);
   return {
     id: direction.direction_id,
     version: direction.version,
@@ -181,10 +186,9 @@ export function documentFromRouteDetail(
       isActive: route.is_active,
       fareConfigId: route.fare_config_id,
     },
-    polyline: { coordinates: direction.base_polyline.coordinates },
-    stops: [...direction.stops]
-      .sort((a, b) => a.stop_order - b.stop_order)
-      .map(stopFromWire),
+    polyline,
+    stops,
+    connections: chainConnections(stops, polyline),
     detours: direction.detours.map(detourFromWire),
     restrictions: direction.restrictions.map(restrictionFromWire),
   };

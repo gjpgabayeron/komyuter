@@ -130,6 +130,7 @@ function makeDocument(): DirectionDocument {
     },
     stops: [],
     detours: [],
+    connections: [],
     restrictions: [
       {
         id: serverId("r1"),

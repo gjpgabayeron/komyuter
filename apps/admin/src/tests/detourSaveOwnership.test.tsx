@@ -138,6 +138,7 @@ function makeDocument(detours: readonly Detour[] = []): DirectionDocument {
     polyline: { coordinates: BASE.coordinates },
     stops: [],
     detours,
+    connections: [],
     restrictions: [],
   };
 }
@@ -303,6 +304,7 @@ describe("save cycle detour verification", () => {
           polyline: { coordinates: BASE.coordinates },
           stops: [],
           detours: [],
+          connections: [],
           restrictions: [],
         },
         working: {
@@ -320,6 +322,7 @@ describe("save cycle detour verification", () => {
           polyline: { coordinates: BASE.coordinates },
           stops: [],
           detours: [],
+          connections: [],
           restrictions: [],
         },
         pathStopIds: null,

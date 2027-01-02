@@ -66,6 +66,7 @@ function makeDocument(detours: readonly Detour[] = []): DirectionDocument {
     polyline: { coordinates: LINE },
     stops: [],
     detours,
+    connections: [],
     restrictions: [],
   };
 }

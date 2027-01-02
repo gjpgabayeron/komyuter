@@ -63,6 +63,7 @@ function makeDocument(id: string): DirectionDocument {
     },
     stops: [],
     detours: [],
+    connections: [],
     restrictions: [],
   };
 }

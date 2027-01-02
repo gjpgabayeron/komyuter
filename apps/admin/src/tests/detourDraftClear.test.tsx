@@ -115,6 +115,7 @@ function makeDocument(): DirectionDocument {
     polyline: { coordinates: BASE.coordinates },
     stops: [],
     detours: [detourFromWire(DETOUR)],
+    connections: [],
     restrictions: [],
   };
 }

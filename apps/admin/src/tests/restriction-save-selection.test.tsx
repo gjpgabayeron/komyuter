@@ -69,6 +69,7 @@ function makeDocument(): DirectionDocument {
     },
     stops: [],
     detours: [],
+    connections: [],
     restrictions: [],
   };
 }

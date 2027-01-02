@@ -1,11 +1,13 @@
-import { pathFromConnections } from "@/lib/connections";
 import type { DraftBase } from "@/lib/draft";
 import type { DraftStop, RouteMetaDraft } from "@/lib/plottingStore";
 import {
+  chainConnections,
+  chainStops,
   directionLabel,
   serverId,
   type DirectionDocument,
   type RouteMeta,
+  type StopConnection,
   type StopLink,
 } from "@/features/routes/workspace/editing";
 import type { SaveCycleStoreState } from "./index";
@@ -59,13 +61,12 @@ function toStopLink(stop: DraftStop): StopLink {
   };
 }
 
-/** The stops the save writes: the connected chain when there is one. */
-function chainStops(live: SaveCycleStoreState): DraftStop[] {
-  const chain = pathFromConnections(live.connections, live.stops);
-  if (chain.stopIds.length < 2) return [...live.stops];
-  return chain.stopIds
-    .map((id) => live.stops.find((stop) => stop.id === id))
-    .filter((stop): stop is DraftStop => stop !== undefined);
+function toConnections(live: SaveCycleStoreState): StopConnection[] {
+  return live.connections.map((edge) => ({
+    id: edge.id,
+    from: serverId(edge.from),
+    to: serverId(edge.to),
+  }));
 }
 
 export function documentsFromStore(
@@ -78,7 +79,14 @@ export function documentsFromStore(
   /** The SaveCycle's metadata baseline (`baseMeta`), which is its own slot. */
   metaBaseline: RouteMetaDraft | null = null,
 ): SavePlanDocuments {
-  const workingStops = chainStops(live).map(toStopLink);
+  const workingStops = live.stops.map(toStopLink);
+  const workingPolyline = live.polyline ?? base?.polyline ?? EMPTY_POLYLINE;
+  // No explicit chain means the consecutive chain over the stop order (the
+  // store's own default when a draft has no rewired links).
+  const workingConnections =
+    live.connections.length > 0
+      ? toConnections(live)
+      : chainConnections(workingStops, workingPolyline);
   const baseStops = (base?.stops ?? live.stops).map(toStopLink);
   const baseMeta =
     toMeta(metaBaseline) ??
@@ -86,25 +94,27 @@ export function documentsFromStore(
     toMeta(live.routeMeta) ??
     EMPTY_META;
   const workingMeta = toMeta(live.routeMeta) ?? baseMeta;
-  const workingPolyline = live.polyline ?? base?.polyline ?? EMPTY_POLYLINE;
   const basePolyline = base?.polyline ?? EMPTY_POLYLINE;
+  const baseConnections = chainConnections(baseStops, basePolyline);
   const working: DirectionDocument = {
     id: live.directionId ?? "new",
     version: base?.version ?? 0,
     routeId: live.routeId ?? "",
-    label: directionLabel(workingStops),
+    label: directionLabel(chainStops(workingConnections, workingStops)),
     meta: workingMeta,
     polyline: { coordinates: workingPolyline.coordinates },
     stops: workingStops,
+    connections: workingConnections,
     detours: session?.working.detours ?? [],
     restrictions: session?.working.restrictions ?? [],
   };
   const baseDocument: DirectionDocument = {
     ...working,
-    label: directionLabel(baseStops),
+    label: directionLabel(chainStops(baseConnections, baseStops)),
     meta: baseMeta,
     polyline: { coordinates: basePolyline.coordinates },
     stops: baseStops,
+    connections: baseConnections,
     detours: session?.base.detours ?? [],
     restrictions: session?.base.restrictions ?? [],
   };

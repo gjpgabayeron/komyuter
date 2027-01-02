@@ -1,10 +1,12 @@
 import {
+  connectionsContentKey,
   detourContentKey,
   metaContentKey,
   polylineContentKey,
   restrictionContentKey,
   stopContentKey,
 } from "./fingerprint";
+import { chainStopIds } from "./chain";
 import {
   emptyEntityChanges,
   entityIdKey,
@@ -81,7 +83,13 @@ function diffOrderedEntities<T>(
 }
 
 function directionFields(document: DirectionDocument): DirectionFields {
-  return { label: document.label, polyline: document.polyline };
+  return {
+    label: document.label,
+    polyline: document.polyline,
+    stopOrder: chainStopIds(document.connections, document.stops).map(
+      (id) => `${id.kind}:${id.value}`,
+    ),
+  };
 }
 
 function samePolyline(
@@ -98,9 +106,15 @@ export function diffDocuments(
 ): DocumentPatch {
   const metaChanged =
     metaContentKey(base.meta) !== metaContentKey(working.meta);
+  const baseDirection = directionFields(base);
+  const workingDirection = directionFields(working);
   const directionChanged =
     base.label !== working.label ||
-    !samePolyline(base.polyline, working.polyline);
+    !samePolyline(base.polyline, working.polyline) ||
+    baseDirection.stopOrder.join("|") !==
+      workingDirection.stopOrder.join("|") ||
+    connectionsContentKey(base.connections) !==
+      connectionsContentKey(working.connections);
   const stops = diffOrderedEntities(
     base.stops,
     working.stops,
@@ -133,7 +147,7 @@ export function diffDocuments(
   const patch: DocumentPatch = {
     meta: metaChanged ? { from: base.meta, to: working.meta } : null,
     direction: directionChanged
-      ? { from: directionFields(base), to: directionFields(working) }
+      ? { from: baseDirection, to: workingDirection }
       : null,
     stops,
     detours,
